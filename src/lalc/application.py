@@ -467,7 +467,8 @@ class ApplicationService:
         self._staged_crops[crop_id] = (content, size, area, observation)
         return crop_id
 
-    def _finish_asset_crop(self, crop_id: str, name: str | None, tags: list[str] | None) -> dict[str, Any] | None:
+    def _finish_asset_crop(self, crop_id: str, name: str | None, tags: list[str] | None,
+                           initial_alias: str | None = None) -> dict[str, Any] | None:
         """保存成功才消费暂存图；显式丢弃可重试。"""
         if name is None:
             self._staged_crops.pop(crop_id, None)
@@ -475,13 +476,23 @@ class ApplicationService:
         if crop_id not in self._staged_crops:
             raise ValueError("Unknown or expired crop_id for this Run.")
         content, size, region, observation = self._staged_crops[crop_id]
-        result = self.asset_library.save_crop_content(
-            name, content, size, region, run_id=self._state["run_id"], observation=observation,
-            tags=tags, preserve_existing_tags=True,
-        )
+        options = dict(run_id=self._state["run_id"], observation=observation, tags=tags, preserve_existing_tags=True)
+        if initial_alias is None:
+            result = self.asset_library.save_crop_content(name, content, size, region, **options)
+        else:
+            result = self.asset_library.save_initial_reference(name, initial_alias, content, size, region, **options)
         del self._staged_crops[crop_id]
         self._emit("asset_created", result)
         return result
+
+    def _asset_metadata(self, operation: str, *args: str) -> dict[str, Any]:
+        if operation == "references":
+            return self.asset_library.references(*args)
+        if operation == "create_reference":
+            result = self.asset_library.create_reference(*args)
+            self._emit("asset_alias_created", result)
+            return result
+        raise ValueError("Unknown Asset metadata operation.")
 
     def _ocr(self, *, region: dict[str, int] | None = None, min_score: float = 0.0,
              det_options: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -822,6 +833,7 @@ class ApplicationService:
             select_manifest=self._select_working_manifest,
             game_language=self.game_language, match_asset=self._match_asset, crop_asset=self._crop_asset,
             stage_asset_crop=self._stage_asset_crop, finish_asset_crop=self._finish_asset_crop,
+            asset_metadata=self._asset_metadata,
             ocr=self._ocr,
             task_finished=self._finish_plan_task,
             run_state=run_state, page_resources=self.page_resources, recovery_limit=options["recovery_limit"],
@@ -1001,6 +1013,13 @@ class ApplicationService:
                 if self._state["pause_info"] is not None:
                     self._state["pause_info"].update(reason=fields["failure_message"], traceback=fields["traceback"])
             self._record_locked(event, fields)
+
+    def invalidate_page_settings(self, page_id: str) -> None:
+        """共享设置被宿主改写后通知已打开的外置页停止提交旧快照。"""
+        with self._condition:
+            changes = self._state.setdefault("invalidated_page_settings", {})
+            changes[page_id] = changes.get(page_id, 0) + 1
+            self._changed_locked()
 
     def _select_working_manifest(self, manifest: LoadedManifest) -> None:
         """先持久化整份选择，再让执行器使用新 Manifest。"""

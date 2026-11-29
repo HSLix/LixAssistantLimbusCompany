@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -13,12 +14,27 @@ from typing import Any, Callable
 from .work_files import create_work_file
 from .runtime import atomic_write_json, sha256_bytes
 
+ASSET_REF = "asset-ref.json"
+GIFT_NAMES = "mirror/gift/_names"
+
+
+class AssetReferenceEmpty(ValueError):
+    """引用的主素材缺失、为空或本身也是引用。"""
+
 
 def asset_name(value: str) -> str:
     """语义名允许目录层级，不接受扩展名或越界路径。"""
 
-    if type(value) is not str or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*(/[A-Za-z_][A-Za-z0-9_-]*)*", value):
+    if type(value) is not str or len(value.encode("utf-8", errors="surrogatepass")) > 1024:
         raise ValueError("Asset name must contain semantic names separated by '/'.")
+    for part in value.split("/"):
+        if (not part or len(part.encode("utf-8", errors="surrogatepass")) > 255
+                or unicodedata.normalize("NFC", part) != part
+                or not (part[0].isalpha() or part[0] == "_")
+                or any(not (char.isalnum() or char in "_-" or unicodedata.category(char).startswith("M"))
+                       for char in part)
+                or PureWindowsPath(part).is_reserved()):
+            raise ValueError("Asset name must contain portable semantic names separated by '/'.")
     return value
 
 
@@ -45,6 +61,114 @@ class AssetLibrary:
             raise ValueError("Asset path escapes the Asset Library.")
         return path
 
+    def directory(self, name: str) -> Path:
+        """定位逻辑目录，拒绝文件系统链接和引用目录的子路径。"""
+        folder = self.root.resolve() / asset_name(name)
+        root = self.root.resolve()
+        parents = tuple(parent for parent in folder.parents if parent != root and parent.is_relative_to(root))
+        if (self.root.is_symlink() or self.root.is_junction() or folder != self.path(name)
+                or any(path.is_symlink() or path.is_junction() for path in (folder, *parents))):
+            raise ValueError("Asset directory must not be a filesystem link.")
+        if any((parent / ASSET_REF).exists() for parent in parents):
+            raise ValueError("Asset reference directory cannot contain subdirectories.")
+        return folder
+
+    def reference(self, name: str) -> str | None:
+        """读取单个底层引用，引用文件与模板不可混放。"""
+        folder = self.directory(name)
+        ref = folder / ASSET_REF
+        if ref.is_symlink() or ref.is_junction():
+            raise ValueError("Asset reference must be a regular file.")
+        if not ref.exists():
+            return None
+        if not ref.is_file() or any(child.name != ASSET_REF for child in folder.iterdir()):
+            raise ValueError("Asset reference directory must contain only asset-ref.json.")
+        value = json.loads(ref.read_text(encoding="utf-8"))
+        if type(value) is not dict or set(value) != {"target"}:
+            raise ValueError("Asset reference must contain only its target.")
+        return asset_name(value["target"])
+
+    def resolve_name(self, name: str) -> str:
+        """只解析一级别名；缺失、空目标和引用链报告同一个目标错误。"""
+        target = self.reference(name)
+        if target is None:
+            return name
+        if self.reference(target) is not None or not self._image_hashes(target):
+            raise AssetReferenceEmpty(f"引用素材为空：{name} → {target}")
+        return target
+
+    def references(self, group: str) -> dict[str, str]:
+        """只返回指定目录树里有效的别名及实际素材名。"""
+        result = {}
+        root = self.directory(group)
+        for ref in sorted(root.rglob(ASSET_REF)):
+            relative = ref.parent.relative_to(self.root.resolve())
+            if any(part.startswith(".") for part in relative.parts):
+                continue
+            name = relative.as_posix()
+            try:
+                target = self.resolve_name(name)
+            except AssetReferenceEmpty:
+                continue
+            if target != name:
+                result[name] = target
+        return result
+
+    def check_reference(self, alias: str, target: str, *, replace: bool = False) -> bool:
+        """校验新增位置并检查语言内的双向唯一性，返回引用是否已存在。"""
+        folder, destination = self.directory(alias), self.directory(target)
+        if folder == destination or folder in destination.parents or destination in folder.parents:
+            raise ValueError("Asset reference must point to another leaf Asset.")
+        for path in (folder, *folder.parents):
+            if path == self.root.resolve():
+                break
+            if path.parent.is_dir() and any(
+                unicodedata.normalize("NFC", child.name).casefold() == path.name.casefold()
+                    and child.name != path.name
+                for child in path.parent.iterdir()
+            ):
+                raise ValueError(f"Asset directory spelling conflicts: {path.name}")
+        old = self.reference(alias)
+        if old is not None:
+            if old == target:
+                return True
+            if not replace:
+                raise ValueError(f"Asset alias already points to {old}: {alias}")
+        if old is None and folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            raise ValueError(f"Asset alias conflicts with an existing directory: {alias}")
+        if alias.startswith(GIFT_NAMES + "/"):
+            parts = alias.split("/")
+            if len(parts) != 5 or not target.startswith("mirror/gift/") or len(target.split("/")) != 4:
+                raise ValueError("饰品名称必须指向一个具体饰品主目录。")
+            pool = folder.parent
+            key = lambda value: "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+            if not key(folder.name):
+                raise ValueError("饰品名称为空。")
+            if pool.is_dir():
+                for item in pool.iterdir():
+                    if not item.is_dir() or item == folder:
+                        continue
+                    other = self.reference(item.relative_to(self.root.resolve()).as_posix())
+                    if other is not None and (other == target or key(item.name) == key(folder.name)):
+                        raise ValueError(f"同一语言的饰品名称冲突：{item.name}")
+        return False
+
+    def create_reference(self, alias: str, target: str) -> dict[str, str | bool]:
+        """只新增引用，重复提交同一映射时复用已有文件。"""
+        if self.reference(target) is not None or not self._image_hashes(target):
+            raise AssetReferenceEmpty(f"引用素材为空：{alias} → {target}")
+        existed = self.check_reference(alias, target)
+        if not existed:
+            folder = self.directory(alias)
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                atomic_write_json(folder / ASSET_REF, {"target": target})
+            except BaseException:
+                if not any(folder.iterdir()):
+                    folder.rmdir()
+                raise
+        return {"alias": alias, "target": target, "existed": existed}
+
     def read(self, entry: dict[str, str]) -> bytes:
         if type(entry) is not dict or set(entry) != {"path", "sha256"}:
             raise ValueError("Asset entry requires exactly path and sha256.")
@@ -58,9 +182,10 @@ class AssetLibrary:
 
     def image_hashes(self, name: str) -> list[str]:
         """枚举该逻辑名的直接图片候选，不读内容、不遍历子组。"""
-        folder = self.path(asset_name(name))
-        if folder != self.root.resolve() / name:
-            raise ValueError("Asset image listing does not accept path aliases.")
+        return self._image_hashes(self.resolve_name(name))
+
+    def _image_hashes(self, name: str) -> list[str]:
+        folder = self.directory(name)
         try:
             return sorted(path.stem for path in folder.iterdir()
                           if re.fullmatch(r"[0-9a-f]{64}\.png", path.name)
@@ -70,9 +195,7 @@ class AssetLibrary:
 
     def group_image_hashes(self, group: str) -> dict[str, list[str]]:
         """以逻辑名为键枚举组内图片候选，不跟随目录链接或读取图片内容。"""
-        root = self.path(asset_name(group))
-        if root != self.root.resolve() / group:
-            raise ValueError("Asset image listing does not accept path aliases.")
+        root = self.directory(group)
 
         def on_error(error: OSError) -> None:
             if not isinstance(error, FileNotFoundError):
@@ -81,14 +204,17 @@ class AssetLibrary:
         result = {}
         for folder, children, files in os.walk(root, onerror=on_error):
             directory = Path(folder)
-            children[:] = [name for name in sorted(children)
-                           if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", name)
+            children[:] = [name for name in sorted(children) if not name.startswith(".")
                            and not (directory / name).is_symlink() and not (directory / name).is_junction()]
-            if any(name.endswith(".png") for name in files):
+            if ASSET_REF in files or any(name.endswith(".png") for name in files):
                 name = directory.relative_to(self.root.resolve()).as_posix()
-                hashes = self.image_hashes(name)
+                try:
+                    actual = self.resolve_name(name) if ASSET_REF in files else asset_name(name)
+                except AssetReferenceEmpty:
+                    continue
+                hashes = self._image_hashes(actual)
                 if hashes:
-                    result[name] = hashes
+                    result[actual] = hashes
         return result
 
     def rename_directory(self, old: str, new: str) -> None:
@@ -202,6 +328,8 @@ class AssetLibrary:
     ) -> dict[str, Any]:
         """保存应用内已编码的原图裁剪，沿用完整哈希和裁剪来源契约。"""
         asset_name(name)
+        if self.reference(name) is not None:
+            raise ValueError("Save images to the reference target.")
         self.tags(tags)
         self._tag_mapping(name)
         digest = sha256_bytes(content)
@@ -242,6 +370,28 @@ class AssetLibrary:
             result["existed"] = existed
         atomic_write_json(self.data_root / "asset-provenance" / f"{provenance_id}.json", result)
         return result
+
+    def save_initial_reference(self, name: str, alias: str, *args, **kwargs) -> dict[str, Any]:
+        """首次裁剪与名称共同提交；失败只撤回本次新增的文件。"""
+        folder = self.directory(name)
+        if folder.exists():
+            raise FileExistsError(f"Asset already exists: {name}")
+        self.check_reference(alias, name)
+        result = None
+        try:
+            result = self.save_crop_content(name, *args, **kwargs)
+            result["alias"] = self.create_reference(alias, name)["alias"]
+            return result
+        except BaseException:
+            if result is not None:
+                provenance = self.data_root / "asset-provenance" / f"{result['provenance_id']}.json"
+                provenance.unlink(missing_ok=True)
+            if folder.is_dir():
+                for file in folder.iterdir():
+                    if file.name == "asset-tag.json" or re.fullmatch(r"[0-9a-f]{64}\.png", file.name):
+                        file.unlink()
+                folder.rmdir()
+            raise
 
     def remove(self, name: str, digest: str, reason: str, screenshot: bytes, *, checkpoint: Callable[[], None]) -> dict:
         """先归档再移除图片及标签，仅清理无其他内容的逻辑名目录；失败回退并保留归档。"""
@@ -409,12 +559,13 @@ class AssetLibrary:
         areas = None if _regions is None else [checked_region(item, *size) for item in _regions]
         if areas == []:
             return []
-        directory = self.path(name)
+        actual = name if _group else self.resolve_name(name)
+        directory = self.path(actual)
         if _group and directory != self.root.resolve() / name:
             raise ValueError("Asset group does not accept path aliases.")
         if not directory.is_dir() and (not _group or directory.exists()):
             raise FileNotFoundError(f"Asset logical name does not exist: {name}")
-        directories = [(name, directory)] if not _group else []
+        directories = {actual: directory} if not _group else {}
         if _group and directory.is_dir():
             def on_error(error: OSError) -> None:
                 raise error
@@ -423,15 +574,20 @@ class AssetLibrary:
                 if _checkpoint is not None:
                     _checkpoint()
                 current = Path(folder)
+                children[:] = [child for child in children if not child.startswith(".")]
                 for child in children:
                     if (current / child).is_symlink():
                         raise ValueError(f"Asset group does not accept directory symlinks: {child}")
-                if any(filename.endswith(".png") for filename in files):
+                if ASSET_REF in files or any(filename.endswith(".png") for filename in files):
                     relative = current.relative_to(directory).as_posix()
                     logical_name = name if relative == "." else f"{name}/{relative}"
-                    directories.append((asset_name(logical_name), current))
+                    try:
+                        actual = self.resolve_name(logical_name) if ASSET_REF in files else asset_name(logical_name)
+                    except AssetReferenceEmpty:
+                        continue
+                    directories[actual] = self.directory(actual)
         candidates = []
-        for logical_name, folder in sorted(directories):
+        for logical_name, folder in sorted(directories.items()):
             mapping = self._tag_mapping(logical_name)
             for path in sorted(folder.glob("*.png")):
                 if not re.fullmatch(r"[0-9a-f]{64}", path.stem):

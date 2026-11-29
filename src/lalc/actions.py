@@ -279,15 +279,26 @@ def stage_asset_crop(ctx, *, region: dict[str, int]) -> str:
 
 
 def save_asset_crop(ctx, *, crop_id: str, asset: str,
-                    tags: list[str] | None = None) -> dict[str, str | int | bool | list[str] | dict[str, int]]:
+                    tags: list[str] | None = None,
+                    initial_alias: str | None = None) -> dict[str, str | int | bool | list[str] | dict[str, int]]:
     """按完整 Asset 逻辑名保存本 Run 的暂存裁剪，保留裁剪时的原始观察和区域。
 
     成功后释放 crop_id。失效 ID 报错；同名同哈希复用已有图及已登记标签。
     返回素材路径、哈希、标签和来源。保存后的模板可从下一次匹配起使用。
     """
-    result = ctx.finish_asset_crop(crop_id, asset, tags)
+    result = ctx.finish_asset_crop(crop_id, asset, tags, initial_alias)
     assert result is not None
     return result
+
+
+def list_asset_aliases(ctx, *, group: str) -> dict[str, str]:
+    """列出目录树内的有效底层引用及其主素材逻辑名。"""
+    return ctx._asset_metadata("references", group)
+
+
+def create_asset_alias(ctx, *, alias: str, target: str) -> dict[str, str | bool]:
+    """新增指向已有图片的引用，重复调用可复用，冲突不覆盖。"""
+    return ctx._asset_metadata("create_reference", alias, target)
 
 
 def discard_asset_crop(ctx, *, crop_id: str) -> None:
@@ -432,6 +443,8 @@ def application_actions() -> dict[str, TrustedAction]:
         "observe.crop_asset": TrustedAction(crop_asset, "observe"),
         "observe.stage_asset_crop": TrustedAction(stage_asset_crop, "observe"),
         "observe.save_asset_crop": TrustedAction(save_asset_crop, "observe"),
+        "observe.list_asset_aliases": TrustedAction(list_asset_aliases, "observe"),
+        "observe.create_asset_alias": TrustedAction(create_asset_alias, "observe"),
         "observe.discard_asset_crop": TrustedAction(discard_asset_crop, "observe"),
         "control.click": TrustedAction(click, "control"),
         "control.key_press": TrustedAction(key_press, "control"),

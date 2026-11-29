@@ -78,7 +78,7 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     gui_tools = set(allowed_tools("Construct", "gui"))
     remote_tools = set(MCP_TOOLS)
     assert remote_tools - gui_tools == {"page_read", "page_update"}
-    assert gui_tools <= remote_tools
+    assert gui_tools - remote_tools == {"page_render", "merge_gift_assets"}
     token = acquired(remote)
     with pytest.raises(ValueError):
         remote.invoke("recheck", {}, token)

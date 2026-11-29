@@ -567,6 +567,7 @@ class UserWindow(MainWindow):
             store = UserSettings(service.data_root)
             pages, errors = discover_pages(service.data_root / "pages", store)
             coordinator.page_state = (store, pages, errors)
+            coordinator.page_settings_changes = service.status.get("invalidated_page_settings", {})
         self.page_store, self.business_pages, self.page_errors = coordinator.page_state
         self.warning_history = coordinator.warning_history
         self.current_manifest_id = None
@@ -1521,6 +1522,15 @@ class UserWindow(MainWindow):
     def render_state(self, state):
         if not hasattr(self, "start_button"):
             return
+        changes = state.get("invalidated_page_settings", {})
+        previous = self.coordinator.page_settings_changes
+        if changes != previous:
+            from .user_pages import UserSettings
+            self.page_store.value = UserSettings(self.service.data_root).value
+            self.coordinator.page_settings_changes = changes
+            for page in self.business_pages:
+                if changes.get(page.page_id) != previous.get(page.page_id):
+                    page.context.requires_reload = True
         busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))

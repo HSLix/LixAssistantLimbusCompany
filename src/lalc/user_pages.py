@@ -7,17 +7,22 @@ from copy import deepcopy
 from dataclasses import dataclass
 import importlib.util
 import json
+from threading import RLock
 import logging
 import sys
 from pathlib import Path
 import uuid
 from typing import Any
 
-from .assets import AssetLibrary, asset_name
+from .assets import AssetLibrary
 from .process_lock import ProcessLock
 from .runtime import _strict_json, atomic_write_json
 from .page_packages import page_entries, page_entry, resource_path
 from .page_resources import PageJsonResources
+
+
+_SETTINGS_LOCK = RLock()
+_UNCHECKED = object()
 
 
 class UserSettings:
@@ -39,12 +44,15 @@ class UserSettings:
                 raise ValueError("任务次数设置无效，原文件保留。")
         _strict_json(self.value)
 
-    def save(self, section: str, identity: str, value: dict):
+    def save(self, section: str, identity: str, value: dict, *, expected=_UNCHECKED):
         """从最新文件合并单项，避免旧窗口覆盖刚导入的其他配置。"""
-        prepared = UserSettings(self.path.parent).value
-        prepared[section][identity] = _strict_json(value)
-        atomic_write_json(self.path, prepared)
-        self.value = prepared
+        with _SETTINGS_LOCK:
+            prepared = UserSettings(self.path.parent).value
+            if expected is not _UNCHECKED and prepared[section].get(identity) != expected:
+                raise ValueError("页面配置已变化，请重载后再保存。")
+            prepared[section][identity] = _strict_json(value)
+            atomic_write_json(self.path, prepared)
+            self.value = prepared
 
     def save_task(self, task_id: str, enabled: bool, count: int):
         if type(enabled) is not bool or type(count) is not int or count < 1:
@@ -106,6 +114,7 @@ class PageContext:
     def __init__(self, store: UserSettings, page_id: str, package_root: Path | None = None):
         self.store, self.page_id, self.package_root = store, page_id, package_root
         self.requires_reload = False
+        self._mirror_settings = deepcopy(store.value["pages"].get(page_id)) if page_id == "mirror.settings" else _UNCHECKED
         from .i18n import current_language
         self.language = current_language()
 
@@ -121,7 +130,9 @@ class PageContext:
             raise ValueError("页面配置已导入，请重载应用后再保存。")
         if type(config) is not dict:
             raise ValueError("页面必须提交 JSON 对象。")
-        self.store.save("pages", self.page_id, config)
+        self.store.save("pages", self.page_id, config, expected=self._mirror_settings)
+        if self._mirror_settings is not _UNCHECKED:
+            self._mirror_settings = deepcopy(config)
 
     def resource_path(self, relative: str) -> Path:
         """定位当前页面目录内资源；旧配置仍由 load/save 独立管理。"""
@@ -143,8 +154,9 @@ class PageContext:
         if root is None:
             return None
         try:
-            return AssetLibrary(root.parent).read({
-                "path": f"{asset_name(logical_name)}/{sha256}.png", "sha256": sha256,
+            library = AssetLibrary(root.parent)
+            return library.read({
+                "path": f"{library.resolve_name(logical_name)}/{sha256}.png", "sha256": sha256,
             })
         except FileNotFoundError:
             return None
@@ -158,6 +170,11 @@ class PageContext:
         """查询组中包含图片候选的素材及哈希；页面预览不访问现场素材。"""
         root = self.store.page_resources.root
         return AssetLibrary(root.parent).group_image_hashes(group) if root is not None else {}
+
+    def list_asset_aliases(self, group: str) -> dict[str, str]:
+        """从共享素材库读取引用；页面预览没有现场素材。"""
+        root = self.store.page_resources.root
+        return AssetLibrary(root.parent).references(group) if root is not None else {}
 
     def commit_resource_json(self, name: str, expected: dict | None, value: dict,
                              *, asset_rename: tuple[str, str] | None = None) -> None:

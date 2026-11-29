@@ -286,8 +286,8 @@ class DeveloperHost:
 
     def template_preview(self, name, digest):
         """按需验哈希读取单图，不能借模板选择访问库外路径。"""
-        from .assets import asset_name
-        return self.service.asset_library.read({"path": f"{asset_name(name)}/{digest}.png", "sha256": digest})
+        library = self.service.asset_library
+        return library.read({"path": f"{library.resolve_name(name)}/{digest}.png", "sha256": digest})
 
     def match_template_preview(self, snapshot, name, digest=None, *, priority_tags=None,
                                region=None, threshold=0.9, nms=True, nms_iou_threshold=0.5):
@@ -302,6 +302,7 @@ class DeveloperHost:
                 return self.service.asset_library.match(name, pixels, size, run_id=None,
                     observation=observation, emit=lambda *_: None, priority_tags=priority_tags,
                     record_usage=False, **options)
+            name = self.service.asset_library.resolve_name(name)
             content = self.template_preview(name, digest)
             matches = detect_template(client_image(pixels, size), decode_image(content), **options)
             return [{**match, "path": f"{name}/{digest}.png", "sha256": digest,
@@ -323,6 +324,7 @@ class DeveloperHost:
             raise ValueError("nms_iou_threshold must be finite and between 0 and 1.")
         with self.service.activity("Feature Match"):
             image = client_image(snapshot[0], snapshot[1])
+            name = self.service.asset_library.resolve_name(name)
             directory = self.service.asset_library.path(name)
             if not directory.is_dir():
                 raise FileNotFoundError(f"Asset logical name does not exist: {name}")

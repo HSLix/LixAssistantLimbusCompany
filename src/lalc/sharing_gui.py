@@ -23,7 +23,7 @@ from .file_content import (file_operation, image_preview, content_bytes, Resourc
 
 from .page_packages import PageSnapshot
 from .page_preview import PagePreviewDialog, PreviewRequest
-from .sharing import (KINDS, SharingPackage, asset_files, build_export, catalog, image_size, json_bytes,
+from .sharing import (KINDS, SharingPackage, asset_files, asset_selection_errors, build_export, catalog, image_size, json_bytes,
     import_selected, inspect_objects, installed_page, page_selection_errors, save_package,
     saved_settings_groups, sharing_activity)
 from .user_pages import check_page_registration
@@ -1005,7 +1005,12 @@ class ImportDialog(QDialog):
             return
         check = self.checks.get(obj["number"], {})
         changes = check.get("changed_files", {})
-        self.asset_changes.setPlainText("\n".join(file_change_lines(changes) or check.get("errors", []) or [tr(change_label(check, "assets"))]))
+        lines = list(check.get("errors", []))
+        if check.get("asset_target"):
+            if check.get("previous_asset_target"):
+                lines.append(f"{tr('Current')}: {check['previous_asset_target']}")
+            lines.append(f"{tr('New')}: {check['asset_target']}")
+        self.asset_changes.setPlainText("\n".join(lines or file_change_lines(changes) or [tr(change_label(check, "assets"))]))
         self.asset_decisions.setVisible(bool(check.get("conflict")))
         self.asset_more.setEnabled(not check.get("errors"))
         self.render_asset_summary()
@@ -1146,6 +1151,8 @@ class ImportDialog(QDialog):
             try:
                 extra = page_selection_errors(self.manager, self.package, self.checks, self.selected, self.reviewed)
                 errors.extend(message for messages in extra.values() for message in messages)
+                refs = asset_selection_errors(self.manager, self.package, self.checks, self.selected, self.asset_actions)
+                errors.extend(message for messages in refs.values() for message in messages)
             except Exception as error:
                 errors.append(self.window_host.clean_details(str(error)))
         count = sum(len(check.get("changed_files", [])) for obj in self.by_kind["assets"] if (check := self.checks.get(obj["number"], {})).get("conflict"))

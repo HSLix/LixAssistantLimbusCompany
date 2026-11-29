@@ -437,6 +437,9 @@ context.load(defaults) returns config, context.save(dict) saves, context.languag
         parameters: Type.Object({ logical_name: logicalName, sha: Type.String({ pattern: "^[0-9a-f]{64}$" }), reason: Type.String({ minLength: 1 }), explicit_user_request: Type.Optional(Type.Boolean()) }) },
       { name: "restore_asset", description: "Restore the latest retained archive for the original logical_name and full SHA, including original tags. Preserves existing active images/tags and the archive. No screenshot required. Same permissions as remove_asset; unavailable in Runtime.",
         parameters: Type.Object({ logical_name: logicalName, sha: Type.String({ pattern: "^[0-9a-f]{64}$" }) }) },
+      { name: "merge_gift_assets", description: "Only on an explicit developer request, merge two confirmed duplicate Gift Assets. Preview first; the host requires human confirmation to commit. The source path is retired and existing preferences and language aliases follow the kept target. Resolve conflicts explicitly.",
+        parameters: Type.Object({ source: Type.String(), target: Type.String(), preview: Type.Optional(Type.Boolean()),
+          keep_names: Type.Optional(Type.Record(Type.String(), Type.String())), preference: Type.Optional(Type.String()) }) },
     ];
     for (const tool of tools) {
       pi.registerTool({ ...tool, label: tool.name,

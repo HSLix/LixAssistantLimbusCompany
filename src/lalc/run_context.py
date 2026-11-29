@@ -138,9 +138,13 @@ class RunContext:
         """仅供 observe Action 暂存当前帧的裁剪。"""
         return self._executor.stage_asset_crop(region)
 
-    def finish_asset_crop(self, crop_id: str, logical_name: str | None, tags: list[str] | None) -> dict[str, Any] | None:
+    def finish_asset_crop(self, crop_id: str, logical_name: str | None, tags: list[str] | None,
+                          initial_alias: str | None = None) -> dict[str, Any] | None:
         """仅供 observe Action 保存或释放暂存裁剪。"""
-        return self._executor.finish_asset_crop(crop_id, logical_name, tags)
+        return self._executor.finish_asset_crop(crop_id, logical_name, tags, initial_alias)
+
+    def _asset_metadata(self, operation: str, *args: str) -> dict[str, Any]:
+        return self._executor.asset_metadata(operation, *args)
 
     def control_input(self, operation: str, **arguments: Any) -> None:
         """供 control Action 进入输入会话；observe Action 仅可调用无输入的 wait。"""

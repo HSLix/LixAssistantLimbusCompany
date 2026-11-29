@@ -139,6 +139,19 @@ class FeedbackDialog(QDialog):
         content.setAccessibleName(tr('Agent request'))
         content.setReadOnly(True)
         content.setPlainText(request.message)
+        if getattr(request, "pictures", ()):
+            pictures = QHBoxLayout()
+            for name, data in request.pictures:
+                preview = NativeLabel()
+                preview.setAccessibleName(name)
+                preview.setToolTip(name)
+                preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pixmap = QPixmap()
+                if pixmap.loadFromData(data):
+                    preview.setPixmap(pixmap.scaled(144, 144, Qt.AspectRatioMode.KeepAspectRatio,
+                                                    Qt.TransformationMode.SmoothTransformation))
+                pictures.addWidget(preview)
+            layout.addLayout(pictures)
         layout.addWidget(content)
         notice = QLabel(tr('Feedback does not verify game state or approve installation. Empty confirmation is allowed.'))
         notice.setWordWrap(True)

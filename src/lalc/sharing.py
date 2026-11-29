@@ -19,7 +19,7 @@ from .work_files import work_root, WorkDirectory, create_work_directory, work_fi
 from .file_content import (FileContent, content_hash, content_bytes, copy_content, write_content,
     content_stream, require_memory, require_disk, available_memory, open_image, image_preview, ResourceUnknown, checkpoint, file_transfers, transfer_file)
 from .agent_log import FORMAT, LogStore
-from .assets import AssetLibrary, asset_name
+from .assets import ASSET_REF, AssetLibrary, asset_name
 from .page_packages import (PageSnapshot, _relative, install_page_package, page_entries, page_entry,
                             page_filename, real_directory, snapshot_page)
 from .user_pages import UserSettings
@@ -120,6 +120,11 @@ def image_size(content):
 
 
 def validate_assets(files):
+    if ASSET_REF in files:
+        value = strict_json(files[ASSET_REF])
+        if set(files) != {ASSET_REF} or type(value) is not dict or set(value) != {"target"}:
+            raise ValueError("Asset 引用目录只能包含一个目标。")
+        return asset_name(value["target"])
     if "asset-tag.json" not in files:
         raise ValueError("Asset 缺少标签文件。")
     for name, content in files.items():
@@ -142,6 +147,10 @@ def asset_files(data_root, name):
     folder = real_directory(real_directory(data_root / "assets") / asset_name(name))
     if not folder.exists():
         return None
+    reference = folder / ASSET_REF
+    if reference.exists() or reference.is_symlink():
+        AssetLibrary(data_root).reference(name)
+        return {ASSET_REF: FileContent.from_path(reference)}
     files: dict[str, bytes | FileContent] = {path.name: FileContent.from_path(path) for path in sorted(folder.glob("*.png"))}
     tags = folder / "asset-tag.json"
     files["asset-tag.json"] = FileContent.from_path(tags) if tags.exists() or tags.is_symlink() else b"{}"
@@ -393,9 +402,11 @@ def catalog(manager, *, include_private=True):
     names = set()
     if assets.exists():
         for path in assets.rglob("*"):
+            if any(part.startswith(".") for part in path.relative_to(assets).parts):
+                continue
             if path.is_symlink() or path.is_junction():
                 raise ValueError("Asset Library 包含链接。")
-            if path.is_file() and (path.suffix == ".png" or path.name == "asset-tag.json"):
+            if path.is_file() and (path.suffix == ".png" or path.name in {"asset-tag.json", ASSET_REF}):
                 names.add(path.parent.relative_to(assets).as_posix())
     pages = real_directory(root / "pages")
     handles = [path.name if path.parent == pages else path.parent.name + ".py" for path in page_entries(pages)]
@@ -760,6 +771,8 @@ def inspect_objects(manager, package):
     """分类收集语义错误和目标冲突；某类有错不执行，也不妨碍取消选择该类。"""
     package.verify()
     results = {}
+    packaged_assets = {obj["id"]: obj for obj in package.objects if obj["kind"] == "assets"}
+    library = AssetLibrary(manager.data_root)
     for obj in package.objects:
         checkpoint()
         result = {"errors": [], "before": None}
@@ -776,12 +789,22 @@ def inspect_objects(manager, package):
             elif kind in {"assets", "skills"}:
                 if kind == "assets":
                     asset_name(identity)
-                    validate_assets(files)
+                    target = validate_assets(files)
                 else:
                     if len(_relative(identity)) != 1:
                         raise ValueError("Skill 名称必须是单层目录名。")
                     validate_skill(files)
                 old = (asset_files if kind == "assets" else skill_files)(manager.data_root, identity)
+                if kind == "assets":
+                    previous = validate_assets(old) if old is not None and ASSET_REF in old else None
+                    if old is not None and bool(previous) != bool(target):
+                        raise ValueError("Asset 引用和图片目录不能互相覆盖。")
+                    if target:
+                        result.update(asset_target=target, previous_asset_target=previous)
+                        asset_obj = packaged_assets.get(target)
+                        packed = asset_obj is not None and any(name.endswith(".png") for name in asset_obj["files"])
+                        if not library._image_hashes(target) and not packed:
+                            raise ValueError(f"引用素材为空：{target}")
                 result.update(before=files_version(old) if old is not None else None,
                               same=old == files, conflict=old is not None and old != files,
                               changed_files=file_changes(old or {}, files))
@@ -903,6 +926,12 @@ def replace_asset(root, identity, files, expected):
     current = asset_files(root, identity)
     if (files_version(current) if current is not None else None) != expected:
         raise ValueError("本地 Asset 已变化，请重新检查。")
+    reference = validate_assets(files)
+    if reference:
+        library = AssetLibrary(root)
+        if library.reference(reference) is not None or not library._image_hashes(reference):
+            raise ValueError(f"引用素材为空：{reference}")
+        library.check_reference(identity, reference, replace=True)
     require_disk([(root, sum(len(content) for content in files.values()))])
     base = real_directory(root / "assets")
     base.mkdir(parents=True, exist_ok=True)
@@ -916,7 +945,8 @@ def replace_asset(root, identity, files, expected):
     try:
         for name, content in files.items():
             write_content(staged / name, content, name=name)
-        originals = list(target.glob("*.png")) + ([target / "asset-tag.json"] if (target / "asset-tag.json").exists() else [])
+        originals = list(target.glob("*.png")) + [target / name for name in ("asset-tag.json", ASSET_REF)
+                                                 if (target / name).exists()]
         for path in originals:
             path.rename(backup / path.name)
             moved.append(path.name)
@@ -1000,6 +1030,19 @@ def page_selection_errors(manager, package, checks, selected, reviewed):
     return errors
 
 
+def asset_selection_errors(manager, package, checks, selected, asset_actions):
+    """按实际勾选项检查引用目标，不改变用户选择。"""
+    library = AssetLibrary(manager.data_root)
+    targets = {obj["id"] for obj in package.objects if obj["number"] in selected and obj["kind"] == "assets"
+               and not checks.get(obj["number"], {}).get("asset_target")
+               and not checks.get(obj["number"], {}).get("errors")
+               and any(name.endswith(".png") for name in obj["files"])
+               and asset_actions.get(obj["number"]) != "skip"}
+    return {number: [f"引用素材为空：{entry['asset_target']}"] for number, entry in checks.items()
+            if number in selected and entry.get("asset_target") and asset_actions.get(number) != "skip"
+            and entry["asset_target"] not in targets and not library._image_hashes(entry["asset_target"])}
+
+
 def import_selected(manager, package, checks, selected, *, asset_actions, reviewed, allow_unreviewed=False,
                     settings_groups=None, confirm_settings_overwrites=False):
     """调用方确认后逐对象提交，失败停止；已成功对象保留并明确列未处理项。"""
@@ -1007,9 +1050,11 @@ def import_selected(manager, package, checks, selected, *, asset_actions, review
     require_disk([(manager.data_root, sum(record["size"] + 4096 for obj in package.objects if obj["number"] in selected for record in obj["files"].values()))])
     result = {"completed": [], "failed": None, "unprocessed": []}
     objects = [obj for obj in package.objects if obj["number"] in selected]
-    page_errors = page_selection_errors(manager, package, checks, selected, reviewed)
-    if page_errors:
-        raise ValueError("; ".join(message for messages in page_errors.values() for message in messages))
+    objects.sort(key=lambda obj: bool(checks[obj["number"]].get("asset_target")))
+    selection_errors = {**page_selection_errors(manager, package, checks, selected, reviewed),
+                        **asset_selection_errors(manager, package, checks, selected, asset_actions)}
+    if selection_errors:
+        raise ValueError("; ".join(message for messages in selection_errors.values() for message in messages))
     with file_transfers("Installing files", sum(len(obj["files"]) for obj in objects)) as progress:
         for index, obj in enumerate(objects):
             number, kind, identity = obj["number"], obj["kind"], obj["id"]

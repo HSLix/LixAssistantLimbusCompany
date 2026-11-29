@@ -80,6 +80,7 @@ class RepairTools:
                        "search_run_logs": self.search_run_logs,
                        "preview_crop": self.preview_crop, "remove_asset": self.remove_asset,
                        "restore_asset": self.restore_asset,
+                       "merge_gift_assets": self.merge_gift_assets,
                        "list_manifests": self.list_manifests, "read_manifest": self.read_manifest,
                        "read_manifest_source": self.read_manifest_source,
                        "search_manifest_source": self.search_manifest_source,
@@ -275,12 +276,15 @@ class RepairTools:
 
     def request_feedback(self, message):
         """等待 GUI 的真实答复；线程取消先作废请求再完成工具收尾。"""
+        return self._feedback(message)
+
+    def _feedback(self, message, *, pictures=()):
         from .human_feedback import FeedbackRequest
         if not isinstance(message, str) or not message.strip():
             raise ValueError("人工反馈请求内容不能为空。")
         if self.on_feedback is None:
             raise ValueError("当前入口未连接人工反馈界面。")
-        request = FeedbackRequest(message, (self.log.identity, self.log.group, self.sequence))
+        request = FeedbackRequest(message, (self.log.identity, self.log.group, self.sequence), pictures=pictures)
         try:
             self.on_feedback(request)
             while not request.done.wait(.05):
@@ -683,7 +687,10 @@ class RepairTools:
     def asset_tree(self):
         lines = []
         for path in sorted(self.library.root.rglob("*")):
-            name = path.relative_to(self.library.root).as_posix()
+            relative = path.relative_to(self.library.root)
+            if any(part.startswith(".") for part in relative.parts):
+                continue
+            name = relative.as_posix()
             self.library.path(name)
             if path.is_dir():
                 asset_name(name)
@@ -691,12 +698,15 @@ class RepairTools:
         return self.text({"tree": "\n".join(lines)})
 
     def asset_directory(self, logical_name):
-        directory = self.library.path(asset_name(logical_name))
+        target = self.library.resolve_name(logical_name)
+        directory = self.library.directory(target)
         files = sorted(path.name for path in directory.iterdir() if path.is_file())
-        tag_file = self.library.path(f"{logical_name}/asset-tag.json")
+        tag_file = self.library.path(f"{target}/asset-tag.json")
         tags = tag_file.read_text(encoding="utf-8") if tag_file.exists() else None
-        return self.text({"logical_name": logical_name, "files": files, "tag_content": tags,
-                          "tags_missing": tags is None})
+        result = {"logical_name": logical_name, "files": files, "tag_content": tags, "tags_missing": tags is None}
+        if target != logical_name:
+            result["target"] = target
+        return self.text(result)
 
     def asset_images(self, images):
         """先核对全部图片，再返回完整批次，避免部分成功导致图片对应错误。"""
@@ -708,7 +718,7 @@ class RepairTools:
             if not isinstance(entry, dict) or set(entry) != {"logical_name", "sha256"}:
                 raise ValueError("Each image requires logical_name and full sha256")
             try:
-                name = asset_name(entry["logical_name"])
+                name = self.library.resolve_name(entry["logical_name"])
                 content = self.library.read({"path": f"{name}/{entry['sha256']}.png", "sha256": entry["sha256"]})
                 decode_image(content)
                 if not content.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -864,3 +874,29 @@ class RepairTools:
     def restore_asset(self, logical_name, sha):
         """按原逻辑名和完整哈希恢复最新归档；权限由调用入口统一检查。"""
         return self.text(self.library.restore(logical_name, sha, checkpoint=self.checkpoint))
+
+    def merge_gift_assets(self, source, target, preview=True, keep_names=None, preference=None):
+        """预览或经人工确认合并两件重复饰品；确认后复核来源和设置。"""
+        from .gift_asset_merge import gift_merge_plan, commit_gift_merge
+        plan = gift_merge_plan(self.library, source, target, keep_names, preference)
+        if preview or plan["conflicts"]:
+            return self.text(plan)
+        confirmation = f"确认合并 {source} → {target}"
+        pictures = tuple(
+            (name, self.library.read({"path": f"{name}/{sha}.png", "sha256": sha}))
+            for name, entry in plan["assets"].items() for sha in entry["hashes"][:1]
+        )
+        summary = {key: plan[key] for key in ("source", "target", "changes", "preferences", "preference")}
+        feedback = self._feedback(
+            json.dumps(summary, ensure_ascii=False, indent=2) + f"\n旧素材路径将退役。请输入：{confirmation}",
+            pictures=pictures,
+        )["details"]
+        if feedback["status"] != "confirmed" or feedback["text"].strip() != confirmation:
+            return self.text({"merged": False})
+        self.checkpoint()
+        if plan != gift_merge_plan(self.library, source, target, keep_names, preference):
+            raise ValueError("素材或偏好已变化，请重新预览合并。")
+        commit_gift_merge(self.library, plan)
+        if self.host is not None:
+            self.host.service.invalidate_page_settings("mirror.settings")
+        return self.text({"merged": True, "source": source, "target": target})

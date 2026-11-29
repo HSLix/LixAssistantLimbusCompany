@@ -6,9 +6,10 @@ import threading
 class FeedbackRequest:
     """绑定发起会话与轮次；取消不转换成 Confirm 或 Skip。"""
 
-    def __init__(self, message, identity):
+    def __init__(self, message, identity, *, pictures=()):
         self.message = message
         self.identity = identity
+        self.pictures = pictures
         self._lock = threading.Lock()
         self.done = threading.Event()
         self.result = None

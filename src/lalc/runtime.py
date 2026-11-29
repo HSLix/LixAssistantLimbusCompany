@@ -187,7 +187,8 @@ class WorkflowExecutor:
         ocr: Callable[..., dict[str, Any]] | None = None,
         crop_asset: Callable[..., dict[str, Any]] | None = None,
         stage_asset_crop: Callable[[dict[str, int]], str] | None = None,
-        finish_asset_crop: Callable[[str, str | None, list[str] | None], dict[str, Any] | None] | None = None,
+        finish_asset_crop: Callable[..., dict[str, Any] | None] | None = None,
+        asset_metadata: Callable[..., dict[str, Any]] | None = None,
         save_screenshot: Callable[[], dict[str, Any]] | None = None,
         debug_screenshot: Callable[[], dict[str, Any]] | None = None,
         observation_evidence: Callable[[], dict[str, Any]] | None = None,
@@ -230,6 +231,7 @@ class WorkflowExecutor:
         self._crop_asset = crop_asset
         self._stage_asset_crop = stage_asset_crop
         self._finish_asset_crop = finish_asset_crop
+        self._asset_metadata = asset_metadata
         self.attempted_manifest_ids = [manifest.manifest_id]
 
     @staticmethod
@@ -808,10 +810,18 @@ class WorkflowExecutor:
             raise ExecutionFailure("execution_failed", "Staging a crop requires an observe Trusted Action.")
         return self._stage_asset_crop(region)
 
-    def finish_asset_crop(self, crop_id: str, logical_name: str | None, tags: list[str] | None) -> dict[str, Any] | None:
+    def finish_asset_crop(self, crop_id: str, logical_name: str | None, tags: list[str] | None,
+                          initial_alias: str | None = None) -> dict[str, Any] | None:
         if self._active_action != "observe" or self._finish_asset_crop is None:
             raise ExecutionFailure("execution_failed", "Finishing a crop requires an observe Trusted Action.")
-        return self._finish_asset_crop(crop_id, logical_name, tags)
+        if initial_alias is None:
+            return self._finish_asset_crop(crop_id, logical_name, tags)
+        return self._finish_asset_crop(crop_id, logical_name, tags, initial_alias)
+
+    def asset_metadata(self, operation: str, *args: str) -> dict[str, Any]:
+        if self._active_action != "observe" or self._asset_metadata is None:
+            raise ExecutionFailure("execution_failed", "Asset metadata requires an observe Trusted Action.")
+        return self._asset_metadata(operation, *args)
 
     def control_input(self, operation: str, arguments: dict[str, Any]) -> None:
         """原生输入仅允许 control Action；observe Action 只可复用无输入的等待。"""
