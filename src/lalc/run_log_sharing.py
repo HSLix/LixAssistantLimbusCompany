@@ -13,7 +13,7 @@ import zipfile
 
 from .work_files import WorkDirectory, work_file
 from .file_content import (FileContent, checkpoint, copy_content, require_disk, require_memory,
-                           content_hash, file_transfers, transfer_file)
+                           content_hash, file_transfers, transfer_file, write_content)
 from .page_packages import real_directory
 from .process_lock import ProcessLock
 from .run_logs import image_path, lines, snapshot, trace_path
@@ -24,6 +24,7 @@ from threading import Event
 
 AI_REPAIR_SUMMARY = 'ai-repair-summary.json'
 LOG_PART_LIMIT = 20_000_000
+_VOLUMES_COMMENT = b'lalc-run-log-volumes-v1'
 
 
 def run_id_lock(root):
@@ -412,7 +413,38 @@ def _part_start(path, source, root, run_id, end, part, limit):
     return starts[known_fit - 1] if known_fit else None
 
 
-def _extract_log(stage, archive_path):
+def save_log_archive(archives, destination):
+    """原子保存 ZIP，仅在有多卷时添加一层未重复压缩的容器。"""
+    destination = Path(destination)
+    real_directory(destination.parent)
+    if destination.is_symlink():
+        raise ValueError('ZIP destination must not be a link.')
+    contents = [FileContent.from_path(path) for path in archives]
+    if not contents:
+        raise ValueError('Missing log archives.')
+    size = sum(map(len, contents))
+    require_disk([(destination.parent, size + (512 * len(contents) if len(contents) > 1 else 0))])
+    with WorkDirectory(dir=destination.parent) as directory:
+        pending = Path(directory) / 'log.zip'
+        if len(contents) == 1:
+            write_content(pending, contents[0])
+        else:
+            with file_transfers('Writing ZIP', len(contents)) as progress:
+                with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_STORED) as archive:
+                    archive.comment = _VOLUMES_COMMENT
+                    for number, content in enumerate(contents, 1):
+                        name = f'part-{number:04}.zip'
+                        with archive.open(name, 'w') as stream:
+                            copy_content(content, stream, name=name)
+                        progress.complete()
+                progress.update(phase='Finishing…')
+        checkpoint()
+        pending.replace(destination)
+    if len(contents) > 1:
+        progress.update(finished=True)
+
+
+def _extract_logs(stage, archive_path, *, volume_number=None):
     """校验 ZIP 索引、路径、范围和哈希，再解压到隔离目录。"""
     archive_path = Path(archive_path)
     if archive_path.is_symlink() or not archive_path.is_file():
@@ -425,13 +457,18 @@ def _extract_log(stage, archive_path):
     with zipfile.ZipFile(archive_path) as archive:
         members = archive.infolist()
         names = [info.filename for info in members]
-        if len(set(names)) != len(names) or 'run.json' not in names:
-            raise ValueError('Missing or duplicate ZIP members.')
+        if len(set(names)) != len(names):
+            raise ValueError('Duplicate ZIP members.')
         for info in members:
             checkpoint()
             if (info.flag_bits & 1 or info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
                     or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG} or info.is_dir()):
                 raise ValueError('Unsupported ZIP member.')
+        if archive.comment == _VOLUMES_COMMENT and volume_number is None:
+            yield from _extract_volumes(stage, archive, members)
+            return
+        if 'run.json' not in names:
+            raise ValueError('Missing run log index.')
         require_memory(archive.getinfo('run.json').file_size * 12)
         metadata = strict_json(archive.read('run.json'))
         if type(metadata) is not dict:
@@ -461,6 +498,8 @@ def _extract_log(stage, archive_path):
                 raise ValueError('Invalid ZIP size or hash.')
         if version == 3:
             _validate_part(metadata['part'], files[trace_name]['size'])
+        if volume_number is not None and (version != 3 or metadata['part']['index'] != volume_number):
+            raise ValueError('Invalid inner log volume.')
         require_disk([(stage, sum(info.file_size + 4096 for info in members))])
         with file_transfers("Extracting files", len(files)) as progress:
             for number, (name, record) in enumerate(files.items()):
@@ -484,7 +523,40 @@ def _extract_log(stage, archive_path):
             if snapshot(stage, identity)[2] != (stage / trace_name).stat().st_size:
                 raise ValueError('Incomplete log record.')
             checkpoint(len(files), len(files), 'Import')
-    return metadata, progress
+    yield stage, metadata, progress
+
+
+def _extract_volumes(stage, archive, members):
+    """逐卷校验外层成员和同源身份，只使用受控的工作路径。"""
+    if len(members) < 2:
+        raise ValueError('Missing log volumes.')
+    for info in members:
+        match = re.fullmatch(r'part-([0-9]{4,10})\.zip', info.filename)
+        if (not match or info.filename != f'part-{int(match[1]):04}.zip'
+                or info.compress_type != zipfile.ZIP_STORED or info.compress_size != info.file_size
+                or not 0 < info.file_size < LOG_PART_LIMIT):
+            raise ValueError('Invalid log volume member.')
+    identity = None
+    for info in members:
+        number = int(info.filename[5:-4])
+        target = stage / f'part-{number}'
+        target.mkdir()
+        require_disk([(stage, info.file_size)])
+        with work_file(dir=stage, suffix='.zip') as pending:
+            with archive.open(info) as source:
+                while chunk := source.read(65536):
+                    checkpoint()
+                    pending.write(chunk)
+            path = Path(pending.name)
+            pending.close()
+            for entry in _extract_logs(target, path, volume_number=number):
+                _, metadata, _ = entry
+                part = metadata['part']
+                source_id = (part['export_id'], metadata['run_id'], part['trace_end'])
+                if identity is not None and identity != source_id:
+                    raise ValueError('Log volumes belong to different exports.')
+                identity = source_id
+                yield entry
 
 
 def _validate_part(part, trace_size):
@@ -571,8 +643,8 @@ def import_logs(root, archive_paths):
         for number, path in enumerate(archive_paths):
             stage = work / f'input-{number}'
             stage.mkdir()
-            metadata, progress = _extract_log(stage, path)
-            entries.append((stage, metadata))
+            for target, metadata, progress in _extract_logs(stage, path):
+                entries.append((target, metadata))
         if not entries:
             return []
         pending = [(stage, metadata) for stage, metadata in entries if 'part' not in metadata]

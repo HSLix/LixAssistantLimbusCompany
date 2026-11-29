@@ -761,11 +761,13 @@ class UserWindow(MainWindow):
         sharing_notice.setWordWrap(True)
         sharing_layout.addWidget(sharing_notice)
         self.sharing_buttons = []
-        for label, exporting in ((tr('Export…'), True), (tr('Import…'), False)):
+        sharing_actions = QHBoxLayout()
+        for label, exporting in ((tr('Import…'), False), (tr('Export…'), True)):
             entry = QPushButton(label)
             entry.clicked.connect(lambda _, exporting=exporting: self._interact(lambda: self.open_sharing(exporting)))
-            sharing_layout.addWidget(entry)
+            sharing_actions.addWidget(entry, 1)
             self.sharing_buttons.append(entry)
+        sharing_layout.addLayout(sharing_actions)
         options.addWidget(sharing)
         application = CardWidget()
         application_layout = QVBoxLayout(application)

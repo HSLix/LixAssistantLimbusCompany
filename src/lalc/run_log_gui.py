@@ -19,7 +19,7 @@ from .file_content import FileContent, image_preview
 from .i18n import tr
 from .image_annotations import action_annotations, paint_annotations
 from .run_logs import image_metadata, read_page, run_manifest_ids, snapshot
-from .run_log_sharing import list_logs, export_log, export_log_parts, import_logs
+from .run_log_sharing import list_logs, export_log, export_log_parts, import_logs, save_log_archive
 
 
 LOG_WINDOW = 40
@@ -572,11 +572,11 @@ class RunLogPage(QWidget):
         layout = QVBoxLayout(dialog)
         full = CheckBox(tr('Export full log'), dialog)
         layout.addWidget(full)
-        hint = BodyLabel(tr('Partial export starts with the newest records. Each ZIP is smaller than 20 MB.'), dialog)
+        hint = BodyLabel(tr('Partial export starts with the newest records. Each volume is smaller than 20 MB.'), dialog)
         hint.setWordWrap(True)
         layout.addWidget(hint)
         row = QHBoxLayout()
-        label = BodyLabel(tr('Maximum ZIP files'), dialog)
+        label = BodyLabel(tr('Maximum volumes'), dialog)
         count = SpinBox(dialog)
         count.setRange(1, 2_147_483_647)
         label.setBuddy(count)
@@ -596,10 +596,8 @@ class RunLogPage(QWidget):
         return 0 if full.isChecked() else count.value()
 
     def export_zip(self):
-        """先生成固定快照，再原子保存单卷或整组分卷。"""
+        """先生成固定快照，再把结果保存为一个 ZIP。"""
         from .sharing_gui import sharing_task
-        from .file_content import FileContent, checkpoint, require_disk, write_content
-        from .page_packages import real_directory
         if self.run_id is None:
             return
         max_parts = self.export_options()
@@ -617,37 +615,9 @@ class RunLogPage(QWidget):
                 else:
                     sharing_task(self, lambda: export_log(root, identity, archive, boundary))
                     archives = [archive]
-                multiple = len(archives) > 1
-                if multiple:
-                    parent = QFileDialog.getExistingDirectory(self, tr('Save log volumes to folder'))
-                    if not parent:
-                        return
-                    target = Path(parent) / f'log-{local_id}-{archives[0].name.split("-", 1)[0]}'
-                else:
-                    destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
-                    if not destination:
-                        return
-                    target = Path(destination)
-
-                def save():
-                    real_directory(target.parent)
-                    if target.is_symlink() or (multiple and target.exists()):
-                        raise ValueError(tr('Log destination is occupied or is a link.'))
-                    require_disk([(target.parent, sum(path.stat().st_size for path in archives))])
-                    with WorkDirectory(dir=target.parent) as pending:
-                        stage = Path(pending) / 'export'
-                        stage.mkdir()
-                        for index, path in enumerate(archives, 1):
-                            write_content(stage / f'log-{local_id}-part-{index:04}.zip', FileContent.from_path(path))
-                        checkpoint()
-                        if multiple:
-                            stage.rename(target)
-                        else:
-                            next(stage.iterdir()).replace(target)
-
-                sharing_task(self, save)
-                if multiple:
-                    QMessageBox.information(self, tr('Export log'), tr('Saved {0} ZIP files to {1}.').format(len(archives), target))
+                destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
+                if destination:
+                    sharing_task(self, lambda: save_log_archive(archives, destination))
         except InterruptedError:
             pass
         except Exception as error:

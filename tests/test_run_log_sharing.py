@@ -18,7 +18,8 @@ from PIL import Image
 from lalc.application import ApplicationService
 from lalc.data_maintenance import DataMaintenance
 from lalc.file_content import file_operation
-from lalc.run_log_sharing import AI_REPAIR_SUMMARY, export_log, export_log_parts, import_log, import_logs, list_logs
+from lalc.run_log_sharing import (AI_REPAIR_SUMMARY, export_log, export_log_parts, import_log, import_logs,
+                                  list_logs, save_log_archive)
 from lalc.run_logs import read_page, snapshot
 from test_run_logs import write_logs, log_page
 
@@ -319,7 +320,8 @@ def test_gui_local_and_imported_show_numbers_and_manifests(log_page, tmp_path):
     assert app.clipboard().text() == page.run_title.text() + '\n' + page.run_metadata.text()
 
 
-def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch):
+@pytest.mark.parametrize('max_parts', [1, 4])
+def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch, max_parts):
     from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
     from qfluentwidgets import CheckBox, SpinBox
     import lalc.sharing_gui as sharing_gui
@@ -336,7 +338,9 @@ def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch):
     monkeypatch.setattr(sharing_gui, 'sharing_task', task)
     def accept_options(dialog):
         assert not dialog.findChild(CheckBox).isChecked()
-        assert dialog.findChild(SpinBox).value() == 1
+        count = dialog.findChild(SpinBox)
+        assert count.value() == 1
+        count.setValue(max_parts)
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(QDialog, 'exec', accept_options)
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', save)
@@ -366,16 +370,46 @@ def test_gui_saves_multiple_volumes_together_and_reopens_the_joined_log(log_page
     monkeypatch.setattr(page, 'export_options', lambda: 2)
     monkeypatch.setattr(log_gui, 'export_log_parts', lambda *args, **kwargs: export_log_parts(*args, **kwargs, limit=1700))
     monkeypatch.setattr(sharing_gui, 'sharing_task', lambda parent, operation: operation())
-    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *args: str(tmp_path))
+    destination = tmp_path / 'log-1.zip'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(destination), 'ZIP'))
     monkeypatch.setattr(QMessageBox, 'information', lambda *args: None)
     page.export_zip()
-    paths = sorted(tmp_path.glob('log-1-*/log-1-part-*.zip'), reverse=True)
-    assert len(paths) == 2 and paths[0].parent == paths[1].parent
-    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: (list(map(str, paths)), 'ZIP'))
+    assert list(tmp_path.glob('*.zip')) == [destination]
+    with zipfile.ZipFile(destination) as archive:
+        assert archive.namelist() == ['part-0001.zip', 'part-0002.zip']
+        assert all(info.compress_type == zipfile.ZIP_STORED and info.file_size < 1700
+                   for info in archive.infolist())
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: ([str(destination)], 'ZIP'))
     page.import_zip()
     until(lambda: page.run_id == 2 and not page.loading)
     assert len(list_logs(tmp_path)) == 2
     assert (page.read_root / 'traces/1.jsonl').read_bytes() == b''.join(trace.read_bytes().splitlines(keepends=True)[-2:])
+
+
+@pytest.mark.parametrize('problem', ['unsafe path', 'different export', 'nested container'])
+def test_volume_container_rejects_bad_members_without_importing(tmp_path, problem):
+    trace, _ = write_logs(tmp_path, 1)
+    rng = random.Random(5)
+    trace.write_text(''.join(json.dumps({'message': rng.randbytes(900).hex()}) + '\n' for _ in range(3)))
+    parts = export_log_parts(tmp_path, 1, tmp_path, max_parts=2, limit=1700)
+    bundle = tmp_path / 'bundle.zip'
+    save_log_archive(parts, bundle)
+    name = '../escape.zip' if problem == 'unsafe path' else 'part-0002.zip'
+    if problem == 'different export':
+        replacement = export_log_parts(tmp_path, 1, tmp_path, max_parts=2, limit=1700)[1]
+    elif problem == 'nested container':
+        replacement = bundle
+    else:
+        replacement = parts[1]
+    bad = tmp_path / 'bad.zip'
+    with zipfile.ZipFile(bundle) as valid, zipfile.ZipFile(bad, 'w') as outer:
+        outer.comment = valid.comment
+        outer.write(parts[0], 'part-0001.zip')
+        outer.write(replacement, name)
+    target = tmp_path / 'import'
+    with pytest.raises(ValueError):
+        import_logs(target, [bad])
+    assert not list((target / 'imported-run-logs').iterdir())
 
 
 def test_gui_run_list_loads_ten_at_a_time_and_resets_source(log_page, tmp_path):

@@ -42,6 +42,24 @@ def windows(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_general_settings_sharing_buttons_are_import_then_export_in_one_row(windows, monkeypatch):
+    from PySide6.QtWidgets import QHBoxLayout
+    from lalc.i18n import tr
+
+    _, _, user, _ = windows
+    import_button, export_button = user.sharing_buttons
+    assert [button.text() for button in user.sharing_buttons] == [tr('Import…'), tr('Export…')]
+    card = import_button.parentWidget().layout()
+    row = card.itemAt(card.count() - 1).layout()
+    assert isinstance(row, QHBoxLayout)
+    assert [row.itemAt(index).widget() for index in range(row.count())] == [import_button, export_button]
+    calls = []
+    monkeypatch.setattr(user, 'open_sharing', calls.append)
+    import_button.click()
+    export_button.click()
+    assert calls == [False, True]
+
+
 def test_general_settings_switches_live_and_restores_saved_theme(windows, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPalette
