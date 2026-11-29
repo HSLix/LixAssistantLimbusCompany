@@ -179,7 +179,9 @@ def test_cancelled_import_and_export_clean_up(tmp_path):
     assert not (tmp_path / 'cancelled.zip').exists()
 
 
-def test_partial_export_keeps_latest_contiguous_records_and_imports_by_selection(tmp_path):
+def test_partial_export_keeps_latest_contiguous_records_and_imports_by_selection(tmp_path, monkeypatch):
+    from lalc import run_log_sharing
+
     trace, _ = write_logs(tmp_path, 1)
     evidence = tmp_path / 'evidence/1'
     evidence.mkdir(parents=True)
@@ -192,8 +194,18 @@ def test_partial_export_keeps_latest_contiguous_records_and_imports_by_selection
             output.write(raw.encode() + b'\n')
         output.write(b'{"unfinished":')
     default = export_log_parts(tmp_path, 1, tmp_path, limit=2400)
+    image_writes = []
+    copy = run_log_sharing.copy_content
+
+    def track_copy(content, stream, *, name=None):
+        if name and name.startswith('evidence/'):
+            image_writes.append(name)
+        return copy(content, stream, name=name)
+
+    monkeypatch.setattr(run_log_sharing, 'copy_content', track_copy)
     parts = export_log_parts(tmp_path, 1, tmp_path, max_parts=3, limit=2400)
     assert len(default) == 1 and len(parts) == 3
+    assert image_writes == ['evidence/1/4.png', 'evidence/1/3.png', 'evidence/1/2.png']
     for sequence, path in zip((4, 4, 3, 2), [*default, *parts]):
         assert path.stat().st_size < 2400
         with zipfile.ZipFile(path) as archive:

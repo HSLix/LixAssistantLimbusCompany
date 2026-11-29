@@ -218,6 +218,31 @@ def _record_images(root, run_id, record):
                 yield 'evidence/' + identity + image.suffix, image
 
 
+def _copy_trace_range(source, target, start, end, *, sizing=False):
+    """流式复制固定区间，保留取消及截断检查。"""
+    source.seek(start)
+    remaining = end - start
+    while remaining:
+        if sizing:
+            checkpoint()
+        else:
+            checkpoint(end - start - remaining, end - start, 'Trace')
+        chunk = source.read(min(65536, remaining))
+        if not chunk:
+            raise ValueError('Run log was truncated during export.')
+        target.write(chunk)
+        remaining -= len(chunk)
+
+
+def _zip_index(run_id, files, part, start, end):
+    """试算和正式写入共用索引结构与编码。"""
+    version = 2 if AI_REPAIR_SUMMARY in files else 1
+    metadata = dict(format='lalc-run-log', version=version, run_id=run_id, files=files)
+    if part is not None:
+        metadata.update(version=3, part={**part, 'start': start, 'end': end})
+    return json_bytes(metadata)
+
+
 def _export_range(root, run_id, destination, boundary, start, end, part=None, limit=None):
     """写入完整记录区间，只有最终 ZIP 符合大小限制才替换目标。"""
     require_disk([(destination.parent, end - start)])
@@ -225,15 +250,7 @@ def _export_range(root, run_id, destination, boundary, start, end, part=None, li
         stage = Path(directory)
         trace = stage / 'trace.jsonl'
         with trace_path(root, run_id).open('rb') as source, trace.open('wb') as target:
-            source.seek(start)
-            remaining = end - start
-            while remaining:
-                checkpoint(end - start - remaining, end - start, 'Trace')
-                chunk = source.read(min(65536, remaining))
-                if not chunk:
-                    raise ValueError('Run log was truncated during export.')
-                target.write(chunk)
-                remaining -= len(chunk)
+            _copy_trace_range(source, target, start, end)
         current = snapshot(root, run_id)
         if current[:2] != boundary[:2] or current[2] < boundary[2]:
             raise ValueError('Run log was replaced during export.')
@@ -259,19 +276,20 @@ def _export_range(root, run_id, destination, boundary, start, end, part=None, li
         if invoked or rounds:
             summary = _repair_summary(run_id, rounds, invoked, run_finished)
             files[AI_REPAIR_SUMMARY] = json.dumps(summary, indent=2, allow_nan=False).encode('ascii') + b'\n'
-        metadata = dict(format='lalc-run-log', version=2 if AI_REPAIR_SUMMARY in files else 1, run_id=run_id,
-                        files={name: dict(size=len(content), sha256=content_hash(content))
-                               for name, content in files.items()})
-        if part is not None:
-            metadata.update(version=3, part={**part, 'start': start, 'end': end})
+        index = {name: dict(size=len(content), sha256=content_hash(content)) for name, content in files.items()}
         require_disk([(destination.parent, sum(len(content) + 1024 for content in files.values()))])
         pending = stage / 'log.zip'
         with file_transfers("Writing ZIP", len(files)) as progress:
             with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr('run.json', json_bytes(metadata))
+                archive.writestr('run.json', _zip_index(run_id, index, part, start, end),
+                                 compress_type=zipfile.ZIP_STORED if part else zipfile.ZIP_DEFLATED)
                 for number, (name, content) in enumerate(files.items()):
                     checkpoint(number, len(files), name)
-                    with archive.open(name, 'w', force_zip64=True) as stream:
+                    if part and name.startswith('evidence/'):
+                        info = zipfile.ZipInfo(name)
+                    else:
+                        info = name
+                    with archive.open(info, 'w', force_zip64=True) as stream:
                         copy_content(content, stream, name=name)
                     progress.complete()
                     if limit is not None and archive.fp.tell() >= limit:
@@ -287,6 +305,48 @@ def _export_range(root, run_id, destination, boundary, start, end, part=None, li
     return True
 
 
+class _ZipSize:
+    """供 ZipFile 计算压缩结果及格式开销，无需保存试算数据。"""
+
+    def __init__(self):
+        self.position = 0
+
+    def tell(self):
+        return self.position
+
+    def seek(self, position):
+        self.position = position
+
+    def write(self, data):
+        self.position += len(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+
+def _part_fits(source, run_id, part, start, end, images, records, limit):
+    """只压缩正文来测大小，已压缩截图按原大小计入 ZIP。"""
+    sizes = {name: size for name, (first, size) in images.items() if first <= records}
+    image_bytes = sum(sizes.values())
+    if image_bytes >= limit:
+        return False
+    trace = f'traces/{run_id}.jsonl'
+    sizes[trace] = end - start
+    index = {name: dict(size=size, sha256='0' * 64) for name, size in sizes.items()}
+    target = _ZipSize()
+    with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('run.json', _zip_index(run_id, index, part, start, end), compress_type=zipfile.ZIP_STORED)
+        with archive.open(trace, 'w', force_zip64=True) as stream:
+            _copy_trace_range(source, stream, start, end, sizing=True)
+        # 能通过大小上限的分卷不会因省略截图内容而改变 ZIP64 偏移字段。
+        for name in sizes.keys() - {trace}:
+            checkpoint()
+            with archive.open(zipfile.ZipInfo(name), 'w', force_zip64=True):
+                pass
+    return target.tell() + image_bytes < limit
+
+
 def export_log_parts(root, run_id, directory, boundary=None, *, max_parts=1, limit=LOG_PART_LIMIT):
     """从最新完整记录向前分卷，返回工作目录内可独立导入的连续 ZIP。"""
     if type(max_parts) is not int or max_parts < 1 or not 0 < limit <= LOG_PART_LIMIT:
@@ -296,52 +356,60 @@ def export_log_parts(root, run_id, directory, boundary=None, *, max_parts=1, lim
     path = trace_path(root, run_id)
     export_id, end = uuid.uuid4().hex, boundary[2]
     parts = []
-    for index in range(1, max_parts + 1):
-        target = directory / f'{export_id}-part-{index:04}.zip'
-        part = dict(export_id=export_id, index=index, trace_end=boundary[2])
-        starts, images = [], set()
-        known_fit, estimate, trial_size = 0, 0, limit
-        for start, _, raw in lines(path, 0, end, True, Event()):
-            checkpoint()
-            starts.append(start)
-            estimate += len(raw) + 1
-            try:
-                record = json.loads(raw)
-            except (ValueError, UnicodeError):
-                record = None
-            for name, image in _record_images(root, run_id, record):
-                if name not in images:
-                    images.add(name)
-                    estimate += image.stat().st_size
-            if estimate >= trial_size:
-                if not _export_range(root, run_id, target, boundary, start, end, part, limit):
-                    break
-                known_fit = len(starts)
-                trial_size = estimate * 2
-        else:
-            if starts:
-                if starts[-1] != 0:
-                    starts.append(0)
-                if len(starts) == known_fit or _export_range(root, run_id, target, boundary, 0, end, part, limit):
-                    parts.append(target)
-                    break
-        upper = len(starts)
-        # 已试过的最大范围超限；保留最后一个通过实际 ZIP 大小校验的文件。
-        while known_fit + 1 < upper:
-            count = (known_fit + upper) // 2
-            if _export_range(root, run_id, target, boundary, starts[count - 1], end, part, limit):
-                known_fit = count
-            else:
-                upper = count
-        if not known_fit:
-            break
-        parts.append(target)
-        end = starts[known_fit - 1]
-        if not end:
-            break
+    with path.open('rb') as source:
+        for index in range(1, max_parts + 1):
+            target = directory / f'{export_id}-part-{index:04}.zip'
+            part = dict(export_id=export_id, index=index, trace_end=boundary[2])
+            start = _part_start(path, source, root, run_id, end, part, limit)
+            if start is None:
+                break
+            if not _export_range(root, run_id, target, boundary, start, end, part, limit):
+                raise ValueError('Log files changed during export.')
+            parts.append(target)
+            end = start
+            if not end:
+                break
     if not parts:
         raise ValueError('No log records fit in a ZIP smaller than 20 MB.')
     return parts
+
+
+def _part_start(path, source, root, run_id, end, part, limit):
+    """从最新事件向前找能装入本卷的记录边界。"""
+    starts, images = [], {}
+    known_fit, estimate, trial_size = 0, 0, limit
+    for start, _, raw in lines(path, 0, end, True, Event()):
+        checkpoint()
+        starts.append(start)
+        estimate += len(raw) + 1
+        try:
+            record = json.loads(raw)
+        except (ValueError, UnicodeError):
+            record = None
+        for name, image in _record_images(root, run_id, record):
+            if name not in images:
+                size = image.stat().st_size
+                images[name] = (len(starts), size)
+                estimate += size
+        if estimate >= trial_size:
+            if not _part_fits(source, run_id, part, start, end, images, len(starts), limit):
+                break
+            known_fit = len(starts)
+            trial_size = estimate * 2
+    else:
+        if starts:
+            if starts[-1] != 0:
+                starts.append(0)
+            if len(starts) == known_fit or _part_fits(source, run_id, part, 0, end, images, len(starts), limit):
+                return 0
+    upper = len(starts)
+    while known_fit + 1 < upper:
+        count = (known_fit + upper) // 2
+        if _part_fits(source, run_id, part, starts[count - 1], end, images, count, limit):
+            known_fit = count
+        else:
+            upper = count
+    return starts[known_fit - 1] if known_fit else None
 
 
 def _extract_log(stage, archive_path):
