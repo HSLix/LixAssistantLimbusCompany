@@ -2295,6 +2295,13 @@ Original pixel region: {2}</source>
       <source>Export log</source>
       <translation>导出日志</translation>
     </message>
+    <message><source>Export full log</source><translation>导出完整日志</translation></message>
+    <message><source>Partial export starts with the newest records. Each ZIP is smaller than 20 MB.</source><translation>局部导出从最新记录开始，每个 ZIP 小于 20 MB。</translation></message>
+    <message><source>Maximum ZIP files</source><translation>最多 ZIP 文件数</translation></message>
+    <message><source>Save log volumes to folder</source><translation>选择日志分卷的保存文件夹</translation></message>
+    <message><source>Saved {0} ZIP files to {1}.</source><translation>已将 {0} 个 ZIP 文件保存到 {1}。</translation></message>
+    <message><source>Log destination is occupied or is a link.</source><translation>日志保存位置已被占用或为链接。</translation></message>
+    <message><source>No log records fit in a ZIP smaller than 20 MB.</source><translation>没有可导出的日志记录能装入小于 20 MB 的 ZIP。</translation></message>
     <message>
       <source>Log imported successfully</source>
       <translation>日志导入完成</translation>

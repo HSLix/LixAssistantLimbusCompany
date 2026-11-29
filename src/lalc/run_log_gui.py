@@ -8,9 +8,9 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QRunnable, QRectF,
                             QSize, Qt, QThreadPool, QTimer, QSignalBlocker, QEvent, Signal, Slot)
 from PySide6.QtGui import QColor, QImage, QPainter, QTextLayout, QTextOption, QShortcut, QKeySequence
-from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QHBoxLayout, QListView, QListWidget,
+from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QListView, QListWidget,
                                QListWidgetItem, QFileDialog, QMessageBox, QStyledItemDelegate, QVBoxLayout, QWidget)
-from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget,
+from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget, SpinBox,
                             IndeterminateProgressRing, isDarkTheme, qconfig)
 
 from .work_files import WorkDirectory
@@ -19,7 +19,7 @@ from .file_content import FileContent, image_preview
 from .i18n import tr
 from .image_annotations import action_annotations, paint_annotations
 from .run_logs import image_metadata, read_page, run_manifest_ids, snapshot
-from .run_log_sharing import list_logs, export_log, import_log
+from .run_log_sharing import list_logs, export_log, export_log_parts, import_logs
 
 
 LOG_WINDOW = 40
@@ -431,7 +431,7 @@ class RunLogPage(QWidget):
         self.refresh_runs(preferred=key)
 
     def refresh_runs(self, *_, preferred=None):
-        """按来源过滤并按原始运行时间排序，导入身份独立于本机编号。"""
+        """按来源过滤并按首个可用事件时间排序。"""
         source = self.source_mode
         initial = self.selected_key is None
         if initial:
@@ -551,25 +551,59 @@ class RunLogPage(QWidget):
     def import_zip(self):
         """选择后直接检查并导入，取消或失败不留下半成品。"""
         from .sharing_gui import sharing_task
-        path, _ = QFileDialog.getOpenFileName(self, tr('Import log'), '', 'ZIP (*.zip)')
-        if not path:
+        paths, _ = QFileDialog.getOpenFileNames(self, tr('Import log'), '', 'ZIP (*.zip)')
+        if not paths:
             return
         try:
-            key = sharing_task(self, lambda: import_log(self.root, path))
+            keys = sharing_task(self, lambda: import_logs(self.root, paths))
             self.source_filter.setCurrentItem('all')
             self.source_mode = 'all'
-            self.refresh_runs(preferred=key)
+            self.refresh_runs(preferred=keys[0])
             QMessageBox.information(self, tr('Import log'), tr('Log imported successfully'))
         except InterruptedError:
             pass
         except Exception as error:
             QMessageBox.warning(self, tr('Import log'), str(error))
 
+    def export_options(self):
+        """返回局部导出的最大卷数，完整导出用 0 表示。"""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr('Export log'))
+        layout = QVBoxLayout(dialog)
+        full = CheckBox(tr('Export full log'), dialog)
+        layout.addWidget(full)
+        hint = BodyLabel(tr('Partial export starts with the newest records. Each ZIP is smaller than 20 MB.'), dialog)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        row = QHBoxLayout()
+        label = BodyLabel(tr('Maximum ZIP files'), dialog)
+        count = SpinBox(dialog)
+        count.setRange(1, 2_147_483_647)
+        label.setBuddy(count)
+        count.setAccessibleName(label.text())
+        row.addWidget(label)
+        row.addWidget(count)
+        layout.addLayout(row)
+        full.toggled.connect(hint.setDisabled)
+        full.toggled.connect(label.setDisabled)
+        full.toggled.connect(count.setDisabled)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return 0 if full.isChecked() else count.value()
+
     def export_zip(self):
-        """先压缩固定快照，再由系统保存对话框选择目标，安全替换文件。"""
+        """先生成固定快照，再原子保存单卷或整组分卷。"""
         from .sharing_gui import sharing_task
         from .file_content import FileContent, checkpoint, require_disk, write_content
+        from .page_packages import real_directory
         if self.run_id is None:
+            return
+        max_parts = self.export_options()
+        if max_parts is None:
             return
         root, identity = self.read_root, self.trace_run_id
         local_id = self.run_id
@@ -577,27 +611,47 @@ class RunLogPage(QWidget):
             boundary = snapshot(root, identity)
             with WorkDirectory() as directory:
                 archive = Path(directory) / 'log.zip'
-                sharing_task(self, lambda: export_log(root, identity, archive, boundary))
-                destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
-                if destination:
-                    def save():
-                        target = Path(destination)
-                        from .page_packages import real_directory
-                        real_directory(target.parent)
-                        if target.is_symlink():
-                            raise ValueError('ZIP destination must not be a link.')
-                        content = FileContent.from_path(archive)
-                        require_disk([(target.parent, len(content))])
-                        with WorkDirectory(dir=target.parent) as pending:
-                            output = Path(pending) / 'log.zip'
-                            write_content(output, content)
-                            checkpoint()
-                            output.replace(target)
-                    sharing_task(self, save)
+                if max_parts:
+                    archives = sharing_task(self, lambda: export_log_parts(root, identity, directory, boundary,
+                                                                           max_parts=max_parts))
+                else:
+                    sharing_task(self, lambda: export_log(root, identity, archive, boundary))
+                    archives = [archive]
+                multiple = len(archives) > 1
+                if multiple:
+                    parent = QFileDialog.getExistingDirectory(self, tr('Save log volumes to folder'))
+                    if not parent:
+                        return
+                    target = Path(parent) / f'log-{local_id}-{archives[0].name.split("-", 1)[0]}'
+                else:
+                    destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
+                    if not destination:
+                        return
+                    target = Path(destination)
+
+                def save():
+                    real_directory(target.parent)
+                    if target.is_symlink() or (multiple and target.exists()):
+                        raise ValueError(tr('Log destination is occupied or is a link.'))
+                    require_disk([(target.parent, sum(path.stat().st_size for path in archives))])
+                    with WorkDirectory(dir=target.parent) as pending:
+                        stage = Path(pending) / 'export'
+                        stage.mkdir()
+                        for index, path in enumerate(archives, 1):
+                            write_content(stage / f'log-{local_id}-part-{index:04}.zip', FileContent.from_path(path))
+                        checkpoint()
+                        if multiple:
+                            stage.rename(target)
+                        else:
+                            next(stage.iterdir()).replace(target)
+
+                sharing_task(self, save)
+                if multiple:
+                    QMessageBox.information(self, tr('Export log'), tr('Saved {0} ZIP files to {1}.').format(len(archives), target))
         except InterruptedError:
             pass
         except Exception as error:
-            QMessageBox.warning(self, tr('Export log'), str(error))
+            QMessageBox.warning(self, tr('Export log'), tr(str(error)))
 
     def select_run(self, item):
         """选择运行才检查文件；当前快照有追加时等待用户接受。"""

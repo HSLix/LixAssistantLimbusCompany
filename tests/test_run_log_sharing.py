@@ -1,4 +1,4 @@
-"""覆盖单日志 ZIP 快照、隔离导入、安全检查及左侧记录分批加载。
+"""覆盖运行日志 ZIP、局部分卷、隔离导入、安全检查及列表分批加载。
 
 从项目根目录运行：
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_run_log_sharing.py
@@ -7,6 +7,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_run_log_shari
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import random
 import stat
 import zipfile
 from pathlib import Path
@@ -15,8 +16,9 @@ import pytest
 from PIL import Image
 
 from lalc.application import ApplicationService
+from lalc.data_maintenance import DataMaintenance
 from lalc.file_content import file_operation
-from lalc.run_log_sharing import AI_REPAIR_SUMMARY, export_log, import_log, list_logs
+from lalc.run_log_sharing import AI_REPAIR_SUMMARY, export_log, export_log_parts, import_log, import_logs, list_logs
 from lalc.run_logs import read_page, snapshot
 from test_run_logs import write_logs, log_page
 
@@ -177,6 +179,88 @@ def test_cancelled_import_and_export_clean_up(tmp_path):
     assert not (tmp_path / 'cancelled.zip').exists()
 
 
+def test_partial_export_keeps_latest_contiguous_records_and_imports_by_selection(tmp_path):
+    trace, _ = write_logs(tmp_path, 1)
+    evidence = tmp_path / 'evidence/1'
+    evidence.mkdir(parents=True)
+    rng = random.Random(1)
+    with trace.open('ab') as output:
+        for sequence in range(1, 5):
+            Image.frombytes('RGB', (20, 20), rng.randbytes(1200)).save(evidence / f'{sequence}.png')
+            raw = json.dumps(dict(sequence=sequence, message=f'row-{sequence}', evidence_id=f'1/{sequence}',
+                                  recorded_at=f'2026-11-06T12:01:0{sequence}Z'))
+            output.write(raw.encode() + b'\n')
+        output.write(b'{"unfinished":')
+    default = export_log_parts(tmp_path, 1, tmp_path, limit=2400)
+    parts = export_log_parts(tmp_path, 1, tmp_path, max_parts=3, limit=2400)
+    assert len(default) == 1 and len(parts) == 3
+    for sequence, path in zip((4, 4, 3, 2), [*default, *parts]):
+        assert path.stat().st_size < 2400
+        with zipfile.ZipFile(path) as archive:
+            assert json.loads(archive.read('traces/1.jsonl'))['sequence'] == sequence
+            assert archive.read(f'evidence/1/{sequence}.png') == (evidence / f'{sequence}.png').read_bytes()
+
+    target = tmp_path / 'import'
+    keys = import_logs(target, [parts[2], default[0], parts[0], parts[1], parts[1]])
+    assert len(keys) == 2
+    entries = {row['key']: row for row in list_logs(target)}
+    joined = entries[keys[0]]['root']
+    assert [json.loads(raw)['sequence'] for raw in (joined / 'traces/1.jsonl').read_bytes().splitlines()] == [2, 3, 4]
+    assert sorted(path.name for path in (joined / 'evidence/1').iterdir()) == ['2.png', '3.png', '4.png']
+    assert 'part' not in json.loads((joined / 'run.json').read_bytes())
+    gap = import_logs(target, [parts[2], parts[0]])
+    assert len(gap) == 2
+    assert import_log(target, parts[1]) not in keys + gap
+    assert len(list_logs(target)) == 5
+    maintenance = DataMaintenance(ApplicationService(target))
+    assert maintenance.preview('logs', [keys[0]]).size > 0
+
+
+def test_partial_export_uses_final_compressed_size(tmp_path):
+    trace, _ = write_logs(tmp_path, 1)
+    record = json.dumps({'message': 'repeat' * 2000}).encode() + b'\n'
+    trace.write_bytes(record * 40)
+    paths = export_log_parts(tmp_path, 1, tmp_path, limit=2048, max_parts=9)
+    assert len(paths) == 1 and paths[0].stat().st_size < 2048
+    with zipfile.ZipFile(paths[0]) as archive:
+        assert archive.read('traces/1.jsonl') == trace.read_bytes()
+
+
+def test_partial_export_stops_if_the_next_record_cannot_fit(tmp_path):
+    trace, _ = write_logs(tmp_path, 1)
+    oversized = random.Random(2).randbytes(5000).hex()
+    trace.write_text('\n'.join(json.dumps({'message': text}) for text in ('old', oversized, 'new')) + '\n')
+    paths = export_log_parts(tmp_path, 1, tmp_path, max_parts=3, limit=1024)
+    assert len(paths) == 1
+    with zipfile.ZipFile(paths[0]) as archive:
+        assert json.loads(archive.read('traces/1.jsonl')) == {'message': 'new'}
+    trace.write_text(json.dumps({'message': oversized}) + '\n')
+    with pytest.raises(ValueError, match='No log records fit'):
+        export_log_parts(tmp_path, 1, tmp_path, limit=1024)
+
+
+def test_partial_import_rejects_conflicting_ranges_before_commit(tmp_path):
+    trace, _ = write_logs(tmp_path, 1)
+    rng = random.Random(3)
+    trace.write_text(''.join(json.dumps({'message': rng.randbytes(900).hex()}) + '\n' for _ in range(3)))
+    parts = export_log_parts(tmp_path, 1, tmp_path, max_parts=2, limit=1700)
+    assert len(parts) == 2
+    bad = tmp_path / 'bad.zip'
+    with zipfile.ZipFile(parts[1]) as source, zipfile.ZipFile(bad, 'w') as output:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == 'run.json':
+                metadata = json.loads(data)
+                metadata['part']['start'] += 1
+                metadata['part']['end'] += 1
+                data = json.dumps(metadata).encode()
+            output.writestr(name, data)
+    target = tmp_path / 'import'
+    with pytest.raises(ValueError, match='Conflicting ranges'):
+        import_logs(target, [parts[0], bad])
+    assert not list((target / 'imported-run-logs').iterdir())
+
+
 def test_gui_local_and_imported_show_numbers_and_manifests(log_page, tmp_path):
     from PySide6.QtCore import Qt
     app, page, path, until = log_page
@@ -224,7 +308,8 @@ def test_gui_local_and_imported_show_numbers_and_manifests(log_page, tmp_path):
 
 
 def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+    from qfluentwidgets import CheckBox, SpinBox
     import lalc.sharing_gui as sharing_gui
     app, page, path, until = log_page
     destination = tmp_path / 'saved.zip'
@@ -237,17 +322,48 @@ def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch):
         order.append('save-dialog')
         return str(destination), 'ZIP'
     monkeypatch.setattr(sharing_gui, 'sharing_task', task)
+    def accept_options(dialog):
+        assert not dialog.findChild(CheckBox).isChecked()
+        assert dialog.findChild(SpinBox).value() == 1
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(QDialog, 'exec', accept_options)
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', save)
     page.export_zip()
     assert destination.is_file()
     assert order == ['progress', 'save-dialog', 'progress']
-    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(destination), 'ZIP'))
+    with zipfile.ZipFile(destination) as archive:
+        assert json.loads(archive.read('run.json'))['version'] == 3
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: ([str(destination)], 'ZIP'))
     confirmations = []
     monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
     page.import_zip()
     until(lambda: page.runs.count() == 2)
     assert len(confirmations) == 1
     assert len(list_logs(tmp_path)) == 2
+
+
+def test_gui_saves_multiple_volumes_together_and_reopens_the_joined_log(log_page, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    import lalc.run_log_gui as log_gui
+    import lalc.sharing_gui as sharing_gui
+
+    _, page, trace, until = log_page
+    rng = random.Random(4)
+    trace.write_text(''.join(json.dumps({'message': rng.randbytes(900).hex(), 'level': 'info'}) + '\n'
+                             for _ in range(3)))
+    monkeypatch.setattr(page, 'export_options', lambda: 2)
+    monkeypatch.setattr(log_gui, 'export_log_parts', lambda *args, **kwargs: export_log_parts(*args, **kwargs, limit=1700))
+    monkeypatch.setattr(sharing_gui, 'sharing_task', lambda parent, operation: operation())
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *args: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: None)
+    page.export_zip()
+    paths = sorted(tmp_path.glob('log-1-*/log-1-part-*.zip'), reverse=True)
+    assert len(paths) == 2 and paths[0].parent == paths[1].parent
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: (list(map(str, paths)), 'ZIP'))
+    page.import_zip()
+    until(lambda: page.run_id == 2 and not page.loading)
+    assert len(list_logs(tmp_path)) == 2
+    assert (page.read_root / 'traces/1.jsonl').read_bytes() == b''.join(trace.read_bytes().splitlines(keepends=True)[-2:])
 
 
 def test_gui_run_list_loads_ten_at_a_time_and_resets_source(log_page, tmp_path):

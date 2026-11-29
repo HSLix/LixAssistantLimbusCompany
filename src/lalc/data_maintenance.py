@@ -18,7 +18,7 @@ from .manifest import ROLES, SECTIONS
 from .manifest_reference import ManifestReference
 from .page_packages import real_directory
 from .run_logs import retained_runs, run_summary, snapshot, trace_records
-from .run_log_sharing import list_logs
+from .run_log_sharing import list_logs, start_time
 from .runtime import atomic_write_json
 from .work_files import create_work_directory, work_file
 
@@ -233,14 +233,18 @@ class DataMaintenance:
         rows, invalid = [], 0
         for entry in list_logs(self.root, keys=keys, read_start=False, assign_missing=keys is None):
             try:
-                info = run_summary(entry["root"], entry.get("original_run_id", entry["run_id"]))
-                date = _datetime(info["started_at"]) if info["started_at"] else None
+                identity = entry.get("original_run_id", entry["run_id"])
+                info = run_summary(entry["root"], identity)
+                started_at = info["started_at"]
+                if started_at is None and entry["imported"]:
+                    started_at = start_time(entry["root"], identity)
+                date = _datetime(started_at) if started_at else None
             except DATA_ERRORS:
                 invalid += 1
                 continue
             cancelled = (info["result"] or {}).get("failure_code") == "user_cancelled"
             status = info["status"] if isinstance(info["status"], str) else "unknown"
-            rows.append({**entry, "started_at": info["started_at"], "date": date,
+            rows.append({**entry, "started_at": started_at, "date": date,
                          "status": "cancelled" if cancelled else status, "size": None})
         rows.sort(key=lambda row: (row["date"] or datetime.min.replace(tzinfo=UTC), str(row["key"])), reverse=True)
         return rows, invalid

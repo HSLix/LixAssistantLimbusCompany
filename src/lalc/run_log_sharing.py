@@ -23,6 +23,7 @@ from threading import Event
 
 
 AI_REPAIR_SUMMARY = 'ai-repair-summary.json'
+LOG_PART_LIMIT = 20_000_000
 
 
 def run_id_lock(root):
@@ -115,7 +116,7 @@ def start_time(root, run_id):
 
 
 def list_logs(root, *, keys=None, read_start=True, assign_missing=True):
-    """枚举本机与隔离导入日志，按原始开始时间排序。"""
+    """枚举本机与隔离导入日志，按首个可用的事件时间排序。"""
     result = []
     for path in (root / 'traces').glob('*.jsonl'):
         if re.fullmatch(r'[1-9][0-9]*', path.stem) and not path.is_symlink():
@@ -202,14 +203,32 @@ def export_log(root, run_id, destination, boundary=None):
     """在同一完整记录边界内压缩正文、原图和 AI 修复汇总。"""
     root, destination = Path(root), Path(destination)
     boundary = boundary or snapshot(root, run_id)
-    require_disk([(destination.parent, boundary[2])])
+    _export_range(root, run_id, destination, boundary, 0, boundary[2])
+
+
+def _record_images(root, run_id, record):
+    """只收录当前 Run 中存在且可安全读取的引用截图。"""
+    for identity in dict.fromkeys(_evidence(record)):
+        if re.fullmatch(fr'{run_id}/[0-9]+', identity):
+            image = image_path(root, run_id, {'evidence_id': identity})
+            if image is None:
+                raise ValueError('Invalid evidence path.')
+            real_directory(image.parent)
+            if image.is_file():
+                yield 'evidence/' + identity + image.suffix, image
+
+
+def _export_range(root, run_id, destination, boundary, start, end, part=None, limit=None):
+    """写入完整记录区间，只有最终 ZIP 符合大小限制才替换目标。"""
+    require_disk([(destination.parent, end - start)])
     with WorkDirectory(dir=destination.parent) as directory:
         stage = Path(directory)
         trace = stage / 'trace.jsonl'
         with trace_path(root, run_id).open('rb') as source, trace.open('wb') as target:
-            remaining = boundary[2]
+            source.seek(start)
+            remaining = end - start
             while remaining:
-                checkpoint(boundary[2] - remaining, boundary[2], 'Trace')
+                checkpoint(end - start - remaining, end - start, 'Trace')
                 chunk = source.read(min(65536, remaining))
                 if not chunk:
                     raise ValueError('Run log was truncated during export.')
@@ -220,13 +239,13 @@ def export_log(root, run_id, destination, boundary=None):
             raise ValueError('Run log was replaced during export.')
         files = {f'traces/{run_id}.jsonl': FileContent.from_path(trace)}
         rounds, invoked, run_finished = [], 0, False
-        for _, _, raw in lines(trace, 0, boundary[2], False, Event()):
+        for _, _, raw in lines(trace, 0, end - start, False, Event()):
             checkpoint()
             try:
                 record = json.loads(raw)
             except (ValueError, UnicodeError):
                 continue
-            if isinstance(record, dict):
+            if part is None and isinstance(record, dict):
                 event = record.get('event')
                 if event == 'agent_invoked':
                     invoked += 1
@@ -234,20 +253,17 @@ def export_log(root, run_id, destination, boundary=None):
                     rounds.append(_repair_round(record))
                 elif event == 'run_finished':
                     run_finished = True
-            for identity in _evidence(record):
-                if re.fullmatch(fr'{run_id}/[0-9]+', identity):
-                    image = image_path(root, run_id, {"evidence_id": identity})
-                    if image is None:
-                        raise ValueError('Invalid evidence path.')
-                    real_directory(image.parent)
-                    if image.is_file():
-                        files['evidence/' + identity + image.suffix] = FileContent.from_path(image)
+            for name, image in _record_images(root, run_id, record):
+                if name not in files:
+                    files[name] = FileContent.from_path(image)
         if invoked or rounds:
             summary = _repair_summary(run_id, rounds, invoked, run_finished)
             files[AI_REPAIR_SUMMARY] = json.dumps(summary, indent=2, allow_nan=False).encode('ascii') + b'\n'
         metadata = dict(format='lalc-run-log', version=2 if AI_REPAIR_SUMMARY in files else 1, run_id=run_id,
                         files={name: dict(size=len(content), sha256=content_hash(content))
                                for name, content in files.items()})
+        if part is not None:
+            metadata.update(version=3, part={**part, 'start': start, 'end': end})
         require_disk([(destination.parent, sum(len(content) + 1024 for content in files.values()))])
         pending = stage / 'log.zip'
         with file_transfers("Writing ZIP", len(files)) as progress:
@@ -258,19 +274,78 @@ def export_log(root, run_id, destination, boundary=None):
                     with archive.open(name, 'w', force_zip64=True) as stream:
                         copy_content(content, stream, name=name)
                     progress.complete()
+                    if limit is not None and archive.fp.tell() >= limit:
+                        return False
             checkpoint(len(files), len(files), 'ZIP')
+            if limit is not None and pending.stat().st_size >= limit:
+                return False
             if destination.is_symlink():
                 raise ValueError('ZIP destination must not be a link.')
             progress.update(phase="Finishing…")
             pending.replace(destination)
     progress.update(finished=True)
+    return True
 
 
-def import_log(root, archive_path):
-    """自动检查 ZIP 索引、路径和哈希，全部成功后一次提交隔离副本。"""
-    root = real_directory(Path(root))
-    folder = real_directory(root / 'imported-run-logs')
-    folder.mkdir(parents=True, exist_ok=True)
+def export_log_parts(root, run_id, directory, boundary=None, *, max_parts=1, limit=LOG_PART_LIMIT):
+    """从最新完整记录向前分卷，返回工作目录内可独立导入的连续 ZIP。"""
+    if type(max_parts) is not int or max_parts < 1 or not 0 < limit <= LOG_PART_LIMIT:
+        raise ValueError('Invalid log volume limit.')
+    root, directory = Path(root), Path(directory)
+    boundary = boundary or snapshot(root, run_id)
+    path = trace_path(root, run_id)
+    export_id, end = uuid.uuid4().hex, boundary[2]
+    parts = []
+    for index in range(1, max_parts + 1):
+        target = directory / f'{export_id}-part-{index:04}.zip'
+        part = dict(export_id=export_id, index=index, trace_end=boundary[2])
+        starts, images = [], set()
+        known_fit, estimate, trial_size = 0, 0, limit
+        for start, _, raw in lines(path, 0, end, True, Event()):
+            checkpoint()
+            starts.append(start)
+            estimate += len(raw) + 1
+            try:
+                record = json.loads(raw)
+            except (ValueError, UnicodeError):
+                record = None
+            for name, image in _record_images(root, run_id, record):
+                if name not in images:
+                    images.add(name)
+                    estimate += image.stat().st_size
+            if estimate >= trial_size:
+                if not _export_range(root, run_id, target, boundary, start, end, part, limit):
+                    break
+                known_fit = len(starts)
+                trial_size = estimate * 2
+        else:
+            if starts:
+                if starts[-1] != 0:
+                    starts.append(0)
+                if len(starts) == known_fit or _export_range(root, run_id, target, boundary, 0, end, part, limit):
+                    parts.append(target)
+                    break
+        upper = len(starts)
+        # 已试过的最大范围超限；保留最后一个通过实际 ZIP 大小校验的文件。
+        while known_fit + 1 < upper:
+            count = (known_fit + upper) // 2
+            if _export_range(root, run_id, target, boundary, starts[count - 1], end, part, limit):
+                known_fit = count
+            else:
+                upper = count
+        if not known_fit:
+            break
+        parts.append(target)
+        end = starts[known_fit - 1]
+        if not end:
+            break
+    if not parts:
+        raise ValueError('No log records fit in a ZIP smaller than 20 MB.')
+    return parts
+
+
+def _extract_log(stage, archive_path):
+    """校验 ZIP 索引、路径、范围和哈希，再解压到隔离目录。"""
     archive_path = Path(archive_path)
     if archive_path.is_symlink() or not archive_path.is_file():
         raise ValueError('ZIP must be a regular file.')
@@ -279,67 +354,180 @@ def import_log(root, archive_path):
         if ending is None:
             raise ValueError('Invalid ZIP index.')
         require_memory(ending[zipfile._ECD_SIZE] * 12)
-    with WorkDirectory(prefix='.pending-', dir=folder) as directory:
-        stage = Path(directory)
-        with zipfile.ZipFile(archive_path) as archive:
-            members = archive.infolist()
-            names = [info.filename for info in members]
-            if len(set(names)) != len(names) or 'run.json' not in names:
-                raise ValueError('Missing or duplicate ZIP members.')
-            for info in members:
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        names = [info.filename for info in members]
+        if len(set(names)) != len(names) or 'run.json' not in names:
+            raise ValueError('Missing or duplicate ZIP members.')
+        for info in members:
+            checkpoint()
+            if (info.flag_bits & 1 or info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                    or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG} or info.is_dir()):
+                raise ValueError('Unsupported ZIP member.')
+        require_memory(archive.getinfo('run.json').file_size * 12)
+        metadata = strict_json(archive.read('run.json'))
+        if type(metadata) is not dict:
+            raise ValueError('Invalid run log package.')
+        version = metadata.get('version')
+        fields = {'format', 'version', 'run_id', 'files'}
+        if version == 3:
+            fields.add('part')
+        if (set(metadata) != fields or metadata['format'] != 'lalc-run-log'
+                or type(version) is not int or version not in (1, 2, 3)
+                or type(metadata['run_id']) is not int or metadata['run_id'] < 1 or type(metadata['files']) is not dict):
+            raise ValueError('Invalid run log package.')
+        identity, files = metadata['run_id'], metadata['files']
+        trace_name = f'traces/{identity}.jsonl'
+        has_summary = version == 2
+        if (trace_name not in files or set(names) != {'run.json', *files}
+                or has_summary != (AI_REPAIR_SUMMARY in files)):
+            raise ValueError('ZIP contents do not match index.')
+        for name, record in files.items():
+            if (name not in {trace_name, AI_REPAIR_SUMMARY}
+                    and not re.fullmatch(fr'evidence/{identity}/[0-9]+\.(png|avif)', name)):
+                raise ValueError('Unexpected ZIP path.')
+            if (type(record) is not dict or set(record) != {'size', 'sha256'}
+                    or type(record['size']) is not int or record['size'] < 0
+                    or record['size'] != archive.getinfo(name).file_size
+                    or not isinstance(record['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', record['sha256'])):
+                raise ValueError('Invalid ZIP size or hash.')
+        if version == 3:
+            _validate_part(metadata['part'], files[trace_name]['size'])
+        require_disk([(stage, sum(info.file_size + 4096 for info in members))])
+        with file_transfers("Extracting files", len(files)) as progress:
+            for number, (name, record) in enumerate(files.items()):
+                transfer_file(0, record["size"], name)
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                digest, size = hashlib.sha256(), 0
+                with archive.open(name) as source, target.open('wb') as output:
+                    while chunk := source.read(65536):
+                        checkpoint(number, len(files), name)
+                        digest.update(chunk)
+                        size += len(chunk)
+                        if size > record['size']:
+                            raise ValueError('ZIP size mismatch.')
+                        output.write(chunk)
+                        transfer_file(size, record["size"], name)
+                if size != record['size'] or digest.hexdigest() != record['sha256']:
+                    raise ValueError('ZIP hash mismatch.')
+                transfer_file(size, record["size"], name, finished=True)
+                progress.complete()
+            if snapshot(stage, identity)[2] != (stage / trace_name).stat().st_size:
+                raise ValueError('Incomplete log record.')
+            checkpoint(len(files), len(files), 'Import')
+    return metadata, progress
+
+
+def _validate_part(part, trace_size):
+    """范围使用原始 Trace 的半开字节区间，卷号从最新处开始。"""
+    if (type(part) is not dict or set(part) != {'export_id', 'index', 'start', 'end', 'trace_end'}
+            or not isinstance(part['export_id'], str) or not re.fullmatch('[0-9a-f]{32}', part['export_id'])
+            or any(type(part[key]) is not int for key in ('index', 'start', 'end', 'trace_end'))
+            or part['index'] < 1 or not 0 <= part['start'] < part['end'] <= part['trace_end']
+            or (part['end'] == part['trace_end']) != (part['index'] == 1)
+            or part['end'] - part['start'] != trace_size):
+        raise ValueError('Invalid log volume range.')
+
+
+def _join_parts(group, stage):
+    """以原顺序合并已核验的连续正文，重复截图须一致。"""
+    first, metadata = group[0]
+    metadata = {**metadata, 'version': 1}
+    metadata.pop('part')
+    if len(group) == 1:
+        return first, metadata
+    trace = f"traces/{metadata['run_id']}.jsonl"
+    files = {}
+    require_disk([(stage, sum(item['files'][trace]['size'] for _, item in group))])
+    target_trace = stage / trace
+    target_trace.parent.mkdir(parents=True)
+    with target_trace.open('wb') as output:
+        for folder, item in reversed(group):
+            for name, info in item['files'].items():
                 checkpoint()
-                if (info.flag_bits & 1 or info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
-                        or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG} or info.is_dir()):
-                    raise ValueError('Unsupported ZIP member.')
-            require_memory(archive.getinfo('run.json').file_size * 12)
-            metadata = strict_json(archive.read('run.json'))
-            if (type(metadata) is not dict or set(metadata) != {'format', 'version', 'run_id', 'files'}
-                    or metadata['format'] != 'lalc-run-log' or type(metadata['version']) is not int or metadata['version'] not in (1, 2)
-                    or type(metadata['run_id']) is not int or metadata['run_id'] < 1 or type(metadata['files']) is not dict):
-                raise ValueError('Invalid run log package.')
-            identity, files = metadata['run_id'], metadata['files']
-            trace_name = f'traces/{identity}.jsonl'
-            has_summary = metadata['version'] == 2
-            if (trace_name not in files or set(names) != {'run.json', *files}
-                    or has_summary != (AI_REPAIR_SUMMARY in files)):
-                raise ValueError('ZIP contents do not match index.')
-            for name, record in files.items():
-                if (name not in {trace_name, AI_REPAIR_SUMMARY}
-                        and not re.fullmatch(fr'evidence/{identity}/[0-9]+\.(png|avif)', name)):
-                    raise ValueError('Unexpected ZIP path.')
-                if (type(record) is not dict or set(record) != {'size', 'sha256'}
-                        or type(record['size']) is not int or record['size'] < 0
-                        or record['size'] != archive.getinfo(name).file_size
-                        or not isinstance(record['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', record['sha256'])):
-                    raise ValueError('Invalid ZIP size or hash.')
-            require_disk([(folder, sum(info.file_size + 4096 for info in members))])
-            with file_transfers("Extracting files", len(files)) as progress:
-                for number, (name, record) in enumerate(files.items()):
-                    transfer_file(0, record["size"], name)
-                    target = stage / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    digest, size = hashlib.sha256(), 0
-                    with archive.open(name) as source, target.open('wb') as output:
-                        while chunk := source.read(65536):
-                            checkpoint(number, len(files), name)
-                            digest.update(chunk)
-                            size += len(chunk)
-                            if size > record['size']:
-                                raise ValueError('ZIP size mismatch.')
-                            output.write(chunk)
-                            transfer_file(size, record["size"], name)
-                    if size != record['size'] or digest.hexdigest() != record['sha256']:
-                        raise ValueError('ZIP hash mismatch.')
-                    transfer_file(size, record["size"], name, finished=True)
-                    progress.complete()
-                if snapshot(stage, identity)[2] != (stage / trace_name).stat().st_size:
-                    raise ValueError('Incomplete log record.')
-                checkpoint(len(files), len(files), 'Import')
-                key = str(uuid.uuid4())
-                progress.update(phase="Finishing…")
-                with run_id_lock(root):
-                    metadata['local_run_id'] = reserve_run_ids(root).start
-                    (stage / 'run.json').write_bytes(json_bytes(metadata))
-                    stage.rename(folder / key)
+                if name == trace:
+                    copy_content(FileContent(folder / name, info['size'], info['sha256']), output)
+                    continue
+                if name in files:
+                    if files[name] != info:
+                        raise ValueError('Conflicting screenshots in log volumes.')
+                    continue
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).rename(target)
+                files[name] = info
+    content = FileContent.from_path(target_trace)
+    files[trace] = dict(size=len(content), sha256=content.sha256)
+    return stage, {**metadata, 'files': files}
+
+
+def _part_groups(entries):
+    """只把同次导出的相邻卷归组，缺卷时保留可用区间。"""
+    batches = {}
+    for stage, metadata in entries:
+        part = metadata.get('part')
+        if part is None:
+            continue
+        batch = batches.setdefault(part['export_id'], {})
+        index = part['index']
+        if index in batch and batch[index][1] != metadata:
+            raise ValueError('Conflicting copies of a log volume.')
+        batch[index] = stage, metadata
+    for batch in batches.values():
+        ordered = sorted(batch)
+        group = [batch[ordered[0]]]
+        for index in ordered[1:]:
+            previous = group[-1][1]
+            current = batch[index][1]
+            newer, older = previous['part'], current['part']
+            consecutive = index == newer['index'] + 1
+            if (previous['run_id'] != current['run_id'] or newer['trace_end'] != older['trace_end']
+                    or newer['start'] < older['end'] or consecutive != (newer['start'] == older['end'])):
+                raise ValueError('Conflicting ranges in log volumes.')
+            if not consecutive:
+                yield group
+                group = []
+            group.append(batch[index])
+        yield group
+
+
+def import_logs(root, archive_paths):
+    """一次选择内拼接连续卷，再以普通隔离日志提交；失败时撤回本批次。"""
+    root = real_directory(Path(root))
+    folder = real_directory(root / 'imported-run-logs')
+    folder.mkdir(parents=True, exist_ok=True)
+    with WorkDirectory(prefix='.pending-', dir=folder) as directory:
+        work = Path(directory)
+        entries = []
+        for number, path in enumerate(archive_paths):
+            stage = work / f'input-{number}'
+            stage.mkdir()
+            metadata, progress = _extract_log(stage, path)
+            entries.append((stage, metadata))
+        if not entries:
+            return []
+        pending = [(stage, metadata) for stage, metadata in entries if 'part' not in metadata]
+        for number, group in enumerate(_part_groups(entries)):
+            pending.append(_join_parts(group, work / f'joined-{number}'))
+        checkpoint()
+        committed = []
+        progress.update(phase='Finishing…')
+        with run_id_lock(root):
+            try:
+                for (stage, metadata), local_id in zip(pending, reserve_run_ids(root, len(pending))):
+                    target = folder / str(uuid.uuid4())
+                    (stage / 'run.json').write_bytes(json_bytes({**metadata, 'local_run_id': local_id}))
+                    stage.rename(target)
+                    committed.append((stage, target))
+            except OSError:
+                for stage, target in reversed(committed):
+                    target.rename(stage)
+                raise
     progress.update(finished=True)
-    return key
+    return [target.name for _, target in committed]
+
+
+def import_log(root, archive_path):
+    """保留单包调用入口，分卷独自导入时可直接阅读。"""
+    return import_logs(root, [archive_path])[0]
