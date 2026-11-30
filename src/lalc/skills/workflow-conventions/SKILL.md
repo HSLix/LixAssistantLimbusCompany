@@ -10,6 +10,8 @@ description: LALC Workflow 的共用编写规范。创建、修改或审查 Plan
 - Subworkflow 和 Step 可各定义一个公开观察函数 `condition(ctx, *, ...) -> ...`。Task Workflow、Subworkflow 和 Step 用 `ctx.condition("step.example", ...)` 显式查询；可查自己、跨层查询或在 condition 内组合其他 condition，禁止循环嵌套调用。Plan 和 Recovery Rule 不调用它。参数独立于 execute，返回值沿用普通 Component 约束；简单判据优先用 bool，需要时返回观察证据。False 是普通返回值，异常由调用方处理。进入和恢复 Step 时执行器不自动调用 condition。
 - condition 通过 ctx.action 调用观察类能力，不能调用控制动作或 ctx.call；可读 RunState，观察时不修改业务进度。调用方自行安排截图、共享 OCR 结果和局部补识别；框架不自动刷新或缓存识别结果。
 - 需要把同帧 OCR 的文字和中心点传给接收 `ocr_texts`／`ocr_centers` 的组件时，用 `from lalc import ocr_condition_args`，再传 `**ocr_condition_args(result)`，不手拆列表。它不截图、不调用 OCR，也不转换坐标；需要置信度、文本框等字段时保留原结果。
+- 页面、按钮、弹窗等文字匹配用 `from lalc import normalize_match_text`，OCR 原文和关键词用相同参数。默认 `form="NFKD"`、`alnum_only=True`，例如 `normalize_match_text("Ｒｙōｓｈū 租借")` 得到 `"ryoshu租借"`；音标需要区分时用 `form="NFKC"`。只有比较需要保留标点或空白时才传 `alnum_only=False`；它仍做 Unicode 归一化和大小写折叠，也保留 NFKD 拆出的组合标记。
+- 归一化结果只用于匹配。保留日志和显示原文；数值与时间解析、素材 ID、别名路径和已有持久键不迁移到此函数。特殊判据可保留本地实现并说明原因；多个目标归一化后相同，不自动选第一个。修改已有判据时检查正反例，不顺手改阈值或业务分支。
 - 动作 Step 是一次局部尝试：重新观察并复查输入条件，适用才执行一次动作或一组固定动作，然后用 `-> None` 返回。入口失配直接零输入返回。需要与分流共享判据时，Step 在输入前通过 ctx.condition 显式复查。纯观察 Step 可返回有实际用途的识别数据。
 - 动作 Step 不轮询或承诺业务完成；Workflow 用新画面验收并决定后续动作。购买等不可安全重复的输入，未确认之前不能因分支重复命中而重放。变更旧接口前检查所有调用方。
 - Task Workflow 负责完整分派；Subworkflow 默认有限编排，需要时可用有界循环。联网循环每轮都先处理确认的错误弹窗和正常过渡，再选业务或未知分支。通用等待和未知也是分支；同一分支允许连续执行三次，第四次仍命中则在执行前抛 ExecutionFailure；总预算不重置。局内战斗可保留有界循环，注明回合及动画不依赖网络，进出战斗的加载仍由外层处理。详见 [分派与等待](references/dispatch-and-wait.md)。

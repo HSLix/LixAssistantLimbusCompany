@@ -7,8 +7,9 @@ import importlib.util
 import math
 import os
 import threading
+import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 MODEL_HASHES = {
@@ -19,6 +20,16 @@ _DET_OPTIONS = ("thresh", "box_thresh", "unclip_ratio", "use_dilation", "score_m
 # 单帧 OCR 的算子图很小：onnxruntime 默认按物理核开 intra 线程，多核机器上线程过度订阅只多耗 CPU。
 MAX_INTRA_THREADS = 8
 INTER_THREADS = 1
+
+
+def normalize_match_text(
+    text: str, *, form: Literal["NFKD", "NFKC"] = "NFKD", alnum_only: bool = True
+) -> str:
+    """生成匹配用文本；关闭过滤时保留归一化后的空白、标点和组合标记。"""
+    if form not in ("NFKD", "NFKC"):
+        raise ValueError("form must be NFKD or NFKC.")
+    normalized = unicodedata.normalize(form, text).casefold()
+    return "".join(char for char in normalized if char.isalnum()) if alnum_only else normalized
 
 
 def ocr_condition_args(result: dict[str, Any]) -> dict[str, list[str] | list[list[int]]]:

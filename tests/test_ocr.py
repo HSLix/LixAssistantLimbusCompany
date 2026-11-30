@@ -1,4 +1,4 @@
-"""覆盖共享 OCR 的坐标、校验、懒加载、串行复用、中断及正式 Action 日志，不加载真实模型。
+"""覆盖共享 OCR 的坐标、校验、文本匹配、懒加载、串行复用、中断及正式 Action 日志，不加载真实模型。
 
 项目根目录运行：QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_ocr.py
 """
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lalc import ocr, ocr_condition_args
+from lalc import normalize_match_text, ocr, ocr_condition_args
 from lalc.actions import application_actions
 from lalc.application import ApplicationService
 from lalc.focused import FocusedAutomationSession, WindowError
@@ -44,6 +44,19 @@ def test_ocr_condition_args_preserves_text_order_and_independent_coordinates():
     arguments["ocr_centers"][0][0] = 99
     assert result["items"][0]["centerxy"] == [13, 11]
     assert ocr_condition_args({"items": []}) == {"ocr_texts": [], "ocr_centers": []}
+
+
+def test_normalize_match_text_defaults_to_accent_insensitive_alphanumeric_matching():
+    assert normalize_match_text("Ｒｙōｓｈū ！租借 ９") == "ryoshu租借9"
+    assert normalize_match_text(" ！ ") == ""
+    assert normalize_match_text("Ｒｙōｓｈū ！租借 ９", form="NFKC") == "ryōshū租借9"
+
+
+def test_normalize_match_text_can_keep_non_alphanumeric_characters():
+    assert normalize_match_text(" ō／９！ ", alnum_only=False) == " o\u0304/9! "
+    assert normalize_match_text(" ō／９！ ", form="NFKC", alnum_only=False) == " ō/9! "
+    with pytest.raises(ValueError, match="NFKD or NFKC"):
+        normalize_match_text("text", form="NFC")
 
 
 def test_roi_coordinates_and_no_text_rewriting():
