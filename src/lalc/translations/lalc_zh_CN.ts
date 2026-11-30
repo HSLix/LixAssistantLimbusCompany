@@ -2680,7 +2680,7 @@ Original pixel region: {2}</source>
     </message>
     <message><source>Remote MCP</source><translation>远程 MCP</translation></message>
     <message><source>Connection</source><translation>连接</translation></message>
-    <message><source>Copy Codex configuration</source><translation>复制 Codex 配置</translation></message>
+    <message><source>Copy client configuration</source><translation>复制客户端配置</translation></message>
     <message><source>Copy token</source><translation>复制令牌</translation></message>
     <message><source>Connection token — shown once</source><translation>连接令牌（仅显示一次）</translation></message>
     <message><source>Generate / reset connection token</source><translation>生成／重置连接令牌</translation></message>
@@ -2688,7 +2688,7 @@ Original pixel region: {2}</source>
     <message><source>Invalidate the old token, turn off MCP control and stop related operations?</source><translation>使旧令牌失效、关闭 MCP 控制并停止相关操作？</translation></message>
     <message><source>Latest published Manifest</source><translation>最新已发布 Manifest</translation></message>
     <message><source>Local port</source><translation>本机端口</translation></message>
-    <message><source>Mac Codex → Tailscale HTTPS → Windows LALC. Conversations stay in Codex.</source><translation>Mac Codex → Tailscale HTTPS → Windows LALC。对话保留在 Codex。</translation></message>
+    <message><source>Any MCP client → LALC workbench. Remote clients use the Tailscale HTTPS address; local clients spawn LALC's stdio entry.</source><translation>任意 MCP 客户端 → LALC 工作台。远程客户端使用 Tailscale HTTPS 地址；本地客户端由 LALC 的 stdio 入口启动。</translation></message>
     <message><source>Never used</source><translation>尚未使用</translation></message>
     <message><source>No</source><translation>否</translation></message>
     <message><source>Not initialized</source><translation>尚未初始化</translation></message>
@@ -2701,7 +2701,7 @@ Original pixel region: {2}</source>
     <message><source>Replace the unpublished Candidate and its baseline? Page drafts, published versions, Assets and operation history are retained.</source><translation>替换未发布的 Candidate 及比较基线？页面草稿、已发布版本、识别素材 和操作记录保留。</translation></message>
     <message><source>Reset connection token</source><translation>重置连接令牌</translation></message>
     <message><source>Save connection</source><translation>保存连接设置</translation></message>
-    <message><source>Save the Tailscale HTTPS address first.</source><translation>请先保存 Tailscale HTTPS 地址。</translation></message>
+    <message><source>Save the connection address first for HTTP clients.</source><translation>请先为 HTTP 客户端保存连接地址。</translation></message>
     <message><source>MCP control: {0} · Controller: {1}
 Run: {2} · Operation: {3}</source><translation>MCP 控制：{0} · 控制者：{1}
 Run：{2} · 操作：{3}</translation></message>
