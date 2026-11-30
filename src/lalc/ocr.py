@@ -21,6 +21,17 @@ MAX_INTRA_THREADS = 8
 INTER_THREADS = 1
 
 
+def ocr_condition_args(result: dict[str, Any]) -> dict[str, list[str] | list[list[int]]]:
+    """将已有 OCR 条目投影为 Condition 参数；保留顺序和原图坐标，不触发识别。"""
+    texts: list[str] = []
+    centers: list[list[int]] = []
+    for item in result["items"]:
+        center_x, center_y = item["centerxy"]
+        texts.append(item["text"])
+        centers.append([center_x, center_y])
+    return {"ocr_texts": texts, "ocr_centers": centers}
+
+
 def engine_threads(cpu_count: int | None = None) -> tuple[int, int]:
     """返回 (intra_op, inter_op) 线程上限；按核数取一半并封顶 8。
 

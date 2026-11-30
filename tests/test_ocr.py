@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lalc import ocr
+from lalc import ocr, ocr_condition_args
 from lalc.actions import application_actions
 from lalc.application import ApplicationService
 from lalc.focused import FocusedAutomationSession, WindowError
@@ -28,6 +28,22 @@ def output():
     return SimpleNamespace(boxes=np.array([[[1, 2], [5, 2], [5, 4], [1, 4]],
                                             [[0, 0], [1, 0], [1, 1], [0, 1]]]),
                            txts=["战斗开始", "低分"], scores=[0.97, 0.2])
+
+
+def test_ocr_condition_args_preserves_text_order_and_independent_coordinates():
+    result = {"observation": 3, "items": [
+        {"text": " 继续 ", "centerxy": [13, 11], "score": 0.9},
+        {"text": "继续", "centerxy": [20, 30]},
+        {"text": " 继续 ", "centerxy": [45, 60]},
+    ]}
+
+    arguments = ocr_condition_args(result)
+
+    assert arguments == {"ocr_texts": [" 继续 ", "继续", " 继续 "],
+                         "ocr_centers": [[13, 11], [20, 30], [45, 60]]}
+    arguments["ocr_centers"][0][0] = 99
+    assert result["items"][0]["centerxy"] == [13, 11]
+    assert ocr_condition_args({"items": []}) == {"ocr_texts": [], "ocr_centers": []}
 
 
 def test_roi_coordinates_and_no_text_rewriting():
