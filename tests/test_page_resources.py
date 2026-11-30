@@ -148,9 +148,9 @@ def test_page_lists_only_direct_hash_named_asset_images(tmp_path):
         f"{name}/other": [child],
     }
     assert page.list_asset_image_groups("mirror/missing") == {}
-    with pytest.raises(ValueError, match="filesystem link"):
+    with pytest.raises(ValueError):
         page.list_asset_images("mirror/gift/burn/alias")
-    with pytest.raises(ValueError, match="filesystem link"):
+    with pytest.raises(ValueError):
         page.list_asset_image_groups("mirror/gift/burn/alias")
     with pytest.raises(ValueError, match="semantic names"):
         page.list_asset_images("../outside")

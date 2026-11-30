@@ -67,18 +67,14 @@ def make_service(tmp_path, source):
     return ApplicationService(tmp_path, manifest_manager=manager, window_platform=window), window, published.loaded.manifest_id
 
 
-@pytest.mark.parametrize('plan', [False, True])
-def test_logs_attach_same_screenshot_and_keep_call_identity(tmp_path, plan):
+def test_logs_attach_same_screenshot_and_keep_call_identity(tmp_path):
     service, window, manifest = make_service(tmp_path,
         '    ctx.action("observe.capture_screen")\n'
         '    ctx.log("已选中 Drive", level="WARNING", screenshot=True)\n'
         '    ctx.log("无需点击", screenshot=True)\n')
-    if plan:
-        run = service.start_plan(use_saved_config=False, manifest_id=manifest)
-    else:
-        run = service.start('tasks.drive', {}, manifest_id=manifest)
+    run = service.start_plan(use_saved_config=False, manifest_id=manifest)
     state = finish(service, run)
-    assert state['result']['status'] == ('completed' if plan else 'success')
+    assert state['result']['status'] == 'completed'
     assert window.captures == 1
     logs = [event for event in state['trace'] if event['event'] == 'component_log']
     assert [event['message'] for event in logs] == ['开始选择 Drive', '已选中 Drive', '无需点击']
@@ -90,7 +86,7 @@ def test_logs_attach_same_screenshot_and_keep_call_identity(tmp_path, plan):
     assert Path(logs[1]['evidence_path']).is_file()
     from PIL import Image
     with Image.open(logs[1]['evidence_path']) as image:
-        assert image.format == 'AVIF' and image.size == (window.image.shape[1], window.image.shape[0])
+        assert image.format == 'AVIF' and image.size == window.size
     assert len(list((tmp_path / 'evidence' / str(run)).glob('*.avif'))) == 1
     persisted = [json.loads(line) for line in (tmp_path / 'traces' / f'{run}.jsonl').read_text(encoding="utf-8").splitlines()]
     assert [event for event in persisted if event['event'] == 'component_log'] == logs

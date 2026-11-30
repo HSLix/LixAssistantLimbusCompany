@@ -413,11 +413,12 @@ def test_usage_index_survives_later_step_failure(tmp_path):
     assert len(stored["detections"]) == 2
 
 
-@pytest.mark.parametrize("operation", ["match", "crop"])
+@pytest.mark.parametrize("operation", ["match_asset", "match_feature", "crop_asset"])
 def test_components_cannot_bypass_asset_trusted_action_gate(tmp_path, operation):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
-    call = 'str(ctx.match_asset("ui/claim"))' if operation == "match" else 'str(ctx.crop_asset("ui/claim", region={"x":2,"y":1,"width":2,"height":2}))'
+    region = ', region={"x":2,"y":1,"width":2,"height":2}' if operation == "crop_asset" else ''
+    call = f'str(ctx.{operation}("ui/claim"{region}))'
     (candidate / "step.py").write_text('"""验证素材调用权限。"""\nfrom lalc import step\n@step\ndef execute(ctx) -> str:\n    return '+call+'\n', encoding="utf-8")
     (candidate / "manifest.json").write_text(json.dumps({"schema_version":2,"components":{"steps.find":{"source_path":"step.py"}},"recovery_rules":{}}), encoding="utf-8")
     manager = ManifestManager(tmp_path)

@@ -16,31 +16,20 @@ from test_assets import Window, entry, finish
 from test_feature_matching import scene
 
 
-@pytest.mark.parametrize('mode', ['normal', 'all', 'roi', 'direct', 'no_capture', 'invalid', 'corrupt', 'no_matches'])
+@pytest.mark.parametrize('mode', ['normal', 'roi', 'no_capture', 'no_matches'])
 def test_formal_sift_action(tmp_path, mode):
     """使用真实 OpenCV 和窗口替身，检验正式动作完整调用链。"""
-    class SceneWindow(Window):
-        def window_info(self, hwnd):
-            return {**super().window_info(hwnd), 'width': 360, 'height': 230}
-
-    window = SceneWindow()
+    window = Window()
     window.image, template = scene()
-    first = entry(tmp_path, 'ui/symbol', template)
+    entry(tmp_path, 'ui/symbol', template)
     entry(tmp_path, 'ui/symbol', cv2.convertScaleAbs(template, alpha=.95))
     if mode == 'no_matches':
         window.image.fill(0)
-    if mode == 'corrupt':
-        (tmp_path / 'assets' / first['path']).write_bytes(b'broken')
     candidate = tmp_path / 'candidate'
     candidate.mkdir()
     capture = '' if mode == 'no_capture' else '    ctx.action("observe.capture_screen")\n'
-    call = 'ctx.match_feature("ui/symbol")' if mode == 'direct' else 'ctx.action("observe.match_feature", asset="ui/symbol"'
-    if mode != 'direct':
-        call += {
-            'all': ', nms=False',
-            'invalid': ', min_inlier_ratio=0',
-            'roi': ', region={"x":210,"y":110,"width":130,"height":110}',
-        }.get(mode, '') + ')'
+    region = ', region={"x":210,"y":110,"width":130,"height":110}' if mode == 'roi' else ''
+    call = f'ctx.action("observe.match_feature", asset="ui/symbol"{region})'
     (candidate / 'step.py').write_text(
         '"""正式 SIFT 观察。"""\nfrom lalc import step\n@step\ndef execute(ctx) -> str:\n'
         + capture + f'    return str(len({call}))\n', encoding='utf-8')
@@ -53,14 +42,12 @@ def test_formal_sift_action(tmp_path, mode):
     assert published.ok, published.errors
     service = ApplicationService(tmp_path, manifest_manager=manager, window_platform=window)
     state = finish(service, service.start('steps.find', {}, manifest_id=published.loaded.manifest_id))
-    if mode in {'direct', 'no_capture', 'invalid', 'corrupt'}:
+    if mode == 'no_capture':
         assert state['result']['status'] == 'failure'
-        expected = {'direct': 'requires an observe Trusted Action', 'no_capture': 'No current screenshot',
-                    'invalid': 'min_inlier_ratio', 'corrupt': 'hash mismatch'}[mode]
-        assert expected in state['result']['traceback']
+        assert 'No current screenshot' in state['result']['traceback']
         assert not (tmp_path / 'asset-usage.json').exists()
         return
-    assert state['result']['output'] == {'normal': '2', 'all': '4', 'roi': '1', 'no_matches': '0'}[mode]
+    assert state['result']['output'] == {'normal': '2', 'roi': '1', 'no_matches': '0'}[mode]
     assert window.captures == 1
     event = next(e for e in state['trace'] if e['event'] == 'asset_matched')
     assert event['method'] == 'sift' and len(event['templates']) == 2

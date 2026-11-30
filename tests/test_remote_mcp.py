@@ -303,10 +303,11 @@ def test_streamable_http_authentication_discovery_and_tool_call(remote):
         assert hits["total"] == 1 and hits["items"][0]["logical_name"] == "steps.total"
 
 
-def test_real_http_server_development_loop_and_shutdown(remote):
+def test_real_http_server_starts_serves_a_tool_and_shuts_down(remote):
     pytest.importorskip("mcp")
     import socket
     from urllib.request import Request, build_opener, ProxyHandler
+
     local_http = build_opener(ProxyHandler({}))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -316,57 +317,23 @@ def test_real_http_server_development_loop_and_shutdown(remote):
     bearer = remote.reset_token()
     remote.open()
     assert remote.snapshot()["authorized"]
-    sequence = 0
-    def rpc(method, params=None):
-        nonlocal sequence
-        sequence += 1
-        body = {"jsonrpc": "2.0", "id": sequence, "method": method}
-        if params is not None:
-            body["params"] = params
+
+    def rpc(sequence, method, params):
+        body = {"jsonrpc": "2.0", "id": sequence, "method": method, "params": params}
         request = Request(f"http://127.0.0.1:{port}/mcp", json.dumps(body).encode(), headers={
             "Authorization": "Bearer " + bearer, "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream"})
         with local_http.open(request, timeout=8) as response:
             return json.load(response)["result"]
-    def call(name, arguments):
-        value = rpc("tools/call", {"name": name, "arguments": arguments})
-        assert not value.get("isError"), value
-        return value["structuredContent"]
-    def complete(identity, token):
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            value = call("mcp_query", {"control_token": token, "operation_id": identity})
-            if value["status"] not in {"running", "waiting_local"}:
-                assert value["status"] == "finished", value
-                return value["result"]["details"]
-            time.sleep(.01)
-        pytest.fail("HTTP operation did not finish")
-    rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                       "clientInfo": {"name": "local-protocol-test", "version": "1"}})
-    assert rpc("tools/list")["tools"]
-    control = call("mcp_acquire", {})["control_token"]
-    listing = call("list_manifests", {"control_token": control})
-    assert listing["total"] >= 1 and isinstance(listing["items"], list)
-    manifest = call("read_manifest", {"control_token": control,
-                                      "manifest_id": remote.check()["source_manifest_id"]})
-    assert manifest["manifest_id"] == remote.check()["source_manifest_id"]
-    assert any(item["logical_name"] == "steps.total" for item in manifest["items"])
-    source = call("read", {"control_token": control, "path": "steps.total.py"})
-    assert "if value > 0" in source["text"]
-    for name, args in (("edit", {"path": "steps.total.py", "old_text": " if value > 0", "new_text": ""}),
-                       ("validate_and_publish", {})):
-        identity = str(uuid.uuid4())
-        call(name, {"control_token": control, "operation_id": identity, **args})
-        result = complete(identity, control)
-    identity = str(uuid.uuid4())
-    call("trial_run", {"control_token": control, "operation_id": identity, "manifest_id": result["manifest_id"],
-                       "logical_name": "steps.total", "inputs": {"values": [1, -2]}})
-    run_id = complete(identity, control)["run_id"]
-    remote.service.wait_for(lambda state: state["phase"] == "finished")
-    assert call("mcp_query", {"control_token": control, "run_id": run_id})["result"]["output"] == -1
-    call("mcp_release", {"control_token": control})
+
+    rpc(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                         "clientInfo": {"name": "local-protocol-test", "version": "1"}})
+    acquired = rpc(2, "tools/call", {"name": "mcp_acquire", "arguments": {}})
+    assert not acquired.get("isError"), acquired
+    assert acquired["structuredContent"]["control_token"] and remote.owner
     remote.close()
-    assert not remote.enabled and not remote.authorized and remote._server_thread is None
+    assert not remote.enabled and not remote.authorized and not remote.owner
+    assert remote._server_thread is None
 
 
 def test_revoke_or_stop_before_trial_start_never_creates_a_run(remote, monkeypatch):

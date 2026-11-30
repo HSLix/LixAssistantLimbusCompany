@@ -82,11 +82,14 @@ def test_invalid_and_legacy_declarations_rejected(drafts, app, declaration):
 
 @pytest.mark.parametrize('decision', ['confirm', 'close', 'cancel', 'stale'])
 def test_dedicated_availability_confirmation(drafts, app, decision):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QWidget
+    from shiboken6 import isValid
+
     snapshot = install_source(drafts)
     request = PreviewRequest(drafts, snapshot, '停用测试', ('session', 1, 1))
     request.enabled = False
     # Qt parent 必须为 QWidget；测试窗口保留真实生命周期属性。
-    from PySide6.QtWidgets import QWidget
     window = QWidget()
     window.jobs, window.closing = [], False
     dialog = PageAvailabilityDialog(request, window)
@@ -105,8 +108,6 @@ def test_dedicated_availability_confirmation(drafts, app, decision):
         dialog.apply_change()
         assert request.result['status'] == 'failed'
     assert PageAvailability(drafts.installed.parent).enabled('sample.py') is (decision != 'confirm')
-    from PySide6.QtCore import QCoreApplication, QEvent
-    from shiboken6 import isValid
     dialog.close()
     QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
     assert not isValid(dialog)

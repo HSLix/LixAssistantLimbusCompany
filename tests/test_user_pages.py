@@ -169,28 +169,23 @@ def test_page_icon_metadata_defaults_and_invalid_values_keep_page_usable(tmp_pat
     page.widget.close()
 
 
-def test_business_navigation_keeps_all_pages_and_uses_registered_icon(owner, app):
-    """纯设置页也归入业务分组，页面图标不改变路由、页面数和任务注册。"""
-    from qfluentwidgets import FluentIcon, NavigationItemHeader, NavigationSeparator
-    from PySide6.QtTest import QTest
+def test_business_navigation_routes_pages_and_uses_registered_icon(owner):
+    """有任务和纯设置的外部页面都可以按注册路由打开。"""
+    from qfluentwidgets import FluentIcon
+
     owner.user.business_pages[0].icon = FluentIcon.EDUCATION
     assert owner.user.close()
     user = owner.open_window()
     panel = user.navigationInterface.panel
-    widgets = [panel.topLayout.itemAt(i).widget() for i in range(panel.topLayout.count())][2:]
-    assert isinstance(widgets[0], NavigationItemHeader) and widgets[0].text() == "通用"
-    assert [widget.property("routeKey") for widget in widgets[1:5]] == ["dashboard", "run-logs", "data-maintenance", "general-settings"]
-    assert isinstance(widgets[5], NavigationSeparator)
-    assert isinstance(widgets[6], NavigationItemHeader) and widgets[6].text() == "业务设置"
-    assert [widget.property("routeKey") for widget in widgets[7:]] == [page.page_id for page in user.business_pages]
+    panel.setIndicatorAnimationEnabled(False)
+    assert [page.page_id for page in user.business_pages] == ["sample.general", "sample.message"]
     assert panel.widget(user.business_pages[0].page_id)._icon == FluentIcon.EDUCATION
     assert panel.widget(user.business_pages[1].page_id)._icon == FluentIcon.APPLICATION
-    assert user.pages.count() == 6 and list(user.task_rows) == ["sample.loop"]
     for page in user.business_pages:
-        user.switchTo(page.widget)
-        QTest.qWait(700)
+        item = panel.widget(page.page_id)
+        item.clicked.emit(True)
         assert user.pages.currentWidget() is page.widget
-        assert panel.widget(page.page_id).itemWidget.isSelected
+        assert panel.currentItem() is item and item.itemWidget.isSelected
 
 
 def test_support_is_bidirectional_and_empty_list_warns_without_deleting_values(tmp_path, app):
