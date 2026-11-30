@@ -14,14 +14,14 @@ from urllib.parse import urlsplit
 from .remote_mcp import MCP_TOOLS, READ_TOOLS, RemoteWorkbench
 from .repair_tools import RepairTools
 
-INSTRUCTIONS = """LALC Windows remote development workbench. Start with mcp_status; ask the local user to authorize if necessary.
+INSTRUCTIONS = """LALC Windows remote development workbench. Ask the local user to enable MCP control, then start with mcp_status.
 Acquire once with mcp_acquire and retain control_token privately for subsequent tools and reconnection. Another chat must not take over.
 Read list_skills and relevant Skill files (read scope=skills) before development; action_contracts is authoritative for APIs.
 Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
 Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
 validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
 Local approval is completed in Windows LALC. Network loss does not stop tasks or release control. No remote pause/resume, Runtime Recheck, shell, or arbitrary filesystem access.
-Release only when idle. If control_token is lost, ask the local user to revoke. Workflow Python is trusted code, not sandboxed.
+Release only when idle. If control_token is lost, ask the local user to turn off MCP control. Workflow Python is trusted code, not sandboxed.
 """
 
 

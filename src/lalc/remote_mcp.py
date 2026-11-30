@@ -1,4 +1,4 @@
-"""远程开发宿主：独立授权、持久草稿和断线后可查询的串行操作。"""
+"""远程开发宿主：本地启停授权、持久草稿和断线后可查询的串行操作。"""
 
 from __future__ import annotations
 
@@ -176,8 +176,9 @@ class RemoteWorkbench:
             self.config = value
 
     def reset_token(self):
-        """仅返回一次明文；磁盘只保存高熵连接令牌的校验哈希。"""
-        self.revoke()
+        """先关闭控制，再轮换令牌；明文仅返回一次。"""
+        if self.enabled or self._server_thread is not None:
+            self.close()
         token = secrets.token_urlsafe(32)
         with self.service._condition:
             value = {**self.config, "token_hash": hashlib.sha256(token.encode()).hexdigest()}
@@ -189,13 +190,6 @@ class RemoteWorkbench:
         expected = self.config.get("token_hash", "")
         return bool(self.enabled and isinstance(token, str) and expected and
                     hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), expected))
-
-    def allow(self):
-        with self.service._condition:
-            if not self.enabled or self._revoking:
-                raise ValueError("请先开启服务并等待停止清理完成。")
-            self.authorized = True
-            self.audit("authorized")
 
     def initialize(self, manifest_id=None, *, replace=False):
         """本地按明确版本事务替换 Candidate；保留独立页面草稿、审计和操作结果。"""
@@ -260,7 +254,7 @@ class RemoteWorkbench:
     def acquire(self, label="Mac Codex"):
         with self.service._condition:
             if not self.enabled or not self.authorized or self._revoking:
-                raise ValueError("本地尚未授权远程控制，或授权已撤销。")
+                raise ValueError("请在本地 LALC 检查 MCP 控制是否已启用。")
             if self.owner or self.active or self.service._activity or self.service._state["phase"] == "running":
                 raise ValueError("开发控制权或执行环境正忙。")
             if not isinstance(label, str) or not label.strip() or len(label) > 100:
@@ -305,7 +299,7 @@ class RemoteWorkbench:
                 atomic_write_json(self.path / "workspace.json", workspace)
                 raise
             return {"control_token": token, "controller": deepcopy(self.owner), "previous_used_at": previous,
-                    "workspace": workspace, "message": "续接须保留 control_token；丢失后在本地撤销，不能靠连接令牌接管。"}
+                    "workspace": workspace, "message": "续接须保留 control_token；丢失后请在本地关闭 MCP 控制。"}
 
     def verify_control(self, token):
         if (not self.enabled or not self.authorized or not self.owner or self._revoking
@@ -673,7 +667,7 @@ class RemoteWorkbench:
             return {"stop_requested": True, "run_id": run_id}
 
     def open(self):
-        """仅本地启动回环 HTTP；外部没有服务生命周期工具。"""
+        """本地确认后启动回环 HTTP，并在监听成功时允许申请控制。"""
         with self.service._condition:
             if self.enabled:
                 return
@@ -689,7 +683,8 @@ class RemoteWorkbench:
                 if not thread.is_alive():
                     raise RuntimeError("MCP 服务已退出。")
                 self.enabled = True
-                self.audit("service_opened")
+                self.authorized = True
+                self.audit("service_opened", authorized=True)
         except BaseException:
             self.close()
             raise

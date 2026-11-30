@@ -25,8 +25,7 @@ def remote(tmp_path, monkeypatch):
     value = host.service.remote_mcp
     value.initialize(saved.manifest_id)
     value.reset_token()
-    value.enabled = True
-    value.allow()
+    value.enabled = value.authorized = True
     yield value
     value.close()
 
@@ -114,15 +113,17 @@ def test_tool_results_expand_log_references_before_mcp_transport(remote, monkeyp
 
 def test_token_hash_only_and_reset_revokes(remote):
     token = remote.reset_token()
-    assert remote.authenticate(token)
     assert token not in remote.config_path.read_text()
-    remote.allow()
+    remote.enabled = remote.authorized = True
+    assert remote.authenticate(token)
     control = acquired(remote)
     replacement = remote.reset_token()
-    assert not remote.authenticate(token) and remote.authenticate(replacement)
+    assert not remote.authenticate(token) and not remote.authenticate(replacement)
     with pytest.raises(ValueError):
         remote.query(control)
-    assert not remote.owner and not remote.authorized
+    assert not remote.owner and not remote.enabled and not remote.authorized
+    remote.enabled = remote.authorized = True
+    assert not remote.authenticate(token) and remote.authenticate(replacement)
     assert token not in (remote.root / "events.jsonl").read_text()
 
 
@@ -184,7 +185,7 @@ def test_publish_and_trial_are_deduplicated_and_queryable(remote):
     assert remote.service.state["trace"][0]["remote_operation_id"] == trial_id
 
 
-def test_running_pause_debug_stop_and_revoke_cleanup(remote, monkeypatch):
+def test_running_pause_debug_stop_and_close_cleanup(remote, monkeypatch):
     token = acquired(remote)
     entered, cleaned = threading.Event(), threading.Event()
     def run(_manifest, _name, _component, _inputs, gate, _state, _options):
@@ -200,6 +201,7 @@ def test_running_pause_debug_stop_and_revoke_cleanup(remote, monkeypatch):
             cleaned.set()
         return {"status": "success"}
     monkeypatch.setattr(remote.service, "_run", run)
+    monkeypatch.setattr(remote.service, "_active_executor", None, raising=False)
     trial = perform(remote, token, "trial_run", {"manifest_id": remote.check()["source_manifest_id"],
                                                 "logical_name": "steps.total", "inputs": {"values": []}})
     assert entered.wait(3)
@@ -211,7 +213,7 @@ def test_running_pause_debug_stop_and_revoke_cleanup(remote, monkeypatch):
     with pytest.raises(ValueError):
         remote.invoke("game_screenshot", {}, token, str(uuid.uuid4()))
     assert remote.invoke("read", {"path": "manifest.json"}, token)
-    remote.revoke()
+    remote.close()
     remote.service.wait_for(lambda state: state["phase"] == "finished")
     assert cleaned.is_set() and not remote.owner and remote.game_lock is None
     with pytest.raises(ValueError):
@@ -265,6 +267,7 @@ def test_streamable_http_authentication_discovery_and_tool_call(remote):
     from starlette.testclient import TestClient
     from lalc.mcp_server import make_app
     token = remote.reset_token()
+    remote.enabled = remote.authorized = True
     remote.config["url"] = "https://windows.example.ts.net:8443/mcp"
     with TestClient(make_app(remote), base_url="http://127.0.0.1:8765") as client:
         headers = {"Accept": "application/json, text/event-stream", "Authorization": "Bearer " + token}
@@ -287,7 +290,6 @@ def test_streamable_http_authentication_discovery_and_tool_call(remote):
         call = client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
             "name": "mcp_status", "arguments": {}}}, headers=headers)
         assert call.status_code == 200 and not call.json()["result"]["isError"]
-        remote.allow()
         control_token = acquired(remote)
         call = client.post("/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
             "name": "search_manifest_source", "arguments": {
@@ -309,11 +311,11 @@ def test_real_http_server_development_loop_and_shutdown(remote):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    remote.enabled = False
+    remote.close()
     remote.configure(port, "")
     bearer = remote.reset_token()
     remote.open()
-    remote.allow()
+    assert remote.snapshot()["authorized"]
     sequence = 0
     def rpc(method, params=None):
         nonlocal sequence
@@ -364,7 +366,7 @@ def test_real_http_server_development_loop_and_shutdown(remote):
     assert call("mcp_query", {"control_token": control, "run_id": run_id})["result"]["output"] == -1
     call("mcp_release", {"control_token": control})
     remote.close()
-    assert not remote.enabled and remote._server_thread is None
+    assert not remote.enabled and not remote.authorized and remote._server_thread is None
 
 
 def test_revoke_or_stop_before_trial_start_never_creates_a_run(remote, monkeypatch):

@@ -10,7 +10,7 @@ from .i18n import tr
 
 
 class RemoteMcpPage(QWidget):
-    """集中服务、本地授权和单个持久工作台，不提供聊天界面。"""
+    """本地启停 MCP 控制并管理单个持久工作台。"""
 
     feedback_requested = Signal(object)
     page_preview_requested = Signal(object)
@@ -36,14 +36,9 @@ class RemoteMcpPage(QWidget):
         self.state.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.state)
         row = QHBoxLayout()
-        self.toggle = PushButton(tr("Start MCP service"))
-        self.toggle.clicked.connect(lambda: window.launch(self.remote.close if self.remote.enabled else self.start))
-        self.allow = PushButton(tr("Allow remote control"))
-        self.allow.clicked.connect(lambda: window._interact(self.authorize))
-        self.revoke = PushButton(tr("Revoke remote control"))
-        self.revoke.clicked.connect(lambda: window._interact(self.remote.revoke))
-        for button in (self.toggle, self.allow, self.revoke):
-            row.addWidget(button)
+        self.toggle = PushButton(tr("Enable MCP control"))
+        self.toggle.clicked.connect(self.toggle_control)
+        row.addWidget(self.toggle)
         row.addStretch()
         layout.addLayout(row)
         layout.addWidget(SubtitleLabel(tr("Connection")))
@@ -61,7 +56,7 @@ class RemoteMcpPage(QWidget):
         self.save = PushButton(tr("Save connection"))
         self.save.clicked.connect(lambda: window._interact(lambda: self.remote.configure(self.port.value(), self.url.text().strip())))
         self.token = PushButton(tr("Generate / reset connection token"))
-        self.token.clicked.connect(lambda: window._interact(self.reset_token))
+        self.token.clicked.connect(self.reset_token)
         self.copy = PushButton(tr("Copy Codex configuration"))
         self.copy.clicked.connect(lambda: window._interact(self.copy_configuration))
         for button in (self.save, self.token, self.copy):
@@ -103,19 +98,26 @@ class RemoteMcpPage(QWidget):
         super().showEvent(event)
         self.refresh_sources()
 
-    def start(self):
-        self.remote.configure(self.port.value(), self.url.text().strip())
-        self.remote.open()
-
-    def authorize(self):
-        message = tr("Remote code can publish and execute Python with this Windows user's permissions. Validation is not a sandbox. Allow remote development until revoked or LALC exits?")
-        if QMessageBox.question(self, tr("Allow remote control"), message) == QMessageBox.StandardButton.Yes:
-            self.remote.allow()
+    def toggle_control(self):
+        """开启须本地确认，关闭沿用撤权和后台收尾。"""
+        if self.remote.enabled:
+            self.host_window.launch(self.remote.close)
+            return
+        message = tr("Enable MCP control until you turn it off or exit LALC? An authorized client can publish and execute Python with this Windows user's permissions.")
+        if QMessageBox.question(self, tr("Enable MCP control"), message) != QMessageBox.StandardButton.Yes:
+            return
+        port, url = self.port.value(), self.url.text().strip()
+        def start():
+            self.remote.configure(port, url)
+            self.remote.open()
+        self.host_window.launch(start)
 
     def reset_token(self):
-        if QMessageBox.question(self, tr("Reset connection token"), tr("Invalidate the old token, revoke remote control and stop related operations?")) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, tr("Reset connection token"), tr("Invalidate the old token, turn off MCP control and stop related operations?")) != QMessageBox.StandardButton.Yes:
             return
-        token = self.remote.reset_token()
+        self.host_window.launch(self.remote.reset_token, self.show_token)
+
+    def show_token(self, token):
         # 凭据仅在显式本地对话框显示，不发送到运行日志或错误详情。
         from PySide6.QtWidgets import QDialog, QVBoxLayout
         dialog = QDialog(self)
@@ -189,9 +191,8 @@ class RemoteMcpPage(QWidget):
         snapshot = self.remote.snapshot()
         owner = snapshot["controller"]
         run_status = tr("Paused") if state["paused"] else tr("Running") if state["phase"] == "running" else tr("Stopped")
-        self.state.setText(tr("Service: {0} · Authorized: {1} · Controller: {2}\nRun: {3} · Operation: {4}").format(
-            tr("On") if snapshot["enabled"] else tr("Off"),
-            tr("Yes") if snapshot["authorized"] else tr("No"),
+        self.state.setText(tr("MCP control: {0} · Controller: {1}\nRun: {2} · Operation: {3}").format(
+            tr("On") if snapshot["enabled"] and snapshot["authorized"] else tr("Off"),
             (owner["label"] + " · " + owner["id"]) if owner else tr("None"),
             (str(state["run_id"]) + " · " + run_status) if state["run_id"] else tr("None"), snapshot["operation_id"] or tr("None")))
         if snapshot["failure"]:
@@ -207,10 +208,8 @@ class RemoteMcpPage(QWidget):
             self.refresh_sources()
             self.publish_revision = revision
         busy = bool(self.host_window.jobs) or bool(state.get("activity")) or state["phase"] == "running"
-        self.toggle.setText(tr("Stop MCP service") if snapshot["enabled"] else tr("Start MCP service"))
+        self.toggle.setText(tr("Disable MCP control") if snapshot["enabled"] else tr("Enable MCP control"))
         self.toggle.setEnabled(not self.host_window.jobs and not snapshot["revoking"])
-        self.allow.setEnabled(snapshot["enabled"] and not snapshot["authorized"] and not snapshot["revoking"])
-        self.revoke.setEnabled(snapshot["authorized"] or bool(owner))
         for control in (self.port, self.url, self.save):
             control.setEnabled(not snapshot["enabled"] and not owner and not self.host_window.jobs)
         self.token.setEnabled(not self.host_window.jobs)

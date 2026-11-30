@@ -7,7 +7,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_remote_mcp_gu
 import time
 import uuid
 
-from test_developer_gui import gui
+from test_developer_gui import gui, wait_jobs
 from test_user_gui import windows
 from test_page_drafts import SOURCE
 from test_remote_mcp import wait_operation, perform
@@ -17,8 +17,7 @@ def setup_remote(window):
     remote = window.service.remote_mcp
     remote.initialize()
     remote.reset_token()
-    remote.enabled = True
-    remote.allow()
+    remote.enabled = remote.authorized = True
     token = remote.acquire()["control_token"]
     return remote, token
 
@@ -31,6 +30,40 @@ def pump(app, predicate):
     assert predicate()
 
 
+def test_control_toggle_confirms_before_start_and_revokes_on_close(gui, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QMessageBox
+    from lalc.i18n import tr
+
+    app, window = gui
+    page = window.remote_mcp_page
+    remote = page.remote
+    remote.initialize()
+    remote.reset_token()
+    server = SimpleNamespace(should_exit=False)
+    thread = SimpleNamespace(is_alive=lambda: True, join=lambda: None)
+    starts = []
+    def start(workbench):
+        starts.append(workbench)
+        return server, thread
+    monkeypatch.setattr('lalc.mcp_server.start_server', start)
+    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr(QMessageBox, 'question', lambda *_: next(answers))
+
+    page.toggle.click()
+    assert not starts and not window.jobs and not remote.enabled and not remote.authorized
+    page.toggle.click()
+    wait_jobs(app, window)
+    assert starts == [remote] and remote.enabled and remote.authorized
+    assert page.toggle.text() == tr('Disable MCP control')
+    remote.acquire()
+
+    page.toggle.click()
+    wait_jobs(app, window)
+    assert server.should_exit and not remote.enabled and not remote.authorized and remote.owner is None
+    assert page.toggle.text() == tr('Enable MCP control')
+
+
 def test_separate_page_and_readonly_lab_exception(gui):
     app, window = gui
     remote, token = setup_remote(window)
@@ -38,7 +71,7 @@ def test_separate_page_and_readonly_lab_exception(gui):
         page = window.remote_mcp_page
         assert page.objectName() == "developer-remote-mcp" and window.stackedWidget.indexOf(page) >= 0
         window.render_state(window.service.status)
-        assert page.revoke.isEnabled() and page.toggle.isEnabled()
+        assert page.toggle.isEnabled()
         assert not page.initialize.isEnabled() and not window.repair_page.send_button.isEnabled()
         assert window.capture_page.capture_button.isEnabled() and not window.capture_page.resize_button.isEnabled()
         assert window.recognition_page.capture_button.isEnabled()
