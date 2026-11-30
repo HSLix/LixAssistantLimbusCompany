@@ -242,36 +242,20 @@ def test_repeated_takeover_starts_new_automatic_waits(tmp_path):
     assert sum(event.get("automatic") is True for event in state["trace"]) == 2
 
 
-@pytest.mark.parametrize("problem", ["false", "error"])
-def test_resume_condition_failure_stays_paused_without_new_input(tmp_path, monkeypatch, problem):
+def test_resume_restarts_step_without_implicitly_calling_condition(tmp_path):
     service, window = service_for(tmp_path, condition='''
-def condition(ctx, *, operation: str = "key_press", key: str = "esc", x: int = 100,
-              y: int = 100, end_x: int = 300, end_y: int = 100, seconds: float = 2.5) -> bool:
-    return True
+def condition(ctx) -> bool:
+    raise AssertionError("condition must be explicitly called")
 ''')
-
-    def check(ctx, *, operation: str = "key_press", key: str = "esc", x: int = 100,
-              y: int = 100, end_x: int = 300, end_y: int = 100, seconds: float = 2.5) -> bool:
-        if not window.ready and problem == "error":
-            raise OSError(5, "condition observation denied")
-        return window.ready
-
-    monkeypatch.setattr(service.manifest_manager.default.components["steps.control"].module, "condition", check)
-    def take_over():
-        window.ready = False
-        window.backend.monitor.record("鼠标", False)
-        window.backend.on_down = lambda: None
-    window.backend.on_down = take_over
+    window.backend.pause_on_next_input()
     service.start("tasks.control", {})
     state = paused(service)
-    assert len([e for e in window.backend.events if isinstance(e, tuple) and e[0] == "down"]) == 1
-    rejected = next(event for event in state["trace"] if event["event"] == "input_resume_rejected")
-    assert "Traceback" in rejected["traceback"]
-    if problem == "error":
-        assert "condition observation denied" in rejected["traceback"]
-    window.ready = True
+    assert state["pause_info"]["restart_step"]
     service.resume()
-    assert finished(service)["result"]["status"] == "success"
+    state = finished(service)
+    assert state["result"]["status"] == "success"
+    assert any(event["event"] == "step_reinvocation_started" for event in state["trace"])
+    assert not any(event["event"] == "condition_started" for event in state["trace"])
 
 
 def test_release_failure_ends_plan_without_resume_or_later_task(tmp_path):
@@ -443,7 +427,7 @@ def test_gui_notice_comes_forward_once_and_keeps_traceback_in_details(tmp_path, 
     monkeypatch.setattr(window, "raise_", lambda: calls.append("raise"))
     state = service.state
     state.update(phase="running", paused=True, pause_info={
-        "reason": "检测到用户接管", "description": "请回到邮箱页面", "has_condition": False,
+        "reason": "检测到用户接管", "description": "请回到邮箱页面",
         "traceback": "Traceback (most recent call last):\n  original_function\nOSError: denied\n",
     })
     state["trace"] = [{"sequence": 1, "event": "paused_by_user", **state["pause_info"]}]
@@ -572,17 +556,22 @@ def test_takeover_during_first_observation_prevents_first_control(tmp_path, monk
 
 @pytest.mark.parametrize("problem", ["focus", "takeover"])
 @pytest.mark.parametrize("plan", [False, True])
-def test_workflow_observation_interruption_waits_for_resume_without_cancelling(tmp_path, monkeypatch, problem, plan):
+@pytest.mark.parametrize("query", [False, True])
+def test_workflow_observation_interruption_waits_for_resume_without_cancelling(tmp_path, monkeypatch, problem, plan, query):
     """观察动作内部发生暂停或接管时保留 Workflow 帧，仅重新观察，不重放 Step。"""
 
     from lalc import task_workflow
-    service, window = service_for(tmp_path)
+    probe = '\ndef condition(ctx) -> None:\n    ctx.action("observe.capture_screen")\n'
+    service, window = service_for(tmp_path, condition=probe if query else "")
     window.backend.takeovers = 0
     entries = []
     @task_workflow
     def execute(ctx, *, operation: str = "drag") -> str:
         entries.append("entered")
-        ctx.action("observe.capture_screen")
+        if query:
+            ctx.condition("steps.control")
+        else:
+            ctx.action("observe.capture_screen")
         return "finished"
     monkeypatch.setattr(service.manifest_manager.default.components["tasks.control"].module, "execute", execute)
     capture = window.capture
@@ -610,6 +599,7 @@ def test_workflow_observation_interruption_waits_for_resume_without_cancelling(t
     else:
         assert state["result"]["output"] == "finished"
     assert entries == ["entered"]
+    assert not any(event["event"] == "step_reinvocation_started" for event in state["trace"])
     attempts = [event["call_id"] for event in state["trace"] if event["event"] == "trusted_action_started"]
     assert len(attempts) == (2 if problem == "takeover" else 1)
     assert len(set(attempts)) == len(attempts)

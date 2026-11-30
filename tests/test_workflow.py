@@ -104,6 +104,78 @@ def _finished(service: ApplicationService, run_id: int) -> dict[str, Any]:
     )
 
 
+def test_conditions_compose_across_layers_and_return_typed_evidence(tmp_path: Path) -> None:
+    task = TASK_SOURCE.replace(
+        "    used = []",
+        '    assert ctx.condition("flows.run_once", region=8) == {"x": 8}\n    used = []',
+    )
+    sub = SUB_SOURCE + '''
+def condition(ctx, *, region: int) -> dict[str, int]:
+    first = ctx.condition("steps.run_team", region=region)
+    assert first == ctx.condition("steps.run_team", region=region)
+    return first
+'''
+    step = STEP_SOURCE.replace(
+        '    return ctx.action(',
+        '    assert ctx.condition("flows.run_once", region=3) == {"x": 3}\n    return ctx.action(',
+    ) + '''
+def condition(ctx, *, region: int) -> dict[str, int]:
+    assert ctx.action("fake_observe", completed=0, target=1)
+    return {"x": region}
+'''
+    manager = _publish(tmp_path, task_source=task, sub_source=sub, step_source=step)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    state = _finished(service, service.start("tasks.rotate_teams", {"teams": ["alpha"], "runs": 1}))
+    assert state["result"]["output"] == ["alpha"]
+    queries = [event for event in state["trace"] if event["event"] == "condition_started"]
+    assert len(queries) == 6
+    assert queries[1]["parent_call_id"] == queries[2]["parent_call_id"] == queries[0]["call_id"]
+    assert queries[4]["parent_call_id"] == queries[5]["parent_call_id"] == queries[3]["call_id"]
+    assert [row["logical_name"] for row in state["trace"] if row["event"] == "component_started"] == [
+        "tasks.rotate_teams", "flows.run_once", "steps.run_team",
+    ]
+
+
+def test_condition_cycle_fails_in_calling_workflow_with_cycle_path(tmp_path: Path) -> None:
+    task = TASK_SOURCE.replace("    used = []", '    ctx.condition("flows.run_once")\n    used = []')
+    sub = SUB_SOURCE + '\ndef condition(ctx) -> bool:\n    return ctx.condition("steps.run_team")\n'
+    step = STEP_SOURCE + '\ndef condition(ctx) -> bool:\n    return ctx.condition("flows.run_once")\n'
+    manager = _publish(tmp_path, task_source=task, sub_source=sub, step_source=step)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    state = _finished(service, service.start("tasks.rotate_teams", {"teams": ["alpha"]}))
+    assert state["result"]["failure_code"] == "condition_cycle"
+    assert "flows.run_once -> steps.run_team -> flows.run_once" in state["result"]["failure_message"]
+    assert [row["logical_name"] for row in state["trace"] if row["event"] == "workflow_interrupted"] == [
+        "tasks.rotate_teams"
+    ]
+    assert not any(row["event"] == "step_interrupted" for row in state["trace"])
+
+
+@pytest.mark.parametrize(
+    "query,body,code",
+    [
+        ('ctx.condition("steps.run_team", region="wrong")', "return True", "execution_failed"),
+        ('ctx.condition("steps.run_team", region=1)', 'return "wrong"', "invalid_output"),
+        ('ctx.condition("steps.run_team", region=1)', "return try_input(ctx)", "execution_failed"),
+    ],
+)
+def test_step_condition_validates_values_and_cannot_inherit_control_permission(tmp_path, query, body, code):
+    step = STEP_SOURCE.replace('    return ctx.action(', f'    {query}\n    return ctx.action(') + f'''
+def try_input(ctx):
+    return ctx.action("fake_control", team="invalid")
+
+def condition(ctx, *, region: int) -> bool:
+    {body}
+'''
+    manager = _publish(tmp_path, step_source=step)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    state = _finished(service, service.start("tasks.rotate_teams", {"teams": ["alpha"], "runs": 1}))
+    assert state["result"]["failure_code"] == code
+    assert not any(event["logical_name"] == "fake_control" for event in state["trace"] if "logical_name" in event)
+    if body == "return try_input(ctx)":
+        assert "step.condition cannot call control" in state["result"]["failure_message"]
+
+
 def test_complete_task_uses_real_manifest_executor_and_persists_trace(tmp_path: Path) -> None:
     manager = _publish(tmp_path)
     service = ApplicationService(tmp_path, manifest_manager=manager)

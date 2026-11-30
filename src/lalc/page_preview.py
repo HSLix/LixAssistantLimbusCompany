@@ -42,7 +42,6 @@ class PageInstalledDialog(QDialog):
 
     def __init__(self, window):
         super().__init__(window)
-        self.window = window
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setWindowTitle(tr('Pages changed'))
@@ -60,24 +59,26 @@ class PageInstalledDialog(QDialog):
         layout.addLayout(controls)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.wait_for_restart)
-        self.finished.connect(lambda: self.timer.stop())
+        self.finished.connect(self.timer.stop)
 
     def restart_now(self):
         """不绕过重载门控；先请求结束活动，再由定时器等待清理。"""
-        coordinator = self.window.coordinator
+        window = self.parentWidget()
+        coordinator = window.coordinator
         self.windows = tuple(window for window in (coordinator.user, coordinator.developer) if window)
         self.restart.setEnabled(False)
         self.message.setText(tr('Finishing current operations before restarting LALC…'))
-        for window in self.windows:
-            window.cancel_operation()
-        if (remote := getattr(self.window.service, "_remote_mcp", None)) is not None and remote.owner:
+        for active_window in self.windows:
+            active_window.cancel_operation()
+        if (remote := getattr(window.service, "_remote_mcp", None)) is not None and remote.owner:
             remote.revoke()
-        self.window.service.stop()
+        window.service.stop()
         self.timer.start(50)
 
     def wait_for_restart(self):
-        service = self.window.service
-        if (any(window.closing for window in self.windows) or self.window.coordinator.reloading):
+        window = self.parentWidget()
+        service = window.service
+        if (any(active_window.closing for active_window in self.windows) or window.coordinator.reloading):
             self.reject()
             return
         state = service.status
@@ -86,7 +87,7 @@ class PageInstalledDialog(QDialog):
                 or service._thread is not None and service._thread.is_alive()):
             return
         self.timer.stop()
-        self.window._interact(self.window.coordinator.request_reload)
+        window._interact(window.coordinator.request_reload)
         self.accept()
 
 
@@ -348,7 +349,7 @@ class PageAvailabilityDialog(QDialog):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check_cancelled)
         self.timer.start(50)
-        self.finished.connect(lambda _: self.timer.stop())
+        self.finished.connect(self.timer.stop)
 
     def check_cancelled(self):
         if self.request.done.is_set() or self.window.closing or any(job.cancel_requested for job in self.window.jobs):

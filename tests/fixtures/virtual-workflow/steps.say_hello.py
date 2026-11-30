@@ -6,6 +6,8 @@ from lalc import ExecutionFailure, step
 @step
 def execute(ctx, *, name: str) -> str:
     """通过 Trusted Action 返回模拟动作结果。"""
+    if not ctx.condition("steps.say_hello", name=name):
+        raise ExecutionFailure("问候需要非空姓名。")
     result = ctx.action("actions.simulated_greeting", name=name)
     if result != f"Hello, {name}！":
         raise ExecutionFailure("问候结果与预期不符。")

@@ -181,8 +181,7 @@ def _run(args: argparse.Namespace, manager: ManifestManager, data_root: Path) ->
                     break
                 info = state["pause_info"]
                 print(f"\n自动化已暂停：{info['reason']}\n{info['description']}", file=sys.stderr)
-                instruction = "恢复时检查当前 Step 的 condition。" if info["has_condition"] else \
-                    "没有 condition，恢复后将从头执行当前 Step。"
+                instruction = "恢复后将从头执行当前 Step。"
                 if not info.get("restart_step", True):
                     instruction = "恢复后继续 Workflow 的观察与调度。"
                 instruction = info.get("resume_description", instruction)

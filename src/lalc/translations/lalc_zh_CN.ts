@@ -1100,11 +1100,6 @@ Log: {1}</source>
       <translation>恢复</translation>
     </message>
     <message>
-      <location filename="../developer_gui.py" line="101" />
-      <source>Resuming checks the current Step's condition.</source>
-      <translation>恢复后将检查当前 Step 的 condition。</translation>
-    </message>
-    <message>
       <location filename="../developer_gui.py" line="103" />
       <source>Resuming continues Workflow observation and scheduling.</source>
       <translation>恢复后继续 Workflow 的观察与调度。</translation>

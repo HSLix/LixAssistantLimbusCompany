@@ -89,6 +89,7 @@ class ApplicationService:
         self._activity_lock: ProcessLock | None = None
         self._run_lock: ProcessLock | None = None
         self._gate: RunGate | None = None
+        self._active_executor: WorkflowExecutor | None = None
         self._trace_path: Path | None = None
         self._ledger: WorkflowRunLedger | None = None
         self.agent_secrets: dict[str, str] = {}

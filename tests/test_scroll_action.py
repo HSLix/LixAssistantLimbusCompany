@@ -149,13 +149,14 @@ def test_registered_action_runs_through_executor_with_trace(tmp_path, monkeypatc
     assert window.backend.closed
 
 
-def test_cursor_mismatch_waits_ten_seconds_even_without_recent_input(scrolling, monkeypatch):
+def test_cursor_mismatch_starts_idle_wait_even_without_recent_input(scrolling, monkeypatch):
     from lalc import control
 
     session, window, *_ = scrolling
     now = [100.0]
     session.monitor.last_input = 80.0
     session.POLL_SECONDS = 1
+    session.ACTIVITY_SECONDS = 10
 
     def sleep(seconds):
         now[0] += seconds

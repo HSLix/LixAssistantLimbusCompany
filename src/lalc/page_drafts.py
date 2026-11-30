@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .work_files import work_file
 from .runtime import _strict_json
-from .user_pages import UserSettings, PageAvailability, check_page_registration
+from .user_pages import _UNCHECKED, UserSettings, PageAvailability, check_page_registration
 from .page_resources import PageJsonResources
 from .page_packages import (PageSnapshot, _relative, install_page_package, page_entries, page_entry,
                             page_filename, real_directory, snapshot_page)
@@ -62,7 +62,9 @@ class MemorySettings:
         self.value = deepcopy(value)
         self.page_resources = PageJsonResources()
 
-    def save(self, section, identity, value):
+    def save(self, section, identity, value, *, expected=_UNCHECKED):
+        if expected is not _UNCHECKED and self.value[section].get(identity) != expected:
+            raise ValueError("页面配置已变化，请重载后再保存。")
         self.value[section][identity] = deepcopy(_strict_json(value))
 
 

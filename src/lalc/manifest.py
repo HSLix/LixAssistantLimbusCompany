@@ -739,22 +739,14 @@ class ManifestManager:
                 errors.append(ValidationError(
                     "verify_forbidden", "Task Workflow result checks belong in a Step, not verify.", logical_name,
                 ))
-        elif role == "sub_workflow":
-            if condition or verify:
-                errors.append(
-                    ValidationError(
-                        "subworkflow_callable_forbidden",
-                        "Subworkflow cannot define condition or verify.",
-                        logical_name,
-                    )
-                )
-        elif role == "step":
+        elif role in {"sub_workflow", "step"}:
             if verify:
-                errors.append(ValidationError("verify_forbidden", "Step cannot define verify.", logical_name))
+                code = "subworkflow_callable_forbidden" if role == "sub_workflow" else "verify_forbidden"
+                errors.append(ValidationError(code, f"{role} cannot define verify.", logical_name))
             if len(condition) > 1:
                 errors.append(ValidationError("condition_invalid", "condition may be defined once.", logical_name))
-            elif condition and execute:
-                self._validate_condition_signature(condition[0], execute[0], logical_name, errors)
+            elif condition:
+                self._validate_execute_signature(condition[0], logical_name, errors)
         return role
 
     def _validate_recovery_source(
@@ -857,18 +849,14 @@ class ManifestManager:
             if source is None or source.tree is None or role is None:
                 continue
             forbidden_nodes: set[int] = set()
-            for function_name in ("condition",):
-                for function in self._top_functions(source.tree).get(function_name, []):
-                    for call in self._ctx_calls(function):
-                        forbidden_nodes.add(id(call))
-                        prepared.errors.append(
-                            self._node_error(
-                                "component_call_forbidden",
-                                f"ctx.call is forbidden inside {function_name}.",
-                                logical_name,
-                                call,
-                            )
+            for function in self._top_functions(source.tree).get("condition", []):
+                for call in self._ctx_calls(function):
+                    forbidden_nodes.add(id(call))
+                    prepared.errors.append(
+                        self._node_error(
+                            "component_call_forbidden", "ctx.call is forbidden inside condition.", logical_name, call,
                         )
+                    )
             for call in self._ctx_calls(source.tree):
                 if id(call) in forbidden_nodes:
                     continue
@@ -912,18 +900,33 @@ class ManifestManager:
                             call,
                         )
                     )
+            for call in self._ctx_calls(source.tree, "condition"):
+                target = self._literal_call_target(call)
+                target_entry = manifest["components"].get(target)
+                target_source = prepared.sources.get(target_entry["component_id"]) if target_entry else None
+                if role == "automation_plan":
+                    error = "Plan cannot use ctx.condition."
+                elif target is None:
+                    error = "ctx.condition target must be a string literal."
+                elif (prepared.roles.get(target) not in {"sub_workflow", "step"} or target_source is None
+                      or target_source.tree is None or "condition" not in self._top_functions(target_source.tree)):
+                    error = f"Component has no public condition: {target}"
+                else:
+                    continue
+                prepared.errors.append(self._node_error("condition_call_invalid", error, logical_name, call))
             self._validate_action_calls(source.tree, logical_name, role, actions, prepared.errors)
 
         for logical_name, entry in manifest["recovery_rules"].items():
             source = prepared.sources.get(entry["component_id"])
             if source is None or source.tree is None:
                 continue
-            for call in self._ctx_calls(source.tree):
-                prepared.errors.append(
-                    self._node_error(
-                        "component_call_forbidden", "Recovery Rule cannot use ctx.call.", logical_name, call
+            for method in ("call", "condition"):
+                for call in self._ctx_calls(source.tree, method):
+                    prepared.errors.append(
+                        self._node_error(
+                            "component_call_forbidden", f"Recovery Rule cannot use ctx.{method}.", logical_name, call
+                        )
                     )
-                )
             self._validate_action_calls(source.tree, logical_name, "recovery_rule", actions, prepared.errors)
 
     def _validate_action_calls(
@@ -940,7 +943,7 @@ class ManifestManager:
             if permission is None:
                 continue
             for function in nodes:
-                for call in self._ctx_action_calls(function):
+                for call in self._ctx_calls(function, "action"):
                     target = self._literal_call_target(call)
                     if target is None:
                         errors.append(
@@ -1220,51 +1223,11 @@ class ManifestManager:
                 self._node_error(
                     "signature_invalid",
                     "Plan execute must be typed execute(ctx); configuration belongs in ctx.run_state."
-                    if plan else "execute must be typed execute(ctx, *, ...) with JSON-compatible inputs.",
+                    if plan else f"{function.name} must be typed {function.name}(ctx, *, ...) with JSON-compatible inputs.",
                     logical_name,
                     function,
                 )
             )
-
-    def _validate_condition_signature(
-        self,
-        function: ast.FunctionDef | ast.AsyncFunctionDef,
-        execute: ast.FunctionDef | ast.AsyncFunctionDef,
-        logical_name: str,
-        errors: list[ValidationError],
-    ) -> None:
-        positional = [item.arg for item in function.args.posonlyargs + function.args.args]
-        expected = ["ctx"]
-        valid = (
-            not isinstance(function, ast.AsyncFunctionDef)
-            and not function.args.posonlyargs
-            and positional == expected
-            and not function.args.defaults
-            and function.args.vararg is None
-            and function.args.kwarg is None
-            and isinstance(function.returns, ast.Name)
-            and function.returns.id == "bool"
-            and self._parameter_contract(function.args) == self._parameter_contract(execute.args)
-        )
-        if not valid:
-            errors.append(
-                self._node_error("signature_invalid", "condition signature must match execute.", logical_name, function)
-            )
-
-    @staticmethod
-    def _parameter_contract(arguments: ast.arguments) -> list[tuple[str, str, str | None]]:
-        return [
-            (
-                argument.arg,
-                ManifestManager._annotation_dump(argument.annotation),
-                None if default is None else ast.dump(default, include_attributes=False),
-            )
-            for argument, default in zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True)
-        ]
-
-    @staticmethod
-    def _annotation_dump(annotation: ast.expr | None) -> str:
-        return "" if annotation is None else ast.dump(annotation, include_attributes=False)
 
     @staticmethod
     def _simple_ctx_signature(
@@ -1324,7 +1287,7 @@ class ManifestManager:
             return False
 
     @staticmethod
-    def _ctx_calls(tree: ast.AST) -> list[ast.Call]:
+    def _ctx_calls(tree: ast.AST, method: str = "call") -> list[ast.Call]:
         return [
             node
             for node in ast.walk(tree)
@@ -1332,19 +1295,7 @@ class ManifestManager:
             and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "ctx"
-            and node.func.attr == "call"
-        ]
-
-    @staticmethod
-    def _ctx_action_calls(tree: ast.AST) -> list[ast.Call]:
-        return [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "ctx"
-            and node.func.attr == "action"
+            and node.func.attr == method
         ]
 
     @staticmethod

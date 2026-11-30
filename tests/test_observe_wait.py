@@ -37,10 +37,11 @@ def execute(ctx, *, fail: bool = False) -> None:
         'step': '''from lalc import step
 @step
 def execute(ctx, *, fail: bool = False) -> None:
+    ctx.condition("steps.wait")
     ctx.action("observe.wait", seconds=0)
     if fail:
         raise ValueError("exercise recovery")
-def condition(ctx, *, fail: bool = False) -> bool:
+def condition(ctx) -> bool:
     ctx.action("observe.wait", seconds=0)
     return True
 ''',

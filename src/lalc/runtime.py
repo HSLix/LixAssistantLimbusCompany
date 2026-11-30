@@ -308,6 +308,40 @@ class WorkflowExecutor:
             raise ExecutionFailure("execution_failed", f"Illegal Component target role: {component.role}")
         return self._invoke_entry(logical_name, component, arguments, caller.call_id)
 
+    def condition(self, logical_name: str, arguments: dict[str, Any]) -> Any:
+        """按当前 Working Manifest 查询观察函数，异常交给实际调用方。"""
+
+        self.gate.checkpoint()
+        caller = self._frames[-1] if self._frames else None
+        if caller is None or caller.role not in {"task_workflow", "sub_workflow", "step"} or (
+            caller.phase not in {"execute", "condition"}
+        ):
+            raise ExecutionFailure("execution_failed", "ctx.condition is unavailable in this call phase.")
+        component = self.manifest.components.get(logical_name)
+        function = getattr(component.module, "condition", None) if component else None
+        if component is None or component.role not in {"sub_workflow", "step"} or not callable(function):
+            raise ExecutionFailure("execution_failed", f"Component has no public condition: {logical_name}")
+        active = [frame.logical_name for frame in self._frames if frame.phase == "condition"]
+        if logical_name in active:
+            cycle = " -> ".join([*active[active.index(logical_name):], logical_name])
+            raise ExecutionFailure("condition_cycle", f"Circular condition call: {cycle}")
+
+        inputs = _bind_and_normalize(function, arguments)
+        identity = {
+            "call_id": self._allocate_call_id(),
+            "parent_call_id": caller.call_id,
+            "manifest_id": self.manifest.manifest_id,
+            "logical_name": logical_name,
+            "component_id": component.component_id,
+            "role": component.role,
+            "inputs": _json_copy(inputs),
+        }
+
+        def invoke() -> Any:
+            return _normalize_output(function(self.context, **inputs), get_type_hints(function)["return"])
+
+        return self._invoke(invoke, identity, phase="condition", event="condition", returned="condition_evaluated")
+
     def _call_task(self, name: str, arguments: dict[str, Any], parent_call_id: int) -> dict[str, Any]:
         """Plan 的 Task 结果边界；环境故障和用户控制信号始终向外传播。"""
         from datetime import UTC, datetime
@@ -428,16 +462,14 @@ class WorkflowExecutor:
         self.emit("game_window_recovery_returned", fields)
 
     def _wait_input_resume(
-        self, logical_name: str, component: LoadedComponent, inputs: dict[str, Any],
-        parent_call_id: int | None, error: UserInterruption,
+        self, logical_name: str, component: LoadedComponent, error: UserInterruption,
         *, recovering: bool = False,
     ) -> str:
-        """接管等空闲，显式暂停等人工；两种恢复均重新观察并检查前置条件。"""
+        """接管等空闲，显式暂停等人工，随后恢复调用方。"""
 
         reason = str(error)
         diagnostic = _exception_fields(error)
         restart_step = component.role == "step" and not recovering
-        condition = getattr(component.module, "condition", None) if restart_step else None
         automatic = error.reason == "takeover"
         while True:
             if not automatic:
@@ -450,7 +482,7 @@ class WorkflowExecutor:
                         "恢复规则已中断；继续后重新检测恢复规则。" if recovering else
                         "尚未进入下一 Step；恢复后重新观察并继续 Workflow 调度。"
                     ),
-                    "has_condition": callable(condition), "restart_step": restart_step,
+                    "restart_step": restart_step,
                     "reason": reason, **diagnostic,
                 })
                 self.gate.checkpoint()
@@ -458,12 +490,6 @@ class WorkflowExecutor:
                 if self._prepare_resume is None:
                     raise ExecutionFailure("execution_failed", "Input Resume is unavailable.")
                 self._prepare_resume(automatic)
-                if condition is not None:
-                    self._run_condition(component, condition, {
-                        "logical_name": logical_name, "component_id": component.component_id,
-                        "role": "step", "call_id": self._allocate_call_id(),
-                        "parent_call_id": parent_call_id, "inputs": _json_copy(inputs),
-                    }, inputs)
             except UserInterruption as pause_error:
                 if pause_error.reason == "cancel":
                     raise
@@ -486,7 +512,7 @@ class WorkflowExecutor:
         self, logical_name: str, component: LoadedComponent, inputs: dict[str, Any],
         parent_call_id: int | None, error: UserInterruption,
     ) -> Any:
-        """释放后按中断原因恢复，保留调用者帧和前置检查。"""
+        """释放后按中断原因重调 Step，保留调用者帧。"""
 
         while True:
             self.emit("step_interrupted", {"logical_name": logical_name,
@@ -498,7 +524,7 @@ class WorkflowExecutor:
                     if self._check_input is not None:
                         self._check_input()
                 else:
-                    reason = self._wait_input_resume(logical_name, component, inputs, parent_call_id, error)
+                    reason = self._wait_input_resume(logical_name, component, error)
             except UserInterruption as next_error:
                 if next_error.reason == "cancel":
                     raise
@@ -509,7 +535,7 @@ class WorkflowExecutor:
             try:
                 try:
                     result = self._invoke_component(logical_name, component, inputs,
-                                                    parent_call_id=parent_call_id, skip_condition=not focus_loss)
+                                                    parent_call_id=parent_call_id)
                 except UserInterruption:
                     raise
                 except EnvironmentFailure:
@@ -560,9 +586,7 @@ class WorkflowExecutor:
                         if interrupted.reason == "cancel":
                             raise
                         if interrupted.reason != "focus":
-                            # 规则尚未完成，不能先检查失败 Step 的 condition 或重放 Workflow。
-                            self._wait_input_resume(logical_name, original, inputs, parent_call_id,
-                                                    interrupted, recovering=True)
+                            self._wait_input_resume(logical_name, original, interrupted, recovering=True)
                         continue
                     if recovered:
                         self.run_state._recovery_count += 1
@@ -742,6 +766,7 @@ class WorkflowExecutor:
                 f"{logical_name!r}; caller={caller.logical_name!r}, component_id={caller.component_id}.",
             )
 
+        owner = next(frame for frame in reversed(self._frames) if frame.phase != "condition")
         self.gate.checkpoint()
         if (self._check_input is not None and logical_name not in {"control.restart_game", START_GAME_ACTION}
                 and action.classification != "page_resource"):
@@ -750,11 +775,11 @@ class WorkflowExecutor:
             except UserInterruption as error:
                 if error.reason == "cancel":
                     raise
-                if caller.role == "recovery_rule" or any(frame.role == "step" for frame in self._frames):
+                if owner.role in {"recovery_rule", "step"}:
                     raise
                 # 没有活动 Step 时保留当前观察调用，不重启已经返回的 Step。
-                component = self.manifest.components[caller.logical_name]
-                self._wait_input_resume(caller.logical_name, component, {}, caller.call_id, error)
+                component = self.manifest.components[owner.logical_name]
+                self._wait_input_resume(owner.logical_name, component, error)
         inputs = _bind_and_normalize(action.execute, arguments)
         call_id = self._allocate_call_id()
         fields = {
@@ -792,12 +817,11 @@ class WorkflowExecutor:
                     self._game_window_recovered = True
                 return result
             except UserInterruption as error:
-                if (error.reason == "cancel" or caller.role == "recovery_rule"
-                        or any(frame.role == "step" for frame in self._frames)):
+                if error.reason == "cancel" or owner.role in {"recovery_rule", "step"}:
                     raise
                 # 只重做无副作用的观察；在这里等待可保留 Workflow 调用栈。
-                component = self.manifest.components[caller.logical_name]
-                self._wait_input_resume(caller.logical_name, component, {}, caller.call_id, error)
+                component = self.manifest.components[owner.logical_name]
+                self._wait_input_resume(owner.logical_name, component, error)
                 fields = {**fields, "call_id": self._allocate_call_id()}
 
 
@@ -883,7 +907,6 @@ class WorkflowExecutor:
         arguments: dict[str, Any],
         *,
         parent_call_id: int | None,
-        skip_condition: bool = False,
         agent_recheck: bool = False,
     ) -> Any:
         self.gate.checkpoint()
@@ -916,9 +939,6 @@ class WorkflowExecutor:
             )["return"])
 
         with self._time_dispatch(logical_name):
-            condition = getattr(component.module, "condition", None) if component.role == "step" else None
-            if condition is not None and not skip_condition:
-                self._run_condition(component, condition, identity, inputs)
             if agent_recheck:
                 self.gate.checkpoint()
                 self.emit("agent_recheck_started", {
@@ -926,19 +946,6 @@ class WorkflowExecutor:
                     "recovery_id": self._recovery_key, "call_id": call_id,
                 })
             return self._invoke(invoke, identity, phase="execute", event="component")
-
-    def _run_condition(
-        self, component: LoadedComponent, condition: Callable[..., Any],
-        identity: dict[str, Any], inputs: dict[str, Any],
-    ) -> None:
-        """Step 前置检查使用同一调用入口；失败由整个 Step 的恢复边界接住。"""
-
-        value = self._invoke(
-            lambda: condition(self.context, **_json_copy(inputs)),
-            identity, phase="condition", event="condition", returned="condition_evaluated",
-        )
-        if value is not True:
-            raise ExecutionFailure(f"Condition not satisfied: {identity['logical_name']}")
 
     def _invoke(
         self, invoke: Callable[[], Any], fields: dict[str, Any], *,

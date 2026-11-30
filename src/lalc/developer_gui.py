@@ -312,7 +312,7 @@ class TrialDialog(QDialog):
             self.trim_logs()
             info = state.get("pause_info")
             if info:
-                instruction = tr("Resuming checks the current Step's condition.") if info["has_condition"] else tr('Resuming restarts the current Step.')
+                instruction = tr('Resuming restarts the current Step.')
                 if not info.get("restart_step", True):
                     instruction = tr('Resuming continues Workflow observation and scheduling.')
                 instruction = info.get("resume_description", instruction)

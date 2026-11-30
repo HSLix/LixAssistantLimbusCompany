@@ -55,6 +55,11 @@ class RunContext:
     def call(self, logical_name: str, **arguments: Any) -> Any:
         return self._executor.call(logical_name, arguments)
 
+    def condition(self, logical_name: str, **arguments: Any) -> Any:
+        """查询 Subworkflow 或 Step 的观察函数，由调用方解释结果。"""
+
+        return self._executor.condition(logical_name, arguments)
+
     def action(self, logical_name: str, **arguments: Any) -> Any:
         return self._executor.trusted_action(logical_name, arguments)
 

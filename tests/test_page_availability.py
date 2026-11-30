@@ -105,7 +105,11 @@ def test_dedicated_availability_confirmation(drafts, app, decision):
         dialog.apply_change()
         assert request.result['status'] == 'failed'
     assert PageAvailability(drafts.installed.parent).enabled('sample.py') is (decision != 'confirm')
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
     dialog.close()
+    QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+    assert not isValid(dialog)
     window.close()
     app.processEvents()
 
@@ -116,14 +120,11 @@ def test_availability_permission_scope():
         assert 'page_set_enabled' not in allowed_tools(mode, entry)
 
 
-def test_source_label_fixed_session_and_new_selection(owner, app):
+def test_source_label_uses_fixed_session_source(owner):
     from lalc.developer_session import DeveloperSession
     owner.open_window(True)
     page = owner.developer.repair_page
-    assert page.source_label.text().endswith('None') or page.source_label.text().endswith('无')
     identity = owner.host.manager.default_manifest_id()
-    page.baseline.setCurrentIndex(page.baseline.findData(identity))
-    assert identity in page.source_label.text()
     session = DeveloperSession.create(owner.service, identity, mode='Construct', entry='gui')
     session.conversation()
     page.activate_session(session)

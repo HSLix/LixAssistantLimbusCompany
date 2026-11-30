@@ -16,6 +16,7 @@ ACTION_ACCESS = {
     ("automation_plan", "execute"): {"page_resource"},
     ("task_workflow", "execute"): {"observe", "page_resource"},
     ("sub_workflow", "execute"): {"observe", "page_resource"},
+    ("sub_workflow", "condition"): {"observe"},
     ("step", "execute"): {"observe", "control", "page_resource"},
     ("step", "condition"): {"observe"},
     ("recovery_rule", "detect"): {"observe"},

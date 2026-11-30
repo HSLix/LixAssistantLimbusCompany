@@ -53,6 +53,11 @@ from lalc import step
 def execute(ctx, *, value: int) -> str:
     return f"step-new:{value}"
 '''
+CHECKED_STEP = NEW_STEP.replace("from lalc import step", "from lalc import ExecutionFailure, step").replace(
+    '    return f"step-new:{value}"',
+    '    if not ctx.condition("steps.break"):\n        raise ExecutionFailure("state unknown")\n'
+    '    return f"step-new:{{value}}"',
+) + '\ndef condition(ctx) -> bool:\n    {body}\n'
 FAIL_STEP = '''"""Still interrupting Step."""
 from lalc import ExecutionFailure, step
 
@@ -138,7 +143,7 @@ def test_recovery_failures_propagate_original_traceback(tmp_path: Path, phase: s
         choice = choose
     elif phase in {"trial", "condition"}:
         replacement_source = NEW_STEP.replace('return f"step-new:{value}"', native) if phase == "trial" else (
-            NEW_STEP + '\ndef condition(ctx, *, value: int) -> bool:\n    ' + native + '\n'
+            CHECKED_STEP.format(body=native)
         )
         replacement = _publish(tmp_path, manager, step_source=replacement_source, rules=rules)
         choices = iter([replacement, None])
@@ -181,8 +186,6 @@ def test_interruption_inside_recovery_ocr_keeps_run_alive(tmp_path, monkeypatch,
         "ExecutionFailure, step", f"ExecutionFailure, {role}",
     )
     if role == "step":
-        # condition 在环境修复前仍失败，暂停恢复不能提前要求它通过。
-        source += '\ndef condition(ctx, *, value: int) -> bool:\n    return calls != 1 or ctx.run_state.recovery_count > 0\n'
         task_source, sub_source, step_source = TASK, SUB, source
     elif role == "sub_workflow":
         task_source = TASK.replace('ctx.call("steps.break", value=value)', '"already-done"')
@@ -212,7 +215,6 @@ def test_interruption_inside_recovery_ocr_keeps_run_alive(tmp_path, monkeypatch,
             state = paused(service)
             assert state["phase"] == "running"
             assert not state["pause_info"]["restart_step"]
-            assert not state["pause_info"]["has_condition"]
             assert service._active_executor.run_state.recovery_count == 0
             assert not any(e["event"] == "plan_item_finished" for e in state["trace"])
             if intent == "cancel":
@@ -311,11 +313,10 @@ def test_whole_manifest_switch_changes_later_calls_but_not_entered_task(tmp_path
 
     manager = ManifestManager(tmp_path)
     rules = {"blocking": _rule("return False")}
-    condition = '\ndef condition(ctx, *, value: int) -> bool:\n    return {}\n'
-    base = _publish(tmp_path, manager, step_source=NEW_STEP + condition.format(False), rules=rules)
+    base = _publish(tmp_path, manager, step_source=CHECKED_STEP.format(body="return False"), rules=rules)
     revised_task = TASK.replace('"task-old"', '"task-new"')
     revised_sub = SUB.replace('"sub-old"', '"sub-new"')
-    replacement = _publish(tmp_path, manager, step_source=NEW_STEP + condition.format(True),
+    replacement = _publish(tmp_path, manager, step_source=CHECKED_STEP.format(body="return True"),
                            task_source=revised_task, sub_source=revised_sub, rules=rules)
     assert manager.set_default(base).ok
     service = ApplicationService(tmp_path, manifest_manager=manager, recovery_choice=lambda *_: replacement)
@@ -391,7 +392,7 @@ def test_later_step_failure_keeps_selected_manifest(tmp_path: Path) -> None:
     [
         (NEW_STEP.replace("*, value: int", "*, value: int, extra: int"), "working_manifest_incompatible"),
         (NEW_STEP.replace("-> str:", "-> int:").replace('return f"step-new:{value}"', "return value"), "invalid_output"),
-        (NEW_STEP + "\ndef condition(ctx, *, value: int) -> bool:\n    return False\n", "execution_failed"),
+        (CHECKED_STEP.format(body="return False"), "execution_failed"),
     ],
 )
 def test_changed_call_contract_is_selected_and_ordinary_validation_still_applies(
@@ -437,27 +438,19 @@ def test_repeated_interruption_and_step_external_interruption_terminate(tmp_path
     assert "safe_task_termination" in external_events
 
 
-def test_unsatisfied_step_condition_never_enters_step_body(tmp_path: Path) -> None:
-    source = '''"""Step whose current state is not enterable."""
-from lalc import step
-
-@step
-def execute(ctx, *, value: int) -> str:
-    return "must-not-run"
-
-def condition(ctx, *, value: int) -> bool:
-    return False
-'''
+def test_unsatisfied_step_condition_returns_false_without_recovery(tmp_path: Path) -> None:
+    source = NEW_STEP + '\ndef condition(ctx) -> bool:\n    return False\n'
+    task = TASK.replace('    first = ', '    assert ctx.condition("steps.break") is False\n    first = ')
     manager = ManifestManager(tmp_path)
-    manifest_id = _publish(tmp_path, manager, step_source=source)
+    manifest_id = _publish(tmp_path, manager, task_source=task, step_source=source)
     assert manager.set_default(manifest_id).ok
     service = ApplicationService(tmp_path, manifest_manager=manager)
 
     state = _finish(service, service.start("tasks.run", {"value": 1}))
 
-    assert state["result"]["failure_code"] == "execution_failed"
-    assert not any(event["event"] == "component_started" and event["logical_name"] == "steps.break" for event in state["trace"])
+    assert state["result"]["output"] == ["task-old", "step-new:1", "sub-old"]
     assert [event["return_value"] for event in state["trace"] if event["event"] == "condition_evaluated"] == [False]
+    assert not any(event["event"] == "step_interrupted" for event in state["trace"])
 
 
 def test_invalid_complete_manifest_cannot_replace_working_manifest(tmp_path: Path) -> None:

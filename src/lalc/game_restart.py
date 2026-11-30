@@ -61,7 +61,7 @@ def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=N
                 inputs.gate.pause()
                 inputs.emit("paused_by_user", {
                     "logical_name": action, "description": f"游戏{operation}过渡期",
-                    "has_condition": False, "restart_step": False, "reason": str(error),
+                    "restart_step": False, "reason": str(error),
                     "resume_description": "恢复后继续当前阶段，不会再次启动游戏。",
                 })
                 inputs.gate.checkpoint()

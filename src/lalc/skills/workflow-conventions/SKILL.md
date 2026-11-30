@@ -7,7 +7,9 @@ description: LALC Workflow 的共用编写规范。创建、修改或审查 Plan
 - 遵守 Python Plan → TaskWorkflow → Subworkflow → Step 的调用边界；通过 ctx.call 调用 Component、ctx.action 调用应用注册的 Trusted Action，Recovery Rule 保持 detect/recover 契约。
 - Plan 使用 execute(ctx)，不再接收 task_repetitions、settings 参数；配置和必要业务进度通过 ctx.run_state.task_repetitions / settings 共享。业务代码自行决定状态含义、更新时间与重调入口后的行为，修改立即共享，失败不回滚；普通调用参数仍是独立快照，不随 RunState 自动重算。框架 recovery_count 只读，不可自行清零。
 - Plan／Workflow／Step 各自调度或执行失败可在本层入口修复后重新调用；不能依赖失败帧的局部变量或任意行续跑。非必要不修改调用约定，避免破坏仍在等待的调用者；这是编写建议，不是旧新签名一致的强制校验。
-- 动作 Step 是一次局部尝试：重新观察并复查输入条件，适用才执行一次动作或一组固定动作，然后用 `-> None` 返回。入口失配直接零输入返回；不要用返回 False 会触发恢复的 `condition()` 表达普通失配。真正异常继续传播。纯观察 Step 可返回有实际用途的识别数据。
+- Subworkflow 和 Step 可各定义一个公开观察函数 `condition(ctx, *, ...) -> ...`。Task Workflow、Subworkflow 和 Step 用 `ctx.condition("step.example", ...)` 显式查询；可查自己、跨层查询或在 condition 内组合其他 condition，禁止循环嵌套调用。Plan 和 Recovery Rule 不调用它。参数独立于 execute，返回值沿用普通 Component 约束；简单判据优先用 bool，需要时返回观察证据。False 是普通返回值，异常由调用方处理。进入和恢复 Step 时执行器不自动调用 condition。
+- condition 通过 ctx.action 调用观察类能力，不能调用控制动作或 ctx.call；可读 RunState，观察时不修改业务进度。调用方自行安排截图、共享 OCR 结果和局部补识别；框架不自动刷新或缓存识别结果。
+- 动作 Step 是一次局部尝试：重新观察并复查输入条件，适用才执行一次动作或一组固定动作，然后用 `-> None` 返回。入口失配直接零输入返回。需要与分流共享判据时，Step 在输入前通过 ctx.condition 显式复查。纯观察 Step 可返回有实际用途的识别数据。
 - 动作 Step 不轮询或承诺业务完成；Workflow 用新画面验收并决定后续动作。购买等不可安全重复的输入，未确认之前不能因分支重复命中而重放。变更旧接口前检查所有调用方。
 - Task Workflow 负责完整分派；Subworkflow 默认有限编排，需要时可用有界循环。联网循环每轮都先处理确认的错误弹窗和正常过渡，再选业务或未知分支。通用等待和未知也是分支；同一分支允许连续执行三次，第四次仍命中则在执行前抛 ExecutionFailure；总预算不重置。局内战斗可保留有界循环，注明回合及动画不依赖网络，进出战斗的加载仍由外层处理。详见 [分派与等待](references/dispatch-and-wait.md)。
 - 点击返回或固定等待结束不证明业务完成。完成证据可以是特征出现、可靠消失、OCR 或其他可靠状态，不限定必须使用某种识别方式。
@@ -25,7 +27,7 @@ description: LALC Workflow 的共用编写规范。创建、修改或审查 Plan
 
 ## Component 类型示例
 
-以下规则适用于普通 execute 关键字参数和 Task Workflow 返回注解；它们按源码中的类型表达式校验，不支持用自定义别名替代：
+以下规则适用于普通 execute、condition 的关键字参数和 Task Workflow 返回注解；它们按源码中的类型表达式校验，不支持用自定义别名替代：
 
 - 基本类型：`str`、`int`、`float`、`bool`、`None`。
 - 递归容器：`list[str]`、`list[list[int]]`、`dict[str, int]`、`dict[str, list[dict[str, float]]]`；dict 键必须是 str。

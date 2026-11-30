@@ -52,6 +52,7 @@ def check_once():
     step = STEP_SOURCE.replace('from lalc import step', 'from lalc import step, ExecutionFailure')
     action = CONTROL_SOURCE
     if phase == "condition":
+        step = step.replace('    return ctx.action(', '    ctx.condition("steps.run_team", team=team)\n    return ctx.action(')
         step += '\n' + body + '\ndef condition(ctx, *, team: str) -> bool:\n    check_once()\n    return True\n'
     elif phase == "execute":
         step += '\n' + body
@@ -67,6 +68,11 @@ def check_once():
     failed = [e for e in state["trace"] if e["event"] == failed_event]
     assert any(f"{error_name}: original failure" in e["traceback"] and "ValueError: original cause" in e["traceback"]
                for e in failed)
+    if phase == "condition":
+        started = next(e for e in state["trace"] if e["event"] == "condition_started")
+        assert started["parent_call_id"] == next(
+            e["call_id"] for e in state["trace"] if e["event"] == "component_started" and e["role"] == "step"
+        )
     assert sum(e["event"] == "step_reinvocation_started" for e in state["trace"]) == 1
     assert sum(e["event"] == "component_started" and e["role"] == "task_workflow"
                for e in state["trace"]) == 1

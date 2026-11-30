@@ -81,6 +81,28 @@ def _codes(result) -> set[str]:
     return {error.code for error in result.errors}
 
 
+@pytest.mark.parametrize(
+    "name,statement,code",
+    [
+        ("task.py", 'ctx.condition("flow.sub")', "condition_call_invalid"),
+        ("task.py", 'ctx.condition("recovery.dismiss")', "condition_call_invalid"),
+        ("recovery.py", 'ctx.condition("steps.finish")', "component_call_forbidden"),
+        ("step.py", 'ctx.call("steps.finish")', "component_call_forbidden"),
+        ("step.py", 'ctx.action("control.key_press", key="esc")', "trusted_action_forbidden"),
+    ],
+)
+def test_manifest_rejects_invalid_condition_calls(tmp_path: Path, name, statement, code) -> None:
+    sources = dict(SOURCES)
+    entry = {"task.py": "execute", "recovery.py": "detect", "step.py": "condition"}[name]
+    lines = sources[name].splitlines(keepends=True)
+    index = next(index for index, line in enumerate(lines) if line.startswith(f"def {entry}("))
+    lines.insert(index + 1, f"    {statement}\n")
+    sources[name] = "".join(lines)
+    manager = ManifestManager(tmp_path / "formal")
+    result = manager.publish(_write_candidate(tmp_path / "candidate", sources=sources))
+    assert code in _codes(result)
+
+
 def test_validate_does_not_allocate_manifest_id_before_publish(tmp_path: Path, monkeypatch) -> None:
     """校验完整导入但不分配 Manifest ID，正式发布才建立持久身份。"""
 
