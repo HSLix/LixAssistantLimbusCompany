@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import threading
+import time
 from ctypes import wintypes
 
 from .control import InputActivity, PhysicalInputMonitor
@@ -11,6 +12,8 @@ from .focused import WindowError
 
 INPUT_EXTRA_INFO = 0x4C414C43
 VK_OEM_JUMP = 0xEA
+STALE_ASYNC_SECONDS = 2.0
+STALE_TRACKING_KEY = "_stale_async_state"
 MOUSE_ACTIONS = {
     0x200: "移动",
     0x201: "左键按下", 0x202: "左键松开", 0x203: "左键双击",
@@ -196,6 +199,7 @@ class WindowsInputBackend:
             "PeekMessageW": ([ctypes.POINTER(MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT], wintypes.BOOL),
             "PostThreadMessageW": ([wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], wintypes.BOOL),
             "GetAsyncKeyState": ([ctypes.c_int], wintypes.SHORT),
+            "GetKeyState": ([ctypes.c_int], wintypes.SHORT),
             "GetLastInputInfo": ([ctypes.POINTER(LASTINPUTINFO)], wintypes.BOOL),
             "WindowFromPoint": ([wintypes.POINT], wintypes.HWND),
             "GetAncestor": ([wintypes.HWND, wintypes.UINT], wintypes.HWND),
@@ -348,14 +352,80 @@ class WindowsInputBackend:
         return self.first_pressed_key() is not None
 
     def first_pressed_key(self) -> int | None:
-        """返回首个阻塞输入的虚拟键，供等待日志定位。"""
+        """返回首个阻塞输入的虚拟键；async 按下位残留会被补发 KEYUP 后跳过。"""
+        since, released = self._stale_tracking()
+        stale: list[int] = []
         for key in range(1, 256):
-            # #344 的 OEM 键可能仅残留异步按下位；钩子确认的物理按下仍生效。
-            if key == VK_OEM_JUMP and key not in self._physical_keys:
+            if not (self.user32.GetAsyncKeyState(key) & 0x8000):
+                since.pop(key, None)
+                released.discard(key)
                 continue
-            if self.user32.GetAsyncKeyState(key) & 0x8000:
+            if key in self._physical_keys:
+                released.discard(key)
                 return key
+            if key in released:
+                continue
+            # #344 的 OEM 键可能仅残留异步按下位；钩子确认的物理按下已在上方返回。
+            if key == VK_OEM_JUMP:
+                stale.append(key)
+                continue
+            if self._is_stale_async(key, since):
+                stale.append(key)
+                continue
+            return key
+        if stale:
+            self._release_stale_async(stale, released)
         return None
+
+    def _stale_tracking(self) -> tuple[dict[int, float], set[int]]:
+        """惰性取得残留键记录与已补发集合：object.__new__ 构造的替身不执行 __init__。"""
+        return self.__dict__.setdefault(STALE_TRACKING_KEY, ({}, set()))
+
+    def _synchronous_down(self, key: int) -> bool | None:
+        """查询本线程同步键状态；查询缺失时返回 None 表示无法判断。"""
+        get_state = getattr(self.user32, "GetKeyState", None)
+        if get_state is None:
+            return None
+        return bool(get_state(key) & 0x8000)
+
+    def _session_idle(self) -> float | None:
+        """会话空闲秒数；查询缺失或失败时返回 None 表示无法判断。"""
+        try:
+            return self.session_idle_seconds()
+        except (AttributeError, OSError):
+            return None
+
+    def _is_stale_async(self, key: int, since: dict[int, float]) -> bool:
+        """判定 async 按下位残留：钩子没见到物理按下、同步状态为抬起，且会话确实空闲足够久。"""
+        if key in self._physical_keys:
+            since.pop(key, None)
+            return False
+        if not getattr(self, "_thread_id", 0) and self._synchronous_down(key) is not False:
+            since.pop(key, None)
+            return False
+        idle = self._session_idle()
+        if idle is None or idle < STALE_ASYNC_SECONDS:
+            since.pop(key, None)
+            return False
+        since.setdefault(key, time.monotonic())
+        return True
+
+    def _release_stale_async(self, keys: list[int], released: set[int]) -> None:
+        """对残留键补发一次 KEYUP，避免输入闸永久阻塞；同一残留期只补发一次。"""
+        cleared: list[int] = []
+        for key in keys:
+            if key in released:
+                continue
+            try:
+                self.key(key, True)
+            except OSError:
+                continue
+            released.add(key)
+            cleared.append(key)
+        if cleared:
+            journal = self.__dict__.setdefault("stale_released", [])
+            journal.extend(cleared)
+            del journal[:-16]
 
     def client_point(self, hwnd: int, x: int, y: int) -> tuple[int, int]:
         return self.platform.client_to_screen(hwnd, x, y)

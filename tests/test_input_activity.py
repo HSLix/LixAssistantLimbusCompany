@@ -256,6 +256,8 @@ def native_backend():
     backend.monitor = PhysicalInputMonitor()
     backend.monitor.target_hwnd = 42
     backend._physical_keys = set()
+    backend.released = []
+    backend.key = lambda virtual_key, up: backend.released.append((virtual_key, up))
     def client(hwnd, point):
         return True
     def rect(hwnd, value):
