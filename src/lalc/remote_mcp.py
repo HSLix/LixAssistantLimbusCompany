@@ -72,6 +72,9 @@ class RemoteWorkbench:
         self.owner = None
         self.authorized = False
         self.enabled = False
+        # stdio 通道由本地用户亲自 spawn；只放宽「先开启回环 HTTP」这一传输前提，
+        # 不放宽任何执行门：显式本地授权、单控制者与游戏锁语义不变。
+        self.local_stdio = False
         self.game_lock = None
         self.control_lock = None
         self.control_hash = None
@@ -251,9 +254,24 @@ class RemoteWorkbench:
             return
         raise StartError("remote_controlled", "远程 MCP 持有控制权，请先释放或撤销。")
 
+    def allow_stdio(self):
+        """stdio 进程的本地授权入口：仅当本实例以 stdio 服务时生效，并记审计。
+
+        stdio 子进程没有 GUI 事件循环，无法弹本地确认框；这里的“人工门”是
+        本地用户在终端里显式带 --allow-local-control 启动本进程（等价于 GUI 的
+        开启开关），不带该参数时只能读 mcp_status。不提供任何隐式直放。
+        """
+        with self.service._condition:
+            if not self.local_stdio:
+                raise ValueError("当前进程不是 stdio 通道，请在本地 LALC 开启 MCP 控制。")
+            if self._revoking:
+                raise ValueError("停止清理尚未完成。")
+            self.authorized = True
+            self.audit("authorized_stdio")
+
     def acquire(self, label="Mac Codex"):
         with self.service._condition:
-            if not self.enabled or not self.authorized or self._revoking:
+            if not (self.enabled or self.local_stdio) or not self.authorized or self._revoking:
                 raise ValueError("请在本地 LALC 检查 MCP 控制是否已启用。")
             if self.owner or self.active or self.service._activity or self.service._state["phase"] == "running":
                 raise ValueError("开发控制权或执行环境正忙。")
@@ -302,7 +320,7 @@ class RemoteWorkbench:
                     "workspace": workspace, "message": "续接须保留 control_token；丢失后请在本地关闭 MCP 控制。"}
 
     def verify_control(self, token):
-        if (not self.enabled or not self.authorized or not self.owner or self._revoking
+        if ((not self.enabled and not self.local_stdio) or not self.authorized or not self.owner or self._revoking
                 or not isinstance(token, str) or not self.control_hash
                 or not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), self.control_hash)):
             raise ValueError("控制凭据无效或已撤销，请在 LALC 检查授权。")

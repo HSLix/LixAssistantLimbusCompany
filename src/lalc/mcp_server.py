@@ -17,6 +17,7 @@ from .repair_tools import RepairTools
 INSTRUCTIONS = """LALC Windows remote development workbench. Ask the local user to enable MCP control, then start with mcp_status.
 Acquire once with mcp_acquire and retain control_token privately for subsequent tools and reconnection. Another chat must not take over.
 Read list_skills and relevant Skill files (read scope=skills) before development; action_contracts is authoritative for APIs.
+The same tools are served over Streamable HTTP (bearer token) and stdio (locally spawned by a trusted client); the control semantics below are identical for every client.
 Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
 Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
 validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
@@ -104,18 +105,20 @@ def tool_catalog():
     return result
 
 
-def make_app(remote):
-    """认证覆盖初始化、调用及连接关闭；缺少或不可信 Origin 由 SDK 按规范处理。"""
+def make_server(remote, local_stdio=False):
+    """构建与传输无关的 MCP Server（工具注册表 + 调用语义）；HTTP 与 stdio 共用。
+
+    local_stdio=True 只用于放宽「必须先启动回环 HTTP 服务」这一传输前提；
+    mcp_acquire 前的本地 Allow、单控制者、游戏锁与 UUID 幂等全部保留，
+    见 RemoteWorkbench.local_stdio。
+    """
     from mcp import types
     from mcp.server import Server
-    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-    from mcp.server.transport_security import TransportSecuritySettings
-    from starlette.applications import Starlette
-    from starlette.routing import Mount
-    from starlette.responses import JSONResponse
     import jsonschema
 
     catalog = tool_catalog()
+    if local_stdio:
+        remote.local_stdio = True
     schemas = {tool.name: tool.input_schema for tool in catalog}
 
     async def list_tools(_context, _params):
@@ -146,7 +149,18 @@ def make_app(remote):
             from .agent_diagnostics import redact
             return types.CallToolResult(content=[types.TextContent(type="text", text=str(redact(str(error))))], is_error=True)
 
-    server = Server("LALC", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
+    return Server("LALC", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
+
+
+def make_app(remote):
+    """认证覆盖初始化、调用及连接关闭；缺少或不可信 Origin 由 SDK 按规范处理。"""
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    from starlette.responses import JSONResponse
+
+    server = make_server(remote)
     external = urlsplit(remote.config["url"])
     hosts = ["127.0.0.1:*", "localhost:*"]
     origins = [f"http://127.0.0.1:{remote.config['port']}"]
