@@ -5,6 +5,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_remote_mcp.py
 """
 
 import json
+import inspect
 from pathlib import Path
 import threading
 import time
@@ -109,6 +110,66 @@ def test_tool_results_expand_log_references_before_mcp_transport(remote, monkeyp
     assert len(paths) == 1
     assert isinstance(json.loads(paths[0].read_text())["content"][0]["text"], dict)
     assert read_json(paths[0]) == expected
+
+
+def test_parameter_schema_prefers_annotations_over_legacy_names():
+    """参数注解（含 future 注解的字符串形式）决定 schema 类型，且优先于历史名单。"""
+    from lalc.mcp_server import annotation_type, parameter_schema
+
+    cases = {int: "integer", bool: "boolean", float: "number", str: "string", list: "array", dict: "object"}
+    for annotation, expected in cases.items():
+        assert annotation_type(annotation) == expected
+        # 名字与默认值都不参与推导时才能证明是注解生效。
+        assert parameter_schema("depth", inspect.Parameter.empty, "game_screenshot", annotation) == {"type": expected}
+    # 服务模块启用了 from __future__ import annotations，反射得到的注解是字符串。
+    assert parameter_schema("depth", inspect.Parameter.empty, "game_screenshot", "int") == {"type": "integer"}
+    assert parameter_schema("depth", None, "game_screenshot", "int") == {"type": ["integer", "null"]}
+    # 注解权威于历史名单：已在 integer 名单里的 offset 被显式注解收紧为字符串。
+    assert parameter_schema("offset", 0, "list_manifests", str) == {"type": "string", "default": 0}
+
+
+def test_unmapped_annotation_falls_back_instead_of_raising():
+    """阴性对照：未映射的注解不报错，也不抢走历史名单，而是静默回退到旧推导。"""
+    from pathlib import Path
+    from typing import Optional
+
+    from lalc.mcp_server import parameter_schema
+
+    for annotation in (Optional[int], Path, object, "Optional[int]"):
+        # 无名单命中、无默认值 → 与改动前的 string 行为一致，且生成目录不会因此中断。
+        assert parameter_schema("depth", inspect.Parameter.empty, "game_screenshot", annotation) == {"type": "string"}
+        # 名单兜底仍然生效：offset 继续是 integer。
+        assert parameter_schema("offset", inspect.Parameter.empty, "list_manifests", annotation) == {"type": "integer"}
+    # 结构性特例优先于注解：region 永远是一个对象。
+    assert parameter_schema("region", inspect.Parameter.empty, "game_screenshot", int) == {
+        "type": "object", "properties": {key: {"type": "integer"} for key in ("x", "y", "width", "height")},
+        "required": ["x", "y", "width", "height"], "additionalProperties": False}
+
+
+def test_tool_catalog_reflects_annotated_signatures_without_changing_legacy_ones():
+    """目录生成端到端：新增注解立即生效，而现有无注解签名（含 future 注解参数）保持不变。"""
+    pytest.importorskip("mcp")
+    from lalc.mcp_server import tool_catalog
+
+    def listed(self, scope, depth: int = None, level: float = 0.0, repositories: list = None):
+        """Fake annotated signature used only to exercise reflection."""
+
+    original = RemoteWorkbench.list_skills
+    RemoteWorkbench.list_skills = listed
+    try:
+        tool = next(item for item in tool_catalog() if item.name == "list_skills")
+    finally:
+        RemoteWorkbench.list_skills = original
+    properties = tool.input_schema["properties"]
+    assert properties["depth"] == {"type": ["integer", "null"]}
+    assert properties["level"] == {"type": "number", "default": 0.0}
+    assert properties["repositories"] == {"type": ["array", "null"]}
+    assert tool.input_schema["required"] == ["scope", "control_token"]  # list_skills 是只读工具，无 operation_id
+    # 存量签名（game_screenshot 的 auto_park_cursor 来自 future 字符串注解）逐字节不变。
+    catalog = {item.name: item for item in tool_catalog()}
+    screenshot = catalog["game_screenshot"].input_schema["properties"]
+    assert screenshot["auto_park_cursor"] == {"type": "boolean", "default": True}
+    assert catalog["preview_crop"].input_schema["properties"]["region"]["type"] == "object"
 
 
 def test_token_hash_only_and_reset_revokes(remote):

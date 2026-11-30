@@ -17,6 +17,7 @@ from .repair_tools import RepairTools
 INSTRUCTIONS = """LALC Windows remote development workbench. Ask the local user to enable MCP control, then start with mcp_status.
 Acquire once with mcp_acquire and retain control_token privately for subsequent tools and reconnection. Another chat must not take over.
 Read list_skills and relevant Skill files (read scope=skills) before development; action_contracts is authoritative for APIs.
+Tool input schemas follow the service method signatures: an annotated parameter decides its own type.
 Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
 Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
 validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
@@ -25,8 +26,29 @@ Release only when idle. If control_token is lost, ask the local user to turn off
 """
 
 
-def parameter_schema(name, default, tool):
-    """把现有服务签名映射为工具参数；实际服务继续执行内容和路径校验。"""
+TYPE_NAMES = {"int": int, "bool": bool, "float": float, "str": str, "list": list, "dict": dict}
+ANNOTATED_TYPES = {int: "integer", bool: "boolean", float: "number", str: "string", list: "array", dict: "object"}
+
+
+def annotation_type(annotation):
+    """把参数注解解析为 schema 类型名；无法识别时返回 None，交由后面两级兜底。
+
+    服务模块普遍启用 `from __future__ import annotations`，注解是字符串，故按类型名解析。
+    不使用 `typing.get_type_hints`：它会对前向引用或 `Optional[int]`、`Path` 等未映射类型
+    在反射期抛错，而本函数只服务 schema 生成，不应因此中断整个工具目录。
+    """
+    if isinstance(annotation, str):
+        annotation = TYPE_NAMES.get(annotation.strip())
+    return ANNOTATED_TYPES.get(annotation)
+
+
+def parameter_schema(name, default, tool, annotation=inspect.Parameter.empty):
+    """把现有服务签名映射为工具参数；实际服务继续执行内容和路径校验。
+
+    推导顺序：显式注解 → 历史硬编码名单（向后兼容）→ 默认值类型 → string；
+    region/copy_from 的结构特例先于类型推导。服务方法补注解后 schema 自动收紧，
+    无注解签名逐字节不变。未映射的注解（如 `Optional[int]`）不报错，静默回退到后两级。
+    """
     integer = {"offset", "limit", "start_sequence", "render_sequence", "run_id", "start_run_id", "text_offset", "history_offset"}
     boolean = {"image", "unknown", "remove", "enabled", "use_saved_config", "auto_park_cursor", "explicit_user_request"}
     arrays = {"images", "tags", "levels", "round_numbers", "repositories"}
@@ -37,6 +59,8 @@ def parameter_schema(name, default, tool):
                  "required": ["x", "y", "width", "height"], "additionalProperties": False}
     elif name == "copy_from":
         value = {"type": "object" if tool == "page_resource" else "string"}
+    elif (annotated := annotation_type(annotation)) is not None:
+        value = {"type": annotated}
     elif name in integer or type(default) is int:
         value = {"type": "integer"}
     elif name in boolean or type(default) is bool:
@@ -84,7 +108,7 @@ def tool_catalog():
             for parameter in inspect.signature(function).parameters.values():
                 if parameter.name == "self" or parameter.kind in {parameter.VAR_KEYWORD, parameter.VAR_POSITIONAL}:
                     continue
-                properties[parameter.name] = parameter_schema(parameter.name, parameter.default, name)
+                properties[parameter.name] = parameter_schema(parameter.name, parameter.default, name, parameter.annotation)
                 if parameter.default is inspect.Parameter.empty:
                     required.append(parameter.name)
         if name == "page_read":
