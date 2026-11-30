@@ -38,7 +38,9 @@ def session(monkeypatch):
     events = []
     focused = FocusedAutomationSession(window, lambda *args: None)
     focused.capture()
-    inputs = InputSession(focused, window.backend, RunGate(), lambda e, f: events.append({"event": e, **f}))
+    inputs = InputSession(
+        focused, window.backend, RunGate(), lambda e, f: events.append({"event": e, **f}), idle_seconds=10,
+    )
     inputs.POLL_SECONDS = 1
     yield SimpleNamespace(inputs=inputs, window=window, clock=clock, events=events)
     inputs.close()

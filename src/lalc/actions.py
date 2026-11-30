@@ -21,6 +21,8 @@ ACTION_ACCESS = {
     ("recovery_rule", "detect"): {"observe"},
     ("recovery_rule", "recover"): {"observe", "control"},
 }
+GAME_WINDOW_RECOVERY_SCOPE = "game_window"
+START_GAME_ACTION = "control.start_game"
 
 
 @dataclass(frozen=True)
@@ -421,6 +423,14 @@ def restart_game(ctx) -> None:
     ctx.control_input("restart_game")
 
 
+def start_game(ctx) -> None:
+    """在游戏窗口恢复规则中等待已有游戏，必要时启动已配置的 Steam 安装一次。
+
+    成功返回表示目标窗口已重新绑定并置前，业务界面状态仍由后续 Step 核验。
+    """
+    ctx.control_input("start_game")
+
+
 def read_page_json(ctx, *, page_id: str, name: str) -> dict[str, Any] | None:
     """读取指定页面的最新 JSON 对象，资源缺失时返回 None。"""
     return ctx._page_json_resources().read_json(page_id, name)
@@ -452,6 +462,7 @@ def application_actions() -> dict[str, TrustedAction]:
         "control.scroll": TrustedAction(scroll, "control"),
         "observe.wait": TrustedAction(wait, "observe"),
         "control.restart_game": TrustedAction(restart_game, "control"),
+        START_GAME_ACTION: TrustedAction(start_game, "control"),
         "page_resource.read_json": TrustedAction(read_page_json, "page_resource"),
         "page_resource.write_json": TrustedAction(write_page_json, "page_resource"),
     }

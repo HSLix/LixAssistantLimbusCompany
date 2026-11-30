@@ -8,7 +8,7 @@ from .runtime import atomic_write_json
 
 APPEARANCES = ("system", "light", "dark")
 DEFAULT_APPEARANCE = "system"
-DEFAULT_IDLE_SECONDS = 10
+DEFAULT_IDLE_SECONDS = 5
 MIN_IDLE_SECONDS = 1
 MAX_IDLE_SECONDS = 120
 

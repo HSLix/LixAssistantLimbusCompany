@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, Union, get_args, get_origin, get_type_hints
 
-from .actions import ACTION_ACCESS, ASSET_MATCH_ACTIONS
+from .actions import ACTION_ACCESS, ASSET_MATCH_ACTIONS, START_GAME_ACTION
 from .run_context import RunContext as RunContext, RunState as RunState
 
 if TYPE_CHECKING:
@@ -71,7 +71,11 @@ class EnvironmentFailure(ExecutionFailure):
     """游戏环境无法继续；不得降为可继续的 Task 失败。"""
 
 
-class GameProcessExited(EnvironmentFailure):
+class GameWindowUnavailable(EnvironmentFailure):
+    """目标窗口缺失，可由 Manifest 专用规则恢复。"""
+
+
+class GameProcessExited(GameWindowUnavailable):
     """输入会话已确认原游戏进程退出，可由内置规则恢复当前 Step。"""
 
     def __init__(self) -> None:
@@ -233,6 +237,7 @@ class WorkflowExecutor:
         self._finish_asset_crop = finish_asset_crop
         self._asset_metadata = asset_metadata
         self.attempted_manifest_ids = [manifest.manifest_id]
+        self._game_window_recovered = False
 
     @staticmethod
     def prepare_inputs(component: LoadedComponent, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -363,9 +368,9 @@ class WorkflowExecutor:
             try:
                 result = self._resume_step(logical_name, self.manifest.components[logical_name],
                                            arguments, parent_call_id, error)
-            except GameProcessExited as exited:
+            except GameWindowUnavailable as exited:
                 result = self._recover_call(logical_name, component, arguments, parent_call_id, exited, call_id)
-        except GameProcessExited as error:
+        except GameWindowUnavailable as error:
             result = self._recover_call(logical_name, component, arguments, parent_call_id, error, call_id)
         except EnvironmentFailure:
             raise
@@ -399,6 +404,28 @@ class WorkflowExecutor:
         except Exception as error:
             raise EnvironmentFailure("game_restart_failed", str(error), cause=error) from error
         self.emit("step_reinvocation_started", {"logical_name": step_name, "reason": "game_restart"})
+
+    def has_game_window_recovery(self) -> bool:
+        """当前 Working Manifest 是否登记了游戏窗口恢复。"""
+        return any(rule.game_window_recovery for rule in self.manifest.recovery_rules.values())
+
+    def recover_game_window(self, error: GameWindowUnavailable, **fields: Any) -> None:
+        """只检测窗口规则，要求唯一匹配并实际完成窗口恢复。"""
+        if self.run_state.recovery_count >= self.recovery_limit:
+            raise EnvironmentFailure("game_recovery_exhausted", "游戏窗口恢复达到上限。", cause=error) from error
+        self.emit("game_window_recovery_started", {**fields, "failure_code": error.code, **_exception_fields(error)})
+        self._game_window_recovered = False
+        recovered, problem = self._recover_rules(game_window=True)
+        if problem is not None:
+            code = getattr(problem, "code", "game_start_failed")
+            raise EnvironmentFailure(code, str(problem), cause=problem) from problem
+        if not recovered:
+            raise EnvironmentFailure(error.code, str(error), cause=error) from error
+        if not self._game_window_recovered:
+            raise EnvironmentFailure("game_start_failed", "窗口恢复规则未建立游戏会话。", cause=error) from error
+        self.gate.checkpoint()
+        self.run_state._recovery_count += 1
+        self.emit("game_window_recovery_returned", fields)
 
     def _wait_input_resume(
         self, logical_name: str, component: LoadedComponent, inputs: dict[str, Any],
@@ -519,7 +546,10 @@ class WorkflowExecutor:
             while True:
                 self.gate.checkpoint()
                 execute = False
-                if not must_agent and self.run_state.recovery_count < self.recovery_limit:
+                if isinstance(error, GameWindowUnavailable) and self.has_game_window_recovery():
+                    self.recover_game_window(error, logical_name=logical_name, failed_call_id=call_id)
+                    execute = True
+                elif not must_agent and self.run_state.recovery_count < self.recovery_limit:
                     try:
                         if isinstance(error, GameProcessExited):
                             self._recover_game(logical_name, parent_call_id)
@@ -603,9 +633,9 @@ class WorkflowExecutor:
                         raise
                     try:
                         return self._resume_step(logical_name, current, inputs, parent_call_id, interrupted)
-                    except GameProcessExited as exited:
+                    except GameWindowUnavailable as exited:
                         error = exited
-                except GameProcessExited as interrupted:
+                except GameWindowUnavailable as interrupted:
                     error = interrupted
                 except EnvironmentFailure:
                     raise
@@ -624,14 +654,18 @@ class WorkflowExecutor:
         """无 Agent 可接续时保留失败归属；重启耗尽终止整个 Run。"""
         if isinstance(error, GameProcessExited):
             raise EnvironmentFailure("game_recovery_exhausted", "重启恢复达到上限且 Agent 无法继续。", cause=error) from error
+        if isinstance(error, GameWindowUnavailable):
+            raise EnvironmentFailure(error.code, str(error), cause=error) from error
         self._terminate_anomaly(str(error), logical_name)
         code = getattr(error, "code", "working_manifest_incompatible" if isinstance(error, InputValidationError) else "execution_failed")
         raise RecoveryTerminated(code, str(error), cause=error) from error
 
-    def _recover_rules(self):
+    def _recover_rules(self, *, game_window: bool = False):
         """完整检测一轮；零匹配不伪称已恢复，多匹配或规则错误交 Agent。"""
         matches = []
         for name, rule in sorted(self.manifest.recovery_rules.items()):
+            if rule.game_window_recovery != game_window:
+                continue
             try:
                 matched = self._invoke_recovery_rule(name, rule, "detect")
                 if type(matched) is not bool:
@@ -695,7 +729,13 @@ class WorkflowExecutor:
         if action is None:
             raise ExecutionFailure("execution_failed", f"Unknown Trusted Action: {logical_name}")
         allowed = ACTION_ACCESS.get((caller.role, caller.phase), set())
-        if action.classification not in allowed:
+        rule = self.manifest.recovery_rules.get(caller.logical_name) if caller.role == "recovery_rule" else None
+        game_window = rule is not None and rule.game_window_recovery
+        if (
+            action.classification not in allowed
+            or (logical_name == START_GAME_ACTION and not game_window)
+            or (game_window and logical_name != START_GAME_ACTION)
+        ):
             raise ExecutionFailure(
                 "execution_failed",
                 f"{caller.role}.{caller.phase} cannot call {action.classification} Trusted Action "
@@ -703,7 +743,7 @@ class WorkflowExecutor:
             )
 
         self.gate.checkpoint()
-        if (self._check_input is not None and logical_name != "control.restart_game"
+        if (self._check_input is not None and logical_name not in {"control.restart_game", START_GAME_ACTION}
                 and action.classification != "page_resource"):
             try:
                 self._check_input()
@@ -745,7 +785,12 @@ class WorkflowExecutor:
                 elif logical_name in ASSET_MATCH_ACTIONS or logical_name in {"observe.ocr", "observe.stage_asset_crop"}:
                     fields = {**fields, "debug_image": self._observation_evidence()
                               if self._observation_evidence else {"image_unavailable": True}}
-                return self._invoke(invoke, fields, phase="execute", event="trusted_action")
+                if logical_name == START_GAME_ACTION and self._game_window_recovered:
+                    raise ExecutionFailure("game_start_failed", "窗口恢复规则只能调用一次游戏启动动作。")
+                result = self._invoke(invoke, fields, phase="execute", event="trusted_action")
+                if logical_name == START_GAME_ACTION:
+                    self._game_window_recovered = True
+                return result
             except UserInterruption as error:
                 if (error.reason == "cancel" or caller.role == "recovery_rule"
                         or any(frame.role == "step" for frame in self._frames)):

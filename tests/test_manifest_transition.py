@@ -64,7 +64,7 @@ def test_production_action_registration_is_shared_and_not_manifest_owned(tmp_pat
         "observe.match_feature", "observe.crop_asset", "observe.stage_asset_crop", "observe.save_asset_crop",
         "observe.list_asset_aliases", "observe.create_asset_alias",
         "observe.discard_asset_crop", "observe.wait", "control.click", "control.key_press",
-        "control.drag", "control.scroll", "control.restart_game",
+        "control.drag", "control.scroll", "control.restart_game", "control.start_game",
         "page_resource.read_json", "page_resource.write_json",
     }
     actions.clear()

@@ -71,7 +71,7 @@ def test_general_settings_switches_live_and_restores_saved_theme(windows, monkey
     app, owner, user, developer = windows
     root = owner.service.data_root
     assert user.appearance_choice.currentData() == 'system'
-    assert user.input_idle_seconds.value() == 10
+    assert user.input_idle_seconds.value() == 5
     assert (user.input_idle_seconds.minimum(), user.input_idle_seconds.maximum()) == (1, 120)
     developer.repair_page.chat.add_message('Agent', 'Readable in both themes')
     user.appearance_choice.setCurrentIndex(user.appearance_choice.findData('dark'))
@@ -79,13 +79,13 @@ def test_general_settings_switches_live_and_restores_saved_theme(windows, monkey
     assert app.palette().color(QPalette.ColorRole.Window).lightness() < 128
     assert {window.backgroundColor.name() for window in (user, developer)} == {DARK_WINDOW}
     assert '#edf2f8' in developer.repair_page.chat.toHtml()
-    user.input_idle_seconds.setValue(17)
-    assert load_application_settings(root) == {'appearance': 'dark', 'input_idle_seconds': 17}
+    user.input_idle_seconds.setValue(10)
+    assert load_application_settings(root) == {'appearance': 'dark', 'input_idle_seconds': 10}
 
     user.close()
     user = owner.open_window()
     assert user.appearance_choice.currentData() == 'dark'
-    assert user.input_idle_seconds.value() == 17
+    assert user.input_idle_seconds.value() == 10
     assert user.backgroundColor.name() == DARK_WINDOW
     app.styleHints().colorSchemeChanged.emit(Qt.ColorScheme.Light)
     assert qconfig.theme is Theme.DARK

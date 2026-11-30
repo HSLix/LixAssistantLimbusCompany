@@ -23,6 +23,18 @@ from test_game_version import steam_install
 from test_input_control import FakeProcess, FakeWindow
 from test_recovery import _publish, _rule
 
+WINDOW_RULE = (
+    Path(__file__).resolve().parents[1]
+    / "src/lalc/skills/workflow-conventions/references/recovery.game_window.py"
+).read_text(encoding="utf-8")
+CAPTURE_STEP = '''"""观察目标窗口。"""
+from lalc import step
+@step
+def execute(ctx, *, value: int) -> str:
+    ctx.action("observe.capture_screen")
+    return "observed"
+'''
+
 
 class RestartWindow(FakeWindow):
     """按进程与窗口身份模拟关闭、启动和聚焦，不替换正式运行链。"""
@@ -46,6 +58,9 @@ class RestartWindow(FakeWindow):
 
     def find_windows(self):
         return [hwnd for hwnd, pid in self.windows.items() if not self.processes[pid].dead]
+
+    def find_game_processes(self):
+        return [pid for pid, process in self.processes.items() if not process.dead]
 
     def window_info(self, hwnd):
         info = super().window_info(hwnd)
@@ -364,6 +379,113 @@ def execute(ctx, *, value: int) -> str:
     assert len(result["items"]) == 1
     assert result["items"][0]["status"] == "failure"
     assert env.platform.launches == (10 if failure == "second_crash" else 0)
+
+
+@pytest.mark.parametrize("entry", ["plan", "tasks.run", "flows.next", "steps.break"])
+def test_manifest_window_rule_starts_game_before_any_formal_entry(environment, entry):
+    env = environment
+    env.platform.processes[7].dead = True
+    manager = ManifestManager(env.root)
+    identity = _publish(env.root, manager, step_source=CAPTURE_STEP, rules={
+        "recovery.game_window": WINDOW_RULE,
+        "recovery.business": _rule('raise AssertionError("requires an existing window")'),
+    })
+    service = ApplicationService(env.root, manifest_manager=manager, window_platform=env.platform)
+    if entry == "plan":
+        service.start_plan(use_saved_config=False, manifest_id=identity)
+    else:
+        service.start(entry, {"value": 1}, use_saved_config=False, manifest_id=identity)
+    state = service.wait_for(lambda state: state["phase"] == "finished")
+    assert state["result"]["status"] == ("completed" if entry == "plan" else "success")
+    assert env.platform.launches == 1 and env.platform.closes == 0
+    events = [record["event"] for record in state["trace"]]
+    assert events.index("target_window_connected") < events.index("game_window_recovery_returned")
+    assert events.index("game_window_recovery_returned") < events.index("component_started")
+    assert (env.platform.width, env.platform.height) == (1280, 720)
+
+
+@pytest.mark.parametrize("outage", ["crash", "window_recreated"])
+def test_manifest_window_rule_resumes_current_step(environment, outage):
+    env = environment
+    manager = ManifestManager(env.root)
+    identity = _publish(env.root, manager, step_source=CAPTURE_STEP, rules={"recovery.game_window": WINDOW_RULE})
+
+    def lose_window():
+        env.platform.on_capture = lambda: None
+        if outage == "crash":
+            env.platform.processes[7].dead = True
+        else:
+            env.platform.windows.clear()
+
+            def processes():
+                env.platform.windows[55] = 7
+                return [7]
+
+            env.platform.find_game_processes = processes
+
+    env.platform.on_capture = lose_window
+    service = ApplicationService(env.root, manifest_manager=manager, window_platform=env.platform)
+    service.start_plan(use_saved_config=False, manifest_id=identity)
+    state = service.wait_for(lambda state: state["phase"] == "finished")
+    assert state["result"]["status"] == "completed"
+    assert len(state["result"]["items"]) == 1
+    assert env.platform.launches == (1 if outage == "crash" else 0)
+    assert env.platform.closes == 0
+    rules = [record["logical_name"] for record in state["trace"] if record["event"] == "recovery_rule_started"]
+    assert rules == ["recovery.game_window", "recovery.game_window"]
+    assert sum(record["event"] == "component_started" and record["logical_name"] == "steps.break"
+               for record in state["trace"]) == 2
+
+
+def test_window_rule_waits_for_game_started_outside_lalc_without_steam_setting(environment, monkeypatch):
+    env = environment
+    env.platform.windows.clear()
+    (env.root / "game-version-settings.json").unlink()
+    manager = ManifestManager(env.root)
+    identity = _publish(env.root, manager, step_source=CAPTURE_STEP, rules={"recovery.game_window": WINDOW_RULE})
+
+    def publish_window(_seconds):
+        env.platform.windows[55] = 7
+
+    monkeypatch.setattr(game_restart, "time", SimpleNamespace(
+        monotonic=game_restart.time.monotonic, sleep=publish_window,
+    ))
+    service = ApplicationService(env.root, manifest_manager=manager, window_platform=env.platform)
+    service.start_plan(use_saved_config=False, manifest_id=identity)
+    state = service.wait_for(lambda state: state["phase"] == "finished")
+    assert state["result"]["status"] == "completed"
+    assert env.platform.launches == env.platform.closes == 0
+    assert any(record.get("message", "").startswith("游戏进程仍在运行") for record in state["trace"])
+
+
+@pytest.mark.parametrize("problem", ["legacy", "timeout", "ambiguous", "cancel", "no_action"])
+def test_failed_window_preparation_creates_no_task_records(environment, problem, monkeypatch):
+    env = environment
+    env.platform.windows.clear()
+    monkeypatch.setattr(game_restart, "START_SECONDS", 0.02)
+    if problem == "cancel":
+        env.platform.processes[7].dead = True
+        env.platform.creates_window = False
+    manager = ManifestManager(env.root)
+    rules = {} if problem == "legacy" else {"recovery.game_window": WINDOW_RULE}
+    if problem == "ambiguous":
+        rules["recovery.other"] = WINDOW_RULE
+    if problem == "no_action":
+        rules["recovery.game_window"] = WINDOW_RULE.replace('ctx.action("control.start_game")', "return None")
+    identity = _publish(env.root, manager, step_source=CAPTURE_STEP, rules=rules)
+    service = ApplicationService(env.root, manifest_manager=manager, window_platform=env.platform)
+    if problem == "cancel":
+        env.platform.on_start = service.stop
+    service.start_plan(use_saved_config=False, manifest_id=identity)
+    state = service.wait_for(lambda state: state["phase"] == "finished")
+    assert state["result"]["status"] == "interrupted"
+    assert state["result"]["reason"] == {
+        "legacy": "execution_failed", "timeout": "game_start_failed", "ambiguous": "recovery_rule_ambiguous",
+        "cancel": "user_cancelled", "no_action": "game_start_failed",
+    }[problem]
+    assert state["result"]["items"] == [] and not state["result"]["all_tasks_succeeded"]
+    assert not service.ledger_records()
+    assert env.platform.launches == (1 if problem == "cancel" else 0)
 
 
 def test_explicit_restart_does_not_consume_automatic_budget(environment):

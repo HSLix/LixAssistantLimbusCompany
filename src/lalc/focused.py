@@ -17,6 +17,10 @@ from typing import Any, Callable
 class WindowError(RuntimeError):
     """目标窗口、焦点或截图不满足安全观察条件。"""
 
+class MissingTargetWindow(WindowError):
+    """当前不存在可识别的目标窗口。"""
+
+
 
 class FocusedAutomationSession:
     """只持有一个目标窗口及其最新有效截图。"""
@@ -38,6 +42,8 @@ class FocusedAutomationSession:
         """唯一匹配后恢复并尝试置前，随后核验真实前台状态。"""
 
         matches = self.platform.find_windows()
+        if not matches:
+            raise MissingTargetWindow("Expected one Limbus Company window, found 0.")
         if len(matches) != 1:
             raise WindowError(f"Expected one Limbus Company window, found {len(matches)}.")
         hwnd = matches[0]
@@ -47,6 +53,8 @@ class FocusedAutomationSession:
         else:
             activate(hwnd, checkpoint=checkpoint)
         info = self.platform.window_info(hwnd)
+        if not info["valid"] and not self.platform.find_windows():
+            raise MissingTargetWindow("Target Window disappeared during connection.")
         self._require_window(info)
         self.hwnd = hwnd
         self.process_id = info["process_id"]
@@ -387,6 +395,41 @@ class WindowsWindowPlatform:
         if not self.user32.EnumWindows(callback, 0):
             raise WindowError("Unable to enumerate Windows desktop windows.")
         return matches
+
+    def find_game_processes(self) -> list[int]:
+        """枚举仍可能是游戏的进程，供启动前逐一核验身份。"""
+        class ProcessEntry(ctypes.Structure):
+            _fields_ = [
+                ("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                ("executable", wintypes.WCHAR * 260),
+            ]
+
+        kernel = self.kernel32
+        snapshot = kernel.CreateToolhelp32Snapshot
+        snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        snapshot.restype = wintypes.HANDLE
+        first, next_entry = kernel.Process32FirstW, kernel.Process32NextW
+        for read in (first, next_entry):
+            read.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+            read.restype = wintypes.BOOL
+        handle = snapshot(0x00000002, 0)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            entry = ProcessEntry(size=ctypes.sizeof(ProcessEntry))
+            read = first
+            pids = []
+            while read(handle, ctypes.byref(entry)):
+                if entry.executable.casefold() == self.EXECUTABLE:
+                    pids.append(entry.pid)
+                read = next_entry
+            if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                raise ctypes.WinError(ctypes.get_last_error())
+            return pids
+        finally:
+            kernel.CloseHandle(handle)
 
     def window_info(self, hwnd: int) -> dict[str, Any]:
         valid = bool(self.user32.IsWindow(hwnd))

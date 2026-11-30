@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from .process_lock import ProcessLock
 from .application_settings import load_application_settings
-from .focused import FocusedAutomationSession, WindowsWindowPlatform, WindowError
+from .focused import FocusedAutomationSession, MissingTargetWindow, WindowsWindowPlatform, WindowError
 from .assets import AssetLibrary, game_language as checked_game_language
 from .run_logs import ACTION_ENDS, COMPONENT_TIMING_SUMMARY, LIVE_LOG_LIMIT, component_timing_text, is_live_log
 from .control import InputSession
@@ -25,7 +25,9 @@ from .manifest import LoadedManifest, ManifestManager, ValidationError
 from .page_resources import PageJsonResources
 from .runtime import (
     InputValidationError,
+    EnvironmentFailure,
     GameProcessExited,
+    GameWindowUnavailable,
     RunGate,
     UserInterruption,
     TraceWriteError,
@@ -525,6 +527,13 @@ class ApplicationService:
 
         if self._focused_session is None:
             self._focused_session = FocusedAutomationSession(self._window_platform(), self._emit)
+        if operation == "start_game":
+            from .game_restart import start_game
+            if self._input_session is None:
+                self._input_session = self._new_input_session(bind_process=False)
+            self._capture_evidence = None
+            start_game(self.data_root, self._input_session, prepare_window=self._prepare_game_window)
+            return
         self._ensure_input_session()
         assert self._input_session is not None
         if operation == "restart_game":
@@ -540,18 +549,13 @@ class ApplicationService:
         self._gate.checkpoint()
         self._focused_session = FocusedAutomationSession(self._window_platform(), self._emit)
         platform = self._focused_session.platform
-        backend = platform.create_input_backend()
-        backend_pending = True
 
         def activate(hwnd):
-            nonlocal backend_pending
             info = platform.window_info(hwnd)
             if not info["valid"]:
-                raise WindowError("Target Window is unavailable before startup.")
+                raise MissingTargetWindow("Target Window disappeared before startup.")
             process_id = info["process_id"]
-            backend_pending = False
-            inputs = self._input_session = InputSession(self._focused_session, backend, self._gate, self._emit,
-                                                        process_id=process_id, idle_seconds=self._run_idle_seconds)
+            inputs = self._input_session = self._new_input_session(process_id=process_id)
 
             def startup_checkpoint():
                 while True:
@@ -571,30 +575,46 @@ class ApplicationService:
                 inputs.focus_window(hwnd, process_id=process_id, after_takeover=True,
                                     immediate_since=inputs.monitor.started_at)
                 startup_checkpoint()
-                before = platform.window_info(hwnd)
-                self._focused_session._require_window(before)
-                if before["process_id"] != process_id:
-                    raise WindowError("Target Window process changed before resize.")
-                if (before["width"], before["height"]) != (1280, 720):
-                    platform.resize_client(hwnd, 1280, 720)
-                    after = platform.window_info(hwnd)
-                    self._focused_session._require_window(after)
-                    if after["process_id"] != process_id or (after["width"], after["height"]) != (1280, 720):
-                        raise WindowError("Target Window did not reach the required 1280 × 720 client area.")
-                    self._emit("target_window_resized", {"before": before, "after": after})
+                self._prepare_game_window(hwnd, process_id)
             except GameProcessExited as error:
-                raise WindowError("Target Window process exited during startup.") from error
+                raise MissingTargetWindow("Target Window process exited during startup.") from error
+            except WindowError as error:
+                if not platform.find_windows():
+                    raise MissingTargetWindow("Target Window disappeared during startup.") from error
+                raise
             finally:
                 inputs.focus_checkpoint = None
 
-        try:
-            info = self._focused_session.connect(focus=activate)
-        finally:
-            if backend_pending:
-                backend.close()
+        info = self._focused_session.connect(focus=activate)
         assert self._input_session is not None
         if info["process_id"] != self._input_session.process.pid:
             raise WindowError("Target Window process changed during startup.")
+
+    def _prepare_game_window(self, hwnd: int, process_id: int) -> None:
+        """连接或恢复后，核验窗口身份、前台和客户区尺寸。"""
+        assert self._focused_session is not None
+        platform = self._focused_session.platform
+        before = platform.window_info(hwnd)
+        self._focused_session._require_window(before)
+        if before["process_id"] != process_id:
+            raise WindowError("Target Window process changed before resize.")
+        if (before["width"], before["height"]) != (1280, 720):
+            platform.resize_client(hwnd, 1280, 720)
+            after = platform.window_info(hwnd)
+            self._focused_session._require_window(after)
+            if after["process_id"] != process_id or (after["width"], after["height"]) != (1280, 720):
+                raise WindowError("Target Window did not reach the required 1280 × 720 client area.")
+            self._emit("target_window_resized", {"before": before, "after": after})
+
+    def _new_input_session(self, **options) -> InputSession:
+        """共用本次执行的输入监测、空闲设置和当前 Manifest 的恢复能力。"""
+        assert self._focused_session is not None and self._gate is not None
+        return InputSession(
+            self._focused_session, self._focused_session.platform.create_input_backend(),
+            self._gate, self._emit, idle_seconds=self._run_idle_seconds,
+            recover_missing_window=self._active_executor.has_game_window_recovery if self._active_executor else None,
+            **options,
+        )
 
     def _ensure_input_session(self) -> None:
         """每个 Run 开始时建立输入监测，生命周期由 worker 统一清理。"""
@@ -604,10 +624,7 @@ class ApplicationService:
             assert self._gate is not None
             if self._focused_session.hwnd is None:
                 self._focused_session.connect()
-            self._input_session = InputSession(
-                self._focused_session, self._focused_session.platform.create_input_backend(),
-                self._gate, self._emit, idle_seconds=self._run_idle_seconds,
-            )
+            self._input_session = self._new_input_session()
 
     def _check_input(self) -> None:
         if self._input_session is not None:
@@ -844,7 +861,15 @@ class ApplicationService:
         started = time.monotonic()
         started_at = datetime.now(UTC).isoformat()
         try:
-            self._start_session()
+            try:
+                self._start_session()
+            except MissingTargetWindow as error:
+                if not executor.has_game_window_recovery():
+                    raise
+                executor.recover_game_window(
+                    GameWindowUnavailable("game_window_unavailable", str(error), cause=error),
+                    logical_name=logical_name,
+                )
             result = executor.run(logical_name, component, inputs)
             if component.role == "task_workflow":
                 assert self._ledger is not None
@@ -864,6 +889,9 @@ class ApplicationService:
             if error.reason != "cancel":
                 raise
             result = WorkflowExecutor._failure(logical_name, component, "user_cancelled", "Run cancelled.")
+        except EnvironmentFailure as error:
+            result = {**WorkflowExecutor._failure(logical_name, component, error.code, str(error)),
+                      **_exception_fields(error)}
         except (WindowError, OSError) as error:
             result = {**WorkflowExecutor._failure(logical_name, component, "execution_failed", str(error)),
                       **_exception_fields(error)}
@@ -895,7 +923,8 @@ class ApplicationService:
             success = result["status"] == "success"
             result = {**result, "status": "completed" if success else "interrupted",
                       "items": [{**item, "run_id": self._state["run_id"]} for item in executor.task_results],
-                      "all_tasks_succeeded": all(item["result"] == "success" for item in executor.task_results)}
+                      "all_tasks_succeeded": (success or bool(executor.task_results))
+                      and all(item["result"] == "success" for item in executor.task_results)}
             if not success:
                 result["reason"] = result["failure_code"]
         return result

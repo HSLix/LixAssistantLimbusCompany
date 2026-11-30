@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from .application_settings import DEFAULT_IDLE_SECONDS
 from .focused import FocusedAutomationSession, WindowError
-from .runtime import GameProcessExited, InputReleaseFailure, UserInterruption, RunGate, _exception_fields
+from .runtime import GameProcessExited, GameWindowUnavailable, InputReleaseFailure, UserInterruption, RunGate, _exception_fields
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,7 @@ class InputSession:
 
     def __init__(self, window: FocusedAutomationSession, backend: Any, gate: RunGate,
                  emit: Callable[[str, dict[str, Any]], None], *, process_id: int | None = None,
-                 idle_seconds: int | None = None) -> None:
+                 idle_seconds: int | None = None, bind_process: bool = True, recover_missing_window=None) -> None:
         self.window, self.backend, self.gate, self.emit = window, backend, gate, emit
         if idle_seconds is not None:
             self.ACTIVITY_SECONDS = idle_seconds
@@ -170,9 +170,13 @@ class InputSession:
         self.focus_wait_seconds = 0.0
         self.resume_focus = False
         self.focus_checkpoint: Callable[[], None] | None = None
+        self.recover_missing_window = recover_missing_window
         try:
             self.owned_generation = self.monitor.snapshot(acknowledge=True)[0]
-            self.process = window.platform.open_game_process(window.process_id if process_id is None else process_id)
+            self.process = (
+                window.platform.open_game_process(window.process_id if process_id is None else process_id)
+                if bind_process else None
+            )
         except BaseException:
             backend.close()
             raise
@@ -205,7 +209,18 @@ class InputSession:
         try:
             self.window.check(record=record)
         except WindowError as error:
+            if (self.recover_missing_window is not None
+                    and not self.window.platform.window_info(self.window.hwnd)["valid"]):
+                self._missing_window()
             self._interrupt(str(error), "window_invalid", error)
+
+    def _missing_window(self) -> None:
+        """只有启用专用规则时，已绑定窗口消失才进入窗口恢复。"""
+        if self.recover_missing_window is not None and self.recover_missing_window():
+            self.window.image = None
+            self.window.size = None
+            self.window.captured_at = None
+            raise GameWindowUnavailable("game_window_unavailable", "找不到已绑定的游戏窗口。")
 
     def _interrupt(self, reason: str, source: str,
                    original: Exception | None = None, *,
@@ -315,10 +330,12 @@ class InputSession:
                     paused_seconds += time.monotonic() - checkpoint_started
                 else:
                     self.check_ownership()
-                if process_id == self.process.pid and self.process.exited():
+                if self.process is not None and process_id == self.process.pid and self.process.exited():
                     raise GameProcessExited()
                 info = self.window.platform.window_info(hwnd)
                 if not info["valid"]:
+                    if self.focus_checkpoint is None:
+                        self._missing_window()
                     raise WindowError("Target Window disappeared while waiting for user activity.")
                 if info["process_id"] != process_id:
                     raise WindowError("Target Window process changed.")
@@ -368,6 +385,8 @@ class InputSession:
         if hwnd is None:
             return
         info = self.window.platform.window_info(hwnd)
+        if not info["valid"]:
+            self._missing_window()
         if (not info["valid"] or info["process_id"] != self.window.process_id
                 or not info["visible"] or info["width"] <= 0 or info["height"] <= 0):
             return
@@ -628,4 +647,5 @@ class InputSession:
         try:
             self.backend.close()
         finally:
-            self.process.close()
+            if self.process is not None:
+                self.process.close()

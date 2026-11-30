@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from .game_version import installation, load_steam_root
-from .focused import WindowError
+from .focused import MissingTargetWindow, WindowError
 from .runtime import EnvironmentFailure, InputReleaseFailure, TraceWriteError, UserInterruption, _exception_fields
 
 
@@ -18,12 +18,24 @@ POLL_SECONDS = 0.05
 
 def restart_game(data_root: Path, inputs) -> None:
     """验证安装后关闭原进程并启动固定程序；过渡期暂停后续接，不重复启动。"""
+    _transition_game(data_root, inputs, restart=True)
+
+
+def start_game(data_root: Path, inputs, *, prepare_window) -> None:
+    """等待在运行的游戏，确认没有实例时最多启动一次。"""
+    _transition_game(data_root, inputs, restart=False, prepare_window=prepare_window)
+
+
+def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=None) -> None:
+    """启动与重启共享控制权、等待时限、Steam 身份验证和窗口绑定。"""
     window, platform = inputs.window, inputs.window.platform
+    action = "control.restart_game" if restart else "control.start_game"
+    operation = "重启" if restart else "窗口恢复"
     paused_seconds = 0.0
     stage = "validate"
 
     def log(message, *, level="info", **fields):
-        inputs.emit("component_log", {"logical_name": "control.restart_game", "role": "trusted_action",
+        inputs.emit("component_log", {"logical_name": action, "role": "trusted_action",
                     "phase": "execute", "stage": stage, "level": level, "message": message, **fields})
 
     def checkpoint():
@@ -45,12 +57,12 @@ def restart_game(data_root: Path, inputs) -> None:
                     finally:
                         paused_seconds += time.monotonic() - started
                     continue
-                log("游戏重启已暂停；手动恢复后继续当前阶段。", level="warning")
+                log(f"游戏{operation}已暂停；手动恢复后继续当前阶段。", level="warning")
                 inputs.gate.pause()
                 inputs.emit("paused_by_user", {
-                    "logical_name": "control.restart_game", "description": "游戏重启过渡期",
+                    "logical_name": action, "description": f"游戏{operation}过渡期",
                     "has_condition": False, "restart_step": False, "reason": str(error),
-                    "resume_description": "恢复后继续当前重启阶段，不会再次启动游戏。",
+                    "resume_description": "恢复后继续当前阶段，不会再次启动游戏。",
                 })
                 inputs.gate.checkpoint()
                 with inputs.monitor.lock:
@@ -65,8 +77,8 @@ def restart_game(data_root: Path, inputs) -> None:
                 inputs.resume_focus = True
                 inputs.paused = False
                 paused_seconds += time.monotonic() - started
-                inputs.emit("input_resumed", {"logical_name": "control.restart_game"})
-                log("手动恢复游戏重启，继续当前阶段。")
+                inputs.emit("input_resumed", {"logical_name": action})
+                log(f"手动恢复游戏{operation}，继续当前阶段。")
 
     def wait_until(predicate, seconds, description):
         started = time.monotonic() - paused_seconds - (inputs.focus_wait_seconds if stage == "bind" else 0)
@@ -85,25 +97,28 @@ def restart_game(data_root: Path, inputs) -> None:
     inputs.focus_checkpoint = checkpoint
     try:
         checkpoint()
-        log("验证已保存的 Steam 路径与 Limbus 可执行文件。")
+        log("核验游戏窗口和进程身份。" if not restart else "验证已保存的 Steam 路径与 Limbus 可执行文件。")
         root = load_steam_root(data_root)
-        if root is None:
-            raise ValueError("No saved Steam client directory; configure it before restarting the game.")
-        _, game, _ = installation(root)
-        executable = (game / "LimbusCompany.exe").resolve(strict=True)
-        if not executable.is_file() or not executable.is_relative_to(game):
-            raise ValueError("Invalid LimbusCompany.exe in the Steam installation.")
+        if restart and root is None:
+            raise ValueError("No saved Steam client directory; configure it before starting or restarting the game.")
         process = inputs.process
-        if process.path.resolve() != executable:
+        executable = None
+        if root is not None:
+            _, game, _ = installation(root)
+            executable = (game / "LimbusCompany.exe").resolve(strict=True)
+            if not executable.is_file() or not executable.is_relative_to(game):
+                raise ValueError("Invalid LimbusCompany.exe in the Steam installation.")
+        expected_path = executable if executable is not None or process is None else process.path.resolve()
+        if process is not None and process.path.resolve() != expected_path:
             raise ValueError("Bound game process does not match the saved Steam installation.")
         checkpoint()
         matches = platform.find_windows()
-        if len(matches) > 1 or (matches and matches != [window.hwnd]):
+        if len(matches) > 1 or (restart and matches and matches != [window.hwnd]):
             raise ValueError("Ambiguous game windows; refusing to restart another instance.")
         window.image = None
         window.size = None
         window.captured_at = None
-        if not process.exited():
+        if restart and not process.exited():
             stage = "close"
             log("请求正常关闭游戏窗口。", process_id=process.pid)
             try:
@@ -118,19 +133,30 @@ def restart_game(data_root: Path, inputs) -> None:
                 process.terminate()
                 if not wait_until(process.exited, TERMINATE_SECONDS, "强制终止完成"):
                     raise TimeoutError("Game process did not exit after termination.")
-        log("已确认原游戏进程退出。", process_id=process.pid)
+        if restart:
+            log("已确认原游戏进程退出。", process_id=process.pid)
         window.hwnd = None
         window.process_id = None
-        stage = "start"
-        checkpoint()
-        if platform.find_windows():
-            raise ValueError("Another game window appeared before launch.")
-        log("启动游戏应用。", executable=str(executable))
-        launched = platform.start_game(executable)
-        log("已发起游戏启动。", process_id=launched.pid)
+        launched = None
+
+        def launch():
+            nonlocal launched
+            if executable is None:
+                raise ValueError("No saved Steam client directory; configure it before starting the game.")
+            log("启动游戏应用。", executable=str(executable))
+            launched = platform.start_game(executable)
+            log("已发起游戏启动。", process_id=launched.pid)
+
+        if restart:
+            stage = "start"
+            checkpoint()
+            if platform.find_windows():
+                raise ValueError("Another game window appeared before launch.")
+            launch()
         stage = "bind"
         started = time.monotonic() - paused_seconds - inputs.focus_wait_seconds
         launch_exit_code = None
+        waiting_pid = None
 
         def bind_checkpoint():
             checkpoint()
@@ -138,52 +164,93 @@ def restart_game(data_root: Path, inputs) -> None:
                 raise TimeoutError("Timed out waiting for the new game window and foreground focus.")
 
         def bind():
-            nonlocal launch_exit_code
+            nonlocal expected_path, launch_exit_code, waiting_pid
             matches = platform.find_windows()
             if len(matches) > 1:
-                raise ValueError("Multiple game windows appeared during restart.")
+                raise ValueError("Multiple game windows appeared during recovery.")
             if not matches:
-                if launch_exit_code is None:
+                if launched is None:
+                    pids = set(platform.find_game_processes())
+                    if process is not None and not process.exited():
+                        pids.add(process.pid)
+                    if len(pids) > 1:
+                        raise ValueError("Multiple game processes found while waiting for a window.")
+                    if pids:
+                        pid = next(iter(pids))
+                        if pid != waiting_pid:
+                            existing = platform.open_game_process(pid)
+                            try:
+                                path = existing.path.resolve()
+                                if expected_path is not None and path != expected_path:
+                                    raise ValueError("Running game process does not match the saved Steam installation.")
+                                expected_path = path
+                            finally:
+                                if existing is not process:
+                                    existing.close()
+                            waiting_pid = pid
+                            log("游戏进程仍在运行，等待其窗口出现。", process_id=pid)
+                    elif not platform.find_windows():
+                        bind_checkpoint()
+                        # 暂停期间可能已由用户启动，恢复后重新验证再启动。
+                        if not platform.find_game_processes() and not platform.find_windows():
+                            launch()
+                elif launch_exit_code is None:
                     launch_exit_code = launched.poll()
                     if launch_exit_code not in (None, 0):
                         log(f"启动进程已退出（退出码 {launch_exit_code}），继续等待新游戏窗口。",
                             level="warning", process_id=launched.pid, exit_code=launch_exit_code)
                 return False
             info = platform.window_info(matches[0])
-            if not info["valid"] or not info["visible"] or info["width"] <= 0 or info["height"] <= 0:
+            if (not info["valid"] or not info["visible"]
+                    or (not info["minimized"] and (info["width"] <= 0 or info["height"] <= 0))):
                 return False
+            if not restart and process is not None and not process.exited() and info["process_id"] != process.pid:
+                raise ValueError("A different window appeared while the original game process is still running.")
             candidate = platform.open_game_process(info["process_id"])
             try:
-                if candidate.path.resolve() != executable:
+                if expected_path is not None and candidate.path.resolve() != expected_path:
                     raise ValueError("New game window does not match the saved Steam installation.")
                 log("发现新游戏窗口，正在置前并重新绑定。", hwnd=matches[0], process_id=candidate.pid)
                 def focus(hwnd, *, checkpoint):
+                    if hwnd != matches[0] or platform.window_info(hwnd)["process_id"] != candidate.pid:
+                        raise WindowError("Target Window changed before recovery binding.")
                     inputs.focus_window(hwnd, process_id=candidate.pid, checkpoint=checkpoint)
+                    if prepare_window is not None:
+                        prepare_window(hwnd, candidate.pid)
                 window.connect(checkpoint=bind_checkpoint, focus=focus)
                 bind_checkpoint()
                 if window.process_id != candidate.pid or candidate.exited():
                     raise ValueError("New game process changed during binding.")
-            except BaseException:
-                candidate.close()
+            except BaseException as error:
+                if candidate is not process:
+                    candidate.close()
+                if not restart and (isinstance(error, MissingTargetWindow) or (
+                        isinstance(error, (WindowError, GameProcessExited)) and not platform.find_windows()
+                )):
+                    window.hwnd = None
+                    window.process_id = None
+                    return False
                 raise
             inputs.process = candidate
-            process.close()
+            if process is not None and process is not candidate:
+                process.close()
             return True
 
         if not wait_until(bind, START_SECONDS, "新游戏窗口出现并完成绑定及置前"):
             raise TimeoutError("Timed out waiting for the new game window.")
-        log("游戏重启完成，已绑定并置前新窗口；业务状态由后续 Step 判断。",
+        log(f"游戏{operation}完成，已绑定并置前新窗口；业务状态由后续 Step 判断。",
             hwnd=window.hwnd, process_id=window.process_id)
     except UserInterruption:
-        log("游戏重启已取消。", level="warning")
+        log(f"游戏{operation}已取消。", level="warning")
         raise
     except TraceWriteError:
         raise
     except InputReleaseFailure:
-        log("无法确认输入已释放，终止游戏重启与本次运行。", level="error")
+        log(f"无法确认输入已释放，终止游戏{operation}与本次运行。", level="error")
         raise
     except Exception as error:
-        log(f"游戏重启失败：{error}", level="error", **_exception_fields(error))
-        raise EnvironmentFailure("game_restart_failed", str(error), cause=error) from error
+        log(f"游戏{operation}失败：{error}", level="error", **_exception_fields(error))
+        code = "game_restart_failed" if restart else "game_start_failed"
+        raise EnvironmentFailure(code, str(error), cause=error) from error
     finally:
         inputs.focus_checkpoint = previous_checkpoint

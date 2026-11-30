@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from .process_lock import ProcessLock
 from .work_files import create_work_file
-from .actions import ACTION_ACCESS, TrustedAction, application_actions
+from .actions import ACTION_ACCESS, GAME_WINDOW_RECOVERY_SCOPE, START_GAME_ACTION, TrustedAction, application_actions
 from .runtime import _exception_fields, atomic_write_json, sha256_bytes
 
 SCHEMA_VERSION = 2
@@ -57,6 +57,17 @@ class LoadedComponent:
     module: types.ModuleType
     role: str
     supported_task_ids: tuple[str, ...] = ()
+    game_window_recovery: bool = False
+
+
+def _game_window_recovery(tree: ast.Module) -> bool:
+    """从不可变源码读取游戏窗口恢复声明。"""
+    return any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "RECOVERY_SCOPE" for target in node.targets)
+        and isinstance(node.value, ast.Constant) and node.value.value == GAME_WINDOW_RECOVERY_SCOPE
+        for node in tree.body
+    )
 
 
 def plan_task_ids(content: str | bytes) -> tuple[str, ...]:
@@ -923,6 +934,7 @@ class ManifestManager:
         actions: dict[str, str],
         errors: list[ValidationError],
     ) -> None:
+        game_window = role == "recovery_rule" and _game_window_recovery(tree)
         for function_name, nodes in self._top_functions(tree).items():
             permission = ACTION_ACCESS.get((role, function_name))
             if permission is None:
@@ -950,7 +962,11 @@ class ManifestManager:
                                 call,
                             )
                         )
-                    elif classification not in permission:
+                    elif (
+                        classification not in permission
+                        or (target == START_GAME_ACTION and not game_window)
+                        or (game_window and target != START_GAME_ACTION)
+                    ):
                         errors.append(
                             self._node_error(
                                 "trusted_action_forbidden",
@@ -1010,6 +1026,8 @@ class ManifestManager:
                 loaded_sections[section][name] = LoadedComponent(
                     component_id, module, role,
                     plan_task_ids(prepared.sources[component_id].content) if role == "automation_plan" else (),
+                    game_window_recovery=section == "recovery_rules"
+                    and _game_window_recovery(prepared.sources[component_id].tree),
                 )
         if errors:
             return None, errors
