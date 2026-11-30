@@ -228,6 +228,8 @@ def model_error(message, stage, requests, request_limit, transport=None):
     elif stop == "length":
         code = "output_limit"
         summary = f"模型单次输出被长度上限截断（stopReason=length，输出 {usage.get('output', '未知')} token）；不是本轮请求次数超限。"
+    elif "insufficient_balance_error" in original.casefold() or "insufficient balance" in original.casefold():
+        code, summary = "insufficient_balance", "Insufficient model service balance."
     else:
         code = (transport or {}).get("failure_code") or "provider_error"
         summary = {"connection_timeout": "连接模型服务超时。", "dns_temporary": "模型服务域名暂时无法解析。",

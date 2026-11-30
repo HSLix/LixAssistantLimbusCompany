@@ -1564,6 +1564,10 @@ Original pixel region: {2}</source>
       <translation>本轮未完成</translation>
     </message>
     <message>
+      <source>Insufficient model service balance.</source>
+      <translation>模型服务余额不足。</translation>
+    </message>
+    <message>
       <source>Handed back to the executor · Manifest {0} · Run {1}</source>
       <translation>已交回执行器 · Manifest {0} · Run {1}</translation>
     </message>

@@ -2129,7 +2129,9 @@ class RepairPage(QWidget):
 
     def show_result_status(self, result):
         """实时收尾和历史恢复共用结果摘要，不弹窗或修改聊天及运行状态。"""
-        if result.get('error'):
+        if result.get('reason') == 'insufficient_balance':
+            summary = tr('Insufficient model service balance.')
+        elif result.get('error'):
             summary = tr('Error: ') + result['error']
         elif result.get('status') == 'recheck':
             summary = self.handoff_summary(result)
@@ -2214,7 +2216,10 @@ class RepairPage(QWidget):
                 self.chat.activity(number)['duration_seconds'] = duration
             if self.chat.working_round == number:
                 self.chat.stop_work()
-            self.chat.render()
+            if value.get('reason') == 'insufficient_balance':
+                self.chat.add_message('系统', tr('Insufficient model service balance.'), number)
+            else:
+                self.chat.render()
         if kind == 'raw_output':
             if live and self._round_running:
                 self.update_raw_output(value.get('content', []), number)

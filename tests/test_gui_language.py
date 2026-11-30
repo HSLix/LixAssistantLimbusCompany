@@ -268,3 +268,28 @@ def test_dynamic_controls_chat_and_notifications_keep_original_details(owner, ap
     assert error.windowTitle() == ("致命错误" if language == "zh_CN" else "Fatal error")
     assert error.details.toPlainText() == "原文 details"
     error.close()
+
+
+@pytest.mark.parametrize('language, expected', [('zh_CN', '模型服务余额不足。'),
+                                                ('en_US', 'Insufficient model service balance.')])
+def test_balance_error_in_live_chat_and_history(owner, app, language, expected):
+    from lalc.agent_repair import model_error
+
+    install_translations(app, language)
+    page = owner.open_window(True).repair_page
+    raw = '402: ' + json.dumps({'message': 'Insufficient Balance (request_id: test)',
+                               'type': 'insufficient_balance_error', 'param': None, 'code': 'invalid_request_error'})
+    error = model_error({'stopReason': 'error', 'errorMessage': raw}, 'provider_request', 1, 20)
+    assert error.evidence['failure_code'] == 'insufficient_balance'
+    assert error.evidence['provider_error'] == raw
+    result = {'type': 'round_finished', 'reason': error.evidence['failure_code'], 'error': str(error)}
+    row = {'round': 1, 'event': result}
+    page.show_event(row)
+    page.show_result_status(result)
+    assert page.status.text() == expected
+    assert page.chat.toPlainText().splitlines().count(expected) == 1
+    assert page.chat.entries[-1]['role'] == '系统'
+    page.chat.clear()
+    page.replay_history([row])
+    page.chat.render()
+    assert page.chat.toPlainText().splitlines().count(expected) == 1

@@ -559,7 +559,7 @@ def test_output_truncation_records_reason_and_does_not_format_retry(conversation
     assert not any(event.get("type") == "final_answer_retry" for event in events)
 
 
-@pytest.mark.parametrize("failure", ["unauthorized", "provider_error", "invalid_final"])
+@pytest.mark.parametrize("failure", ["unauthorized", "provider_error", "insufficient_balance", "invalid_final"])
 def test_setup_and_final_failures_preserve_candidate_and_do_not_auto_continue(conversation, failure):
     chat, options, state = conversation
     before = {p.name: p.read_bytes() for p in chat.host.candidate.iterdir()}
@@ -567,6 +567,8 @@ def test_setup_and_final_failures_preserve_candidate_and_do_not_auto_continue(co
         state["get_status"] = 401
     elif failure == "provider_error":
         state["status"] = 503
+    elif failure == "insufficient_balance":
+        state.update(status=402, error_message="Insufficient Balance (request_id: test)")
     else:
         options.max_requests = 2
         state["respond"] = lambda body: ({"role": "assistant", "content": "invalid final"}, "stop")
@@ -576,7 +578,10 @@ def test_setup_and_final_failures_preserve_candidate_and_do_not_auto_continue(co
         assert result["diagnostics"]["stage"] == "final_answer"
         assert result["diagnostics"]["raw_text"] == "invalid final"
         assert result["diagnostics"]["parse_offset"] == 0
-    assert len(state["calls"]) == {"unauthorized": 0, "provider_error": 1, "invalid_final": 2}[failure]
+    elif failure == "insufficient_balance":
+        assert result["reason"] == "insufficient_balance"
+        assert "request_id: test" in result["diagnostics"]["provider_error"]
+    assert len(state["calls"]) == {"unauthorized": 0, "provider_error": 1, "insufficient_balance": 1, "invalid_final": 2}[failure]
     assert {p.name: p.read_bytes() for p in chat.host.candidate.iterdir()} == before
     assert "message retained despite failure" in json.dumps(chat.history)
     assert chat.host.service.state["activity"] is None
