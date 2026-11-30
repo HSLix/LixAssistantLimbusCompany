@@ -15,7 +15,7 @@ from lalc.sharing import (GROUPED_SETTINGS_FILE, SharingPackage, build_export, c
                           inspect_objects, json_bytes, page_settings_groups, save_package, saved_settings_groups)
 from lalc.sharing_gui import ExportDialog, ImportDialog
 from lalc.user_pages import UserSettings
-from test_sharing_gui import window
+from test_sharing_gui import load_export, window
 from test_user_pages import app, owner
 
 
@@ -104,6 +104,7 @@ def test_gui_defaults_conflict_details_recheck_and_commit(window, tmp_path, monk
     store.save("pages", "sample.page", {"local": 1})
     export = ExportDialog(window)
     try:
+        load_export(export, "page_settings")
         assert export.selectors["page_settings"].topLevelItemCount() == 1
         assert export.selection()["page_settings"] == []
     finally:
@@ -160,6 +161,7 @@ def test_grouped_export_and_import_from_gui(window, tmp_path, monkeypatch):
         patch.setattr("lalc.sharing_gui.QFileDialog.getSaveFileName", lambda *args: (str(archive), "ZIP"))
         export = ExportDialog(window)
         try:
+            load_export(export, "page_settings")
             tree = export.selectors["page_settings"]
             assert not tree.selected()
             for key in ("themes", "star"):

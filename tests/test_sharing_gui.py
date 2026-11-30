@@ -8,9 +8,12 @@ from datetime import datetime
 import json
 import os
 import stat
+import threading
+import time
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget, QMessageBox
 
 from lalc.application import ApplicationService
@@ -35,6 +38,21 @@ def window(tmp_path, app):
     widget.service.shutdown()
     widget.close()
     app.processEvents()
+
+
+def wait_for_export(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate() and time.monotonic() < deadline:
+        QTest.qWait(10)
+    assert predicate()
+
+
+def load_export(dialog, *kinds):
+    dialog.show()
+    wait_for_export(lambda: {"workflow", "assets"} <= dialog.selectors.keys())
+    for kind in kinds:
+        dialog.select_tabs.setCurrentItem(kind)
+        wait_for_export(lambda: kind in dialog.selectors)
 
 
 def make_package(source, tmp_path, *, pages_only=False, valid_page=False):
@@ -98,6 +116,9 @@ def test_export_defaults_and_direct_save(window, source, tmp_path, monkeypatch):
     window.host.manager = source[0]
     dialog = ExportDialog(window)
     try:
+        load_export(dialog)
+        assert dialog.select_tabs.currentRouteKey() == "workflow"
+        assert set(dialog.selectors) == {"workflow", "assets"}
         selected = dialog.selection()
         assert set(selected["assets"]) == {"ui", "ui/child"}
         assert not selected["history"] and not selected["pages"]
@@ -126,6 +147,7 @@ def test_export_defaults_and_direct_save(window, source, tmp_path, monkeypatch):
 def test_export_cancel_does_not_prepare_snapshot(window, source, monkeypatch):
     window.host.manager = source[0]
     dialog = ExportDialog(window)
+    load_export(dialog)
     monkeypatch.setattr("lalc.sharing_gui.QFileDialog.getSaveFileName", lambda *args: ("", ""))
     def unexpected(*args):
         pytest.fail("取消保存不应准备快照")
@@ -133,6 +155,84 @@ def test_export_cancel_does_not_prepare_snapshot(window, source, monkeypatch):
     dialog.advance()
     assert dialog.result() == 0
     dialog.close()
+
+def test_export_required_failure_can_retry_and_optional_failure_keeps_save(window, source, monkeypatch):
+    from lalc import sharing_gui
+
+    window.host.manager = source[0]
+    calls = []
+    read = sharing_gui.read_export_kind
+
+    def fail_once(manager, kind):
+        calls.append(kind)
+        if kind in {"assets", "history"} and calls.count(kind) == 1:
+            raise OSError("inventory unavailable")
+        return read(manager, kind)
+
+    monkeypatch.setattr(sharing_gui, "read_export_kind", fail_once)
+    dialog = ExportDialog(window)
+    try:
+        dialog.show()
+        _, asset_status, asset_retry = dialog.catalog_panels["assets"]
+        wait_for_export(lambda: not asset_retry.isHidden())
+        assert calls == ["workflow", "assets"]
+        assert not dialog.next.isEnabled()
+        assert "inventory unavailable" in asset_status.text()
+        dialog.select_tabs.setCurrentItem("assets")
+        assert not asset_retry.isHidden()
+        asset_retry.click()
+        wait_for_export(dialog.next.isEnabled)
+        dialog.select_tabs.setCurrentItem("history")
+        _, _, history_retry = dialog.catalog_panels["history"]
+        wait_for_export(lambda: not history_retry.isHidden())
+        assert dialog.next.isEnabled()
+        assert dialog.selection()["history"] == []
+    finally:
+        dialog.close()
+
+
+def test_cancelled_export_waits_for_reader_before_unlocking_and_reopening(window, source, monkeypatch):
+    from lalc import sharing_gui
+
+    window.host.manager = source[0]
+    started, release = threading.Event(), threading.Event()
+    read = sharing_gui.read_export_kind
+    reads, observations = [], []
+
+    def slow_first(manager, kind):
+        reads.append(kind)
+        if len(reads) == 1:
+            started.set()
+            release.wait(5)
+        return read(manager, kind)
+
+    monkeypatch.setattr(sharing_gui, "read_export_kind", slow_first)
+
+    deadline = time.monotonic() + 3
+
+    def cancel():
+        dialog = window.findChild(ExportDialog)
+        if not started.is_set() and time.monotonic() < deadline:
+            QTimer.singleShot(10, cancel)
+            return
+        dialog.reject()
+        observations.append((started.is_set(), dialog.isVisible(), window.service.status["activity"]))
+        release.set()
+
+    QTimer.singleShot(0, cancel)
+    sharing_gui.open_sharing(window, exporting=True)
+    assert observations == [(True, True, "Sharing")]
+    assert reads == ["workflow"]
+    assert window.service.status["activity"] is None
+    reopened = ExportDialog(window)
+    try:
+        load_export(reopened)
+        assert reopened.next.isEnabled()
+        assert reads == ["workflow", "workflow", "assets"]
+    finally:
+        reopened.close()
+
+
 
 def test_tabs_view_state_asset_conflicts_and_recheck_are_independent(window, source, tmp_path):
     put_asset(window.service.data_root, "ui", png("yellow"))
@@ -427,6 +527,7 @@ def test_export_labels_keep_ids_and_match_session_history_order(window, source, 
         os.utime(path, (500, 500))
     dialog = ExportDialog(window)
     try:
+        load_export(dialog, "history")
         workflow = dialog.selectors["workflow"].item(0)
         assert workflow.text().split("\n") == [manifest_id, additional,
             datetime.fromtimestamp(100).strftime("%Y-%m-%d %H:%M:%S")]

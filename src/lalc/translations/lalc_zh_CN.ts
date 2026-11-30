@@ -2777,6 +2777,10 @@ Last used: {1}</source><translation>来源 Manifest：{0}
     <message><source>Last used</source><translation>最近使用</translation></message>
     <message><source>Latest</source><translation>最新</translation></message>
     <message><source>Loading data…</source><translation>正在加载数据…</translation></message>
+    <message><source>Retry</source><translation>重试</translation></message>
+    <message><source>Could not load this category. {0}</source><translation>无法加载此分类。{0}</translation></message>
+    <message><source>Could not load Sessions. Use Refresh Sessions to retry.</source><translation>无法加载会话。请使用「刷新会话」重试。</translation></message>
+    <message><source>Source Manifest unavailable: {0}. Choose another source.</source><translation>来源 Manifest {0} 已不可用，请重新选择。</translation></message>
     <message><source>Local logs</source><translation>本机日志</translation></message>
     <message><source>Logical names</source><translation>逻辑名</translation></message>
     <message><source>Next</source><translation>下一页</translation></message>

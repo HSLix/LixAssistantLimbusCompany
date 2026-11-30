@@ -1184,6 +1184,7 @@ class RepairPage(QWidget):
         self.images, self.manifest_references = [], []
         self.tool_errors, self.titles = {}, {}
         self.session_list_generation = 0
+        self.session_list_ready = False
         self.session_menu = self.rename_dialog = None
         self._round_running = False
         self._page_preview_requests = []
@@ -1205,6 +1206,10 @@ class RepairPage(QWidget):
         row.addWidget(self.refresh_button)
         side.addLayout(row)
         self.new_button = button(tr('New Chat'), self.new, side)
+        self.session_list_notice = QLabel()
+        self.session_list_notice.setWordWrap(True)
+        self.session_list_notice.hide()
+        side.addWidget(self.session_list_notice)
         self.history = SessionHistory()
         self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history.itemClicked.connect(self.open_session)
@@ -1274,6 +1279,7 @@ class RepairPage(QWidget):
         source_layout.addWidget(QLabel(tr('Source Manifest')))
         self.baseline = ManifestSourceBox()
         self.baseline.setMinimumWidth(0)
+        self.baseline.addItem(tr('Select a published Manifest'), userData=None)
         self.baseline.currentIndexChanged.connect(self.update_source_label)
         source_layout.addWidget(self.baseline, 1)
         body.addWidget(self.source_panel)
@@ -1350,8 +1356,9 @@ class RepairPage(QWidget):
         self.mode.currentItemChanged.connect(self.update_source)
         self.message.textChanged.connect(lambda: self.update_actions(self.is_busy()))
         self.diagnostics.errors.currentIndexChanged.connect(self.update_history_actions)
-        self.refresh_sessions()
-        self.baseline.setCurrentIndex(min(1, self.baseline.count() - 1))
+        self.baseline.currentIndexChanged.connect(self.update_history_actions)
+        self.update_source()
+        self.update_actions(self.is_busy())
         self.show_empty_chat()
 
     def update_composer_focus(self, *_):
@@ -1493,8 +1500,10 @@ class RepairPage(QWidget):
         self.app_logs_action.setEnabled((self.window.service.data_root / 'logs').is_dir())
         self.copy_action.setEnabled(self.diagnostics.errors.currentData() is not None)
         self.error_menu.menuAction().setEnabled(bool(self.diagnostics.errors.count()))
-        for action in (self.image_action, self.reference_action):
-            action.setEnabled(not busy)
+        self.image_action.setEnabled(not busy)
+        self.reference_action.setEnabled(not busy and self.session_list_ready)
+        self.new_button.setEnabled(not busy and self.session_list_ready)
+        self.baseline.setEnabled(not busy and self.session_list_ready and self.session is None)
         self.clear_action.setEnabled(not busy and bool(self.images or self.manifest_references))
         self.attachment_tray.setEnabled(not busy)
         self.chat.set_edit_enabled(not busy)
@@ -1511,7 +1520,7 @@ class RepairPage(QWidget):
         else:
             self.send_button.setIcon(FluentIcon.UP)
             title = tr('Send')
-            self.send_button.setEnabled(not busy and bool(self.message.toPlainText().strip()))
+            self.send_button.setEnabled(not busy and self.source_ready() and bool(self.message.toPlainText().strip()))
         self.send_button.setAccessibleName(title)
         self.send_button.setToolTip(title + ('\n' + self.request_progress.text() if self.request_progress.text() else ''))
 
@@ -1613,9 +1622,17 @@ class RepairPage(QWidget):
             source = self.session.source_manifest_id
         else:
             source = self.baseline.currentData()
-        text = tr('Based on Manifest: {0}').format(source or tr('None'))
+        if self.session is None and source is not None and source not in self.baseline.notes:
+            text = tr('Source Manifest unavailable: {0}. Choose another source.').format(source)
+        else:
+            text = tr('Based on Manifest: {0}').format(source or tr('None'))
         self.source_label.setText(text)
         self.source_label.setToolTip(text)
+
+    def source_ready(self):
+        """已有 Session 使用固定来源，草稿等待清单并保留失效选择供用户处理。"""
+        source = self.baseline.currentData()
+        return self.session is not None or (self.session_list_ready and (source is None or source in self.baseline.notes))
 
     def update_source(self):
         self.update_source_label()
@@ -1715,6 +1732,9 @@ class RepairPage(QWidget):
 
     def request_session_refresh(self):
         """后台读取列表，不占用 Agent、试运行或关闭窗口的活动门槛。"""
+        if not self.session_list_ready:
+            self.session_list_notice.setText(tr('Loading data…'))
+            self.session_list_notice.show()
         titles = self.titles.copy()
         self.session_list_generation += 1
         task = ReadTask(self.session_list_generation, lambda: self.read_session_list(titles))
@@ -1727,6 +1747,8 @@ class RepairPage(QWidget):
         if generation != self.session_list_generation or self.window.closing:
             return
         if isinstance(result, Exception):
+            self.session_list_notice.setText(tr('Could not load Sessions. Use Refresh Sessions to retry.'))
+            self.session_list_notice.show()
             def report():
                 raise result
             self.window._interact(report)
@@ -1765,10 +1787,14 @@ class RepairPage(QWidget):
     def apply_session_list(self, snapshot):
         """保留当前会话的选中项，并一次提交列表与来源控件。"""
         self.session_list_generation += 1
-        self.history.clear()
         if snapshot is None:
-            self.set_status(tr('Invalid Session directory'))
+            self.session_list_notice.setText(tr('Invalid Session directory'))
+            self.session_list_notice.show()
             return
+        first_load = not self.session_list_ready
+        self.session_list_ready = True
+        self.session_list_notice.hide()
+        self.history.clear()
         entries, self.titles, manifests = snapshot
         for identity, label, full in entries:
             item = QListWidgetItem(label)
@@ -1785,10 +1811,13 @@ class RepairPage(QWidget):
             self.identity.setText(title or tr('New Chat'))
             self.identity.setToolTip((full + '\n' if full else '') + self.session.identity)
         self.set_manifests(manifests)
+        if first_load and self.session is None:
+            self.baseline.setCurrentIndex(min(1, self.baseline.count() - 1))
+        self.update_actions(self.is_busy())
 
     def new(self):
         """回到未创建 Session 的准备状态，默认采用最新已发布来源。"""
-        if self.window.jobs or self.window.service.status.get('activity') or self.window.service.status['phase'] == 'running':
+        if not self.session_list_ready or self.is_busy():
             return
         self.clear_raw_output()
         self.session = None
@@ -2037,7 +2066,7 @@ class RepairPage(QWidget):
     def send(self):
         """冻结本次输入；创建与执行在同一后台作业，禁止中途切换 Session。"""
         def action():
-            if self.window.jobs:
+            if self.window.jobs or not self.source_ready():
                 return
             from .developer_session import DeveloperSession
             message = self.message.toPlainText().strip()
@@ -2369,7 +2398,7 @@ class RepairPage(QWidget):
                 self.status.setToolTip(self.status.text())
             self._round_running = False
             self.chat.stop_work()
-        for control in (self.new_button, self.refresh_button, self.history, self.message, self.attach):
+        for control in (self.refresh_button, self.history, self.message, self.attach):
             control.setEnabled(not busy)
         preparing = self.session is None
         self.mode.setVisible(preparing)
@@ -2377,7 +2406,6 @@ class RepairPage(QWidget):
         self.publish_badge.setVisible(not preparing)
         self.context_button.setVisible(preparing)
         self.context_button.setEnabled(preparing and not busy)
-        self.baseline.setEnabled(preparing and not busy)
         if not preparing:
             self.source_panel.hide()
         self.update_actions(busy)

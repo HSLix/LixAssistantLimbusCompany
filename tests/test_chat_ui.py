@@ -74,9 +74,24 @@ def test_new_chat_defaults_to_latest_manifest_and_keeps_explicit_blank(gui, mode
     assert published.ok, published.errors
     latest = published.loaded.manifest_id
     assert latest != original and manager.list_manifests()[0]['manifest_id'] == latest
+    from PySide6.QtCore import QThreadPool
+
     initial = RepairPage(window)
+    initial.message.setPlainText("draft")
     assert initial.baseline.itemData(0) is None
+    assert initial.baseline.currentData() is None
+    assert not initial.baseline.isEnabled() and not initial.send_button.isEnabled()
+    initial.request_session_refresh()
+    assert QThreadPool.globalInstance().waitForDone(3000)
+    app.processEvents()
     assert initial.baseline.currentData() == latest
+    assert initial.baseline.isEnabled() and initial.send_button.isEnabled()
+    initial.apply_session_list(([], {}, [{'manifest_id': original}]))
+    assert initial.baseline.currentData() == latest
+    assert latest in initial.source_label.toolTip()
+    assert not initial.send_button.isEnabled()
+    initial.baseline.setCurrentIndex(initial.baseline.findData(original))
+    assert initial.send_button.isEnabled()
     initial.deleteLater()
     page.mode.setCurrentItem(mode)
     page.new()

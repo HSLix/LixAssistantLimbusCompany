@@ -7,7 +7,7 @@ from datetime import datetime
 import time
 from typing import TypeVar, Callable, cast
 
-from PySide6.QtCore import Qt, Signal, Slot, QEventLoop, QSignalBlocker
+from PySide6.QtCore import Qt, Signal, Slot, QEventLoop, QSignalBlocker, QTimer
 from PySide6.QtGui import QBrush, QColor, QPixmap
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QStackedWidget, QWidget,
     QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QListWidget, QListWidgetItem,
@@ -19,11 +19,11 @@ from .i18n import current_language, tr
 from .developer_gui import Operation
 from .developer_session import saved_session_title
 from .file_content import (file_operation, image_preview, content_bytes, ResourceUnknown,
-                           content_hash, require_memory, TransferProgress)
+                           content_hash, require_memory, TransferProgress, checkpoint)
 
 from .page_packages import PageSnapshot
 from .page_preview import PagePreviewDialog, PreviewRequest
-from .sharing import (KINDS, SharingPackage, asset_files, asset_selection_errors, build_export, catalog, image_size, json_bytes,
+from .sharing import (KINDS, SharingPackage, asset_files, asset_selection_errors, build_export, catalog_kind, image_size, json_bytes,
     import_selected, inspect_objects, installed_page, page_selection_errors, save_package,
     saved_settings_groups, sharing_activity)
 from .user_pages import check_page_registration
@@ -417,6 +417,34 @@ def settings_preview(values, fields, *, current=None):
     return "\n\n".join(lines)
 
 
+def read_export_kind(manager, kind):
+    """在后台准备单个分类的选择清单与显示信息。"""
+    manifests = manager.list_manifests() if kind == "workflow" else []
+    names = [item["manifest_id"] for item in manifests] if kind == "workflow" else catalog_kind(manager, kind)
+    if kind == "page_settings":
+        return names, saved_settings_groups(manager, names)
+    labels = {}
+    if kind in {"workflow", "history"}:
+        summaries = {item["manifest_id"]: item["AdditionalMessage"] for item in manifests}
+        titles = {}
+        for identity in names:
+            checkpoint()
+            if kind == "workflow":
+                path = manager.manifests_dir / f"{identity}.json"
+                extra = summaries[identity]
+            else:
+                path = manager.data_root / identity
+                extra = ""
+                if identity.startswith("developer-sessions/"):
+                    try:
+                        extra, _ = saved_session_title(path, titles)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        pass
+            modified = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            labels[identity] = f"{identity}\n{extra}\n{modified}"
+    return names, labels
+
+
 class ExportDialog(QDialog):
     """选择对象后直接确认保存位置，再冻结实际文件并保存 ZIP。"""
 
@@ -434,80 +462,144 @@ class ExportDialog(QDialog):
         first = QWidget()
         choices = QVBoxLayout(first)
         self.selectors = {}
-        available = catalog(self.manager)
-        self.settings_available = saved_settings_groups(self.manager, available["page_settings"])
-        manifests = {item["manifest_id"]: item for item in self.manager.list_manifests()}
-        titles = {}
+        self.settings_available = {}
+        self.catalog_panels = {}
+        self.catalog_queue = []
+        self.catalog_worker = None
+        self.catalog_closing = None
         self.select_tabs, panels = SegmentedWidget(), QStackedWidget()
-        tabs = self.select_tabs
-        choices.addWidget(tabs)
+        choices.addWidget(self.select_tabs)
         choices.addWidget(panels, 1)
         for kind in KINDS:
-            tabs.addItem(kind, title(kind))
-            if kind == "page_settings":
-                widget = SettingsTree()
-                for identity in available[kind]:
-                    spec = self.settings_available.get(identity, {})
-                    widget.add_page(identity, spec.get("names", {}).get(current_language(), identity), spec.get("groups"), set())
-            else:
-                widget = asset_tree(available[kind]) if kind == "assets" else check_list(available[kind], False)
-            if kind in {"workflow", "history"} and isinstance(widget, QListWidget):
-                for index in range(widget.count()):
-                    item = widget.item(index)
-                    identity = item.data(Qt.ItemDataRole.UserRole)
-                    if kind == "workflow":
-                        path = self.manager.manifests_dir / f"{identity}.json"
-                        extra = manifests[identity]["AdditionalMessage"]
-                    else:
-                        path = self.manager.data_root / identity
-                        extra = ""
-                        if identity.startswith("developer-sessions/"):
-                            try:
-                                extra, _ = saved_session_title(path, titles)
-                            except (OSError, ValueError, KeyError, TypeError):
-                                pass
-                    modified = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-                    item.setText(f"{identity}\n{extra}\n{modified}")
-                    item.setToolTip(item.text())
-            self.selectors[kind] = widget
+            self.select_tabs.addItem(kind, title(kind))
             panel = QWidget()
             column = QVBoxLayout(panel)
-            buttons = QHBoxLayout()
-            for label, checked in ((tr("Select all"), True), (tr("Select none"), False)):
-                button = PushButton(label)
-                button.clicked.connect(lambda _, widget=widget, checked=checked: self.set_export_selection(widget, checked))
-                buttons.addWidget(button)
-            column.addLayout(buttons)
-            if kind == "page_settings":
-                row = QHBoxLayout()
-                row.addWidget(widget, 5)
-                self.settings_details = details()
-                row.addWidget(self.settings_details, 7)
-                column.addLayout(row, 1)
-                widget.currentItemChanged.connect(self.render_settings)
-                widget.setCurrentItem(next(iter(widget.leaves.values()), None))
-                self.render_settings()
-            else:
-                column.addWidget(widget, 1)
+            status = notice("")
+            status.hide()
+            column.addWidget(status)
+            retry = PushButton(tr("Retry"))
+            retry.hide()
+            retry.clicked.connect(lambda _, kind=kind: self.request_kind(kind))
+            column.addWidget(retry, alignment=Qt.AlignmentFlag.AlignLeft)
+            self.catalog_panels[kind] = column, status, retry
             panels.addWidget(panel)
-            widget.itemChanged.connect(lambda *_: self.export_counts())
-        tabs.currentItemChanged.connect(lambda key: panels.setCurrentIndex(KINDS.index(key)))
-        tabs.setCurrentItem("workflow")
+        self.select_tabs.setCurrentItem("workflow")
+        def visit(kind):
+            panels.setCurrentIndex(KINDS.index(kind))
+            if self.catalog_panels[kind][2].isHidden():
+                self.request_kind(kind)
+        self.select_tabs.currentItemChanged.connect(visit)
         layout.addWidget(first, 1)
         layout.addWidget(notice(tr("Privacy warning: conversations, screenshots, paths, source and resources may contain private information. No privacy scan is performed. Check before sharing.")))
         row = QHBoxLayout()
         row.addStretch()
-        cancel = PushButton(tr("Cancel"))
-        cancel.clicked.connect(self.reject)
-        row.addWidget(cancel)
+        self.cancel_button = PushButton(tr("Cancel"))
+        self.cancel_button.clicked.connect(self.reject)
+        row.addWidget(self.cancel_button)
         self.next = PrimaryPushButton(tr("Save ZIP…"))
         self.next.clicked.connect(self.advance)
         row.addWidget(self.next)
         layout.addLayout(row)
         self.export_counts()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self.start_catalog)
+
+    def start_catalog(self):
+        self.request_kind("workflow")
+        self.request_kind("assets")
+
+    def request_kind(self, kind):
+        if (self.catalog_closing is not None or kind in self.selectors or kind in self.catalog_queue
+                or self.catalog_worker is not None and kind == self.catalog_kind):
+            return
+        _, status, retry = self.catalog_panels[kind]
+        status.setText(tr("Loading data…"))
+        status.show()
+        retry.hide()
+        self.catalog_queue.append(kind)
+        self.load_next_kind()
+
+    def load_next_kind(self):
+        if self.catalog_worker is not None or not self.catalog_queue:
+            return
+        kind = self.catalog_kind = self.catalog_queue.pop(0)
+        manager = self.manager
+        self.catalog_worker = worker = SharingWorker(lambda: read_export_kind(manager, kind), self)
+        worker.finished.connect(self.catalog_finished, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def catalog_finished(self):
+        worker, self.catalog_worker = self.catalog_worker, None
+        worker.deleteLater()
+        if self.catalog_closing is not None:
+            super().done(self.catalog_closing)
+            return
+        kind = self.catalog_kind
+        _, status, retry = self.catalog_panels[kind]
+        if worker.error is not None:
+            status.setText(tr("Could not load this category. {0}").format(
+                self.window_host.clean_details(str(worker.error))))
+            retry.show()
+        else:
+            status.hide()
+            self.populate_kind(kind, *worker.result)
+        self.load_next_kind()
+
+    def populate_kind(self, kind, names, info):
+        """仅在 GUI 线程创建列表和勾选控件。"""
+        if kind == "page_settings":
+            widget = SettingsTree()
+            self.settings_available = info
+            for identity in names:
+                spec = info.get(identity, {})
+                widget.add_page(identity, spec.get("names", {}).get(current_language(), identity),
+                                spec.get("groups"), set())
+        else:
+            widget = asset_tree(names) if kind == "assets" else check_list(names, False)
+            if info:
+                for index in range(widget.count()):
+                    item = widget.item(index)
+                    item.setText(info[item.data(Qt.ItemDataRole.UserRole)])
+                    item.setToolTip(item.text())
+        self.selectors[kind] = widget
+        column, _, _ = self.catalog_panels[kind]
+        buttons = QHBoxLayout()
+        for label, checked in ((tr("Select all"), True), (tr("Select none"), False)):
+            button = PushButton(label)
+            button.clicked.connect(lambda _, checked=checked: self.set_export_selection(widget, checked))
+            buttons.addWidget(button)
+        column.addLayout(buttons)
+        if kind == "page_settings":
+            row = QHBoxLayout()
+            row.addWidget(widget, 5)
+            self.settings_details = details()
+            row.addWidget(self.settings_details, 7)
+            column.addLayout(row, 1)
+            widget.currentItemChanged.connect(self.render_settings)
+            widget.setCurrentItem(next(iter(widget.leaves.values()), None))
+            self.render_settings()
+        else:
+            column.addWidget(widget, 1)
+        widget.itemChanged.connect(lambda *_: self.export_counts())
+        self.export_counts()
+
+    def done(self, result):
+        """等待当前读取退出后再结束模态窗口并释放分享互斥。"""
+        self.catalog_closing = result
+        self.catalog_queue.clear()
+        if self.catalog_worker is not None:
+            self.catalog_worker.cancel()
+            self.cancel_button.setText(tr("Cancelling…"))
+            self.setEnabled(False)
+            return
+        super().done(result)
+
     def export_counts(self):
         selection = self.selection()
+        self.next.setEnabled({"workflow", "assets"} <= self.selectors.keys() and any(selection.values()))
         for kind, widget in self.selectors.items():
             selected = len(selection[kind])
             if kind == "page_settings":
@@ -536,10 +628,16 @@ class ExportDialog(QDialog):
         self.export_counts()
 
     def selection(self):
-        result = {kind: selected_list(widget) for kind, widget in self.selectors.items() if kind not in {"assets", "page_settings"}}
-        result["page_settings"] = sorted({identity for identity, _ in self.selectors["page_settings"].selected()})
-        result["assets"] = [item.data(0, Qt.ItemDataRole.UserRole) for item in tree_items(self.selectors["assets"])
-                            if item.data(0, Qt.ItemDataRole.UserRole) is not None and item.checkState(0) == Qt.CheckState.Checked]
+        result = {kind: [] for kind in KINDS}
+        for kind, widget in self.selectors.items():
+            if kind == "page_settings":
+                result[kind] = sorted({identity for identity, _ in widget.selected()})
+            elif kind == "assets":
+                result[kind] = [item.data(0, Qt.ItemDataRole.UserRole) for item in tree_items(widget)
+                                if item.data(0, Qt.ItemDataRole.UserRole) is not None
+                                and item.checkState(0) == Qt.CheckState.Checked]
+            else:
+                result[kind] = selected_list(widget)
         return result
 
     def render_settings(self, *_):
@@ -557,20 +655,21 @@ class ExportDialog(QDialog):
             tr("Saved settings to export") + "\n\n" + settings_preview(spec["settings"], selected["fields"]))
 
     def advance(self):
+        if not self.next.isEnabled():
+            return
         try:
             selection = self.selection()
-            if not any(selection.values()):
-                raise ValueError(tr("Please select objects to share."))
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
             filename, _ = QFileDialog.getSaveFileName(self, tr("Save shared package"), f"lalc-sharing-{stamp}.zip", "ZIP (*.zip)")
             if filename:
                 selected_groups = {}
-                tree = self.selectors["page_settings"]
-                chosen = tree.selected()
-                for identity, key in tree.leaves:
-                    if key is not None and (identity, key) in chosen:
-                        spec = self.settings_available[identity]
-                        selected_groups.setdefault(identity, {"names": spec["names"], "groups": {}})["groups"][key] = spec["groups"][key]
+                tree = self.selectors.get("page_settings")
+                if tree is not None:
+                    chosen = tree.selected()
+                    for identity, key in tree.leaves:
+                        if key is not None and (identity, key) in chosen:
+                            spec = self.settings_available[identity]
+                            selected_groups.setdefault(identity, {"names": spec["names"], "groups": {}})["groups"][key] = spec["groups"][key]
                 def save():
                     objects = build_export(self.manager, selection, settings_groups=selected_groups)
                     save_package(objects, filename)
@@ -1348,7 +1447,14 @@ def open_sharing(window, *, exporting, resource=None):
         raise ValueError(tr("An operation has not finished."))
     with sharing_activity(window.service), ExitStack() as cleanup:
         if exporting:
-            ExportDialog(window).exec()
+            dialog = ExportDialog(window)
+            try:
+                dialog.exec()
+            finally:
+                if dialog.catalog_worker is not None:
+                    dialog.reject()
+                    dialog.catalog_worker.wait()
+                dialog.deleteLater()
             return
         if resource is None:
             filename, _ = QFileDialog.getOpenFileName(window, tr("Choose shared package"), "", "ZIP (*.zip)")

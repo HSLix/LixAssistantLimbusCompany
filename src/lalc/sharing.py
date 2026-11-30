@@ -289,6 +289,7 @@ def saved_settings_groups(manager, identities):
     directory = real_directory(manager.data_root / "pages")
     result, seen = {}, set()
     for entry in page_entries(directory):
+        checkpoint()
         try:
             declarations = page_declarations(PageSnapshot({"page.py": FileContent.from_path(page_entry(entry))}), settings=True)
         except (OSError, SyntaxError, ValueError):
@@ -397,25 +398,41 @@ def settings_version(config):
 
 def catalog(manager, *, include_private=True):
     """枚举可显式选择的对象；不加载页面、Workflow 或可恢复 Session。"""
+    kinds = ("workflow", "assets", "pages", "skills")
+    if include_private:
+        kinds += ("history", "page_settings")
+    return {kind: catalog_kind(manager, kind) for kind in kinds}
+
+
+def catalog_kind(manager, kind):
+    """只枚举指定分类，供导出页按需读取。"""
     root = manager.data_root
-    assets = real_directory(root / "assets")
-    names = set()
-    if assets.exists():
-        for path in assets.rglob("*"):
-            if any(part.startswith(".") for part in path.relative_to(assets).parts):
-                continue
-            if path.is_symlink() or path.is_junction():
-                raise ValueError("Asset Library 包含链接。")
-            if path.is_file() and (path.suffix == ".png" or path.name in {"asset-tag.json", ASSET_REF}):
-                names.add(path.parent.relative_to(assets).as_posix())
-    pages = real_directory(root / "pages")
-    handles = [path.name if path.parent == pages else path.parent.name + ".py" for path in page_entries(pages)]
-    result = {"workflow": [item["manifest_id"] for item in manager.list_manifests()],
-              "assets": sorted(names), "pages": sorted(handles),
-              "skills": sorted(path.name for path in real_directory(root / "skills").iterdir()
-                               if (path / "SKILL.md").exists()) if (root / "skills").exists() else []}
-    if not include_private:
-        return result
+    if kind == "workflow":
+        return [item["manifest_id"] for item in manager.list_manifests()]
+    if kind == "assets":
+        assets = real_directory(root / "assets")
+        names = set()
+        if assets.exists():
+            for path in assets.rglob("*"):
+                checkpoint()
+                if any(part.startswith(".") for part in path.relative_to(assets).parts):
+                    continue
+                if path.is_symlink() or path.is_junction():
+                    raise ValueError("Asset Library 包含链接。")
+                if path.is_file() and (path.suffix == ".png" or path.name in {"asset-tag.json", ASSET_REF}):
+                    names.add(path.parent.relative_to(assets).as_posix())
+        return sorted(names)
+    if kind == "pages":
+        pages = real_directory(root / "pages")
+        return sorted(path.name if path.parent == pages else path.parent.name + ".py"
+                      for path in page_entries(pages))
+    if kind == "skills":
+        return sorted(path.name for path in real_directory(root / "skills").iterdir()
+                      if (path / "SKILL.md").exists()) if (root / "skills").exists() else []
+    if kind == "page_settings":
+        return sorted(UserSettings(root).value["pages"])
+    if kind != "history":
+        raise ValueError(f"未知分享分类：{kind}")
     histories = []
     for pattern in ("developer-sessions/*/log/events.jsonl", "developer-operations/*/*/events.jsonl",
                     "agent-interactions/*/*/events.jsonl"):
@@ -425,10 +442,11 @@ def catalog(manager, *, include_private=True):
         else:
             paths = sorted(paths)
         for path in paths:
+            checkpoint()
             real_directory(path.parent)
             histories.append(path.parent.parent.relative_to(root).as_posix() if path.parent.name == "log"
                              else path.parent.relative_to(root).as_posix())
-    return {**result, "history": histories, "page_settings": sorted(UserSettings(root).value["pages"])}
+    return histories
 
 
 @contextmanager
