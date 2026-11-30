@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QM
 from qfluentwidgets import BodyLabel, SubtitleLabel, PushButton, LineEdit, SpinBox, ComboBox, PlainTextEdit
 
 from .i18n import tr
+from .mcp_clients import CLIENTS, HTTP_CLIENTS, client_configuration
 
 
 class RemoteMcpPage(QWidget):
@@ -28,7 +29,7 @@ class RemoteMcpPage(QWidget):
         self.publish_revision = None
         layout = QVBoxLayout(self)
         layout.addWidget(SubtitleLabel(tr("Remote MCP")))
-        hint = BodyLabel(tr("Mac Codex → Tailscale HTTPS → Windows LALC. Conversations stay in Codex."))
+        hint = BodyLabel(tr("Any MCP client → LALC workbench. Remote clients use the Tailscale HTTPS address; local clients spawn LALC's stdio entry."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.state = BodyLabel()
@@ -57,10 +58,14 @@ class RemoteMcpPage(QWidget):
         self.save.clicked.connect(lambda: window._interact(lambda: self.remote.configure(self.port.value(), self.url.text().strip())))
         self.token = PushButton(tr("Generate / reset connection token"))
         self.token.clicked.connect(self.reset_token)
-        self.copy = PushButton(tr("Copy Codex configuration"))
+        self.copy = PushButton(tr("Copy client configuration"))
         self.copy.clicked.connect(lambda: window._interact(self.copy_configuration))
+        self.client = ComboBox()
+        for key, text in CLIENTS:
+            self.client.addItem(tr(text), userData=key)
         for button in (self.save, self.token, self.copy):
             row.addWidget(button)
+        row.addWidget(self.client)
         row.addStretch()
         layout.addLayout(row)
         note = BodyLabel(tr("Configure Tailscale Serve once to forward HTTPS to http://127.0.0.1:<port>. The token is shown only when generated."))
@@ -135,11 +140,12 @@ class RemoteMcpPage(QWidget):
         field.clear()
 
     def copy_configuration(self):
-        if not self.remote.config["url"]:
-            raise ValueError(tr("Save the Tailscale HTTPS address first."))
-        text = ('[mcp_servers.lalc]\nurl = ' + json.dumps(self.remote.config["url"]) +
-                '\nbearer_token_env_var = "LALC_MCP_TOKEN"\n')
-        QApplication.clipboard().setText(text)
+        """按下拉选择生成片段；HTTP 客户端缺地址时报错，不落到半成品配置。"""
+        client = self.client.currentData()
+        url = self.remote.config["url"]
+        if client in HTTP_CLIENTS and not url:
+            raise ValueError(tr("Save the connection address first for HTTP clients."))
+        QApplication.clipboard().setText(client_configuration(client, url=url))
 
     def initialize_workspace(self):
         exists = self.remote.path.exists()

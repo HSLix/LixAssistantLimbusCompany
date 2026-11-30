@@ -251,7 +251,7 @@ class RemoteWorkbench:
             return
         raise StartError("remote_controlled", "远程 MCP 持有控制权，请先释放或撤销。")
 
-    def acquire(self, label="Mac Codex"):
+    def acquire(self, label="MCP client"):
         with self.service._condition:
             if not self.enabled or not self.authorized or self._revoking:
                 raise ValueError("请在本地 LALC 检查 MCP 控制是否已启用。")
