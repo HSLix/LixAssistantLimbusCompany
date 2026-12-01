@@ -12,6 +12,7 @@ from .focused import WindowError
 
 INPUT_EXTRA_INFO = 0x4C414C43
 VK_OEM_JUMP = 0xEA
+MOUSE_BUTTON_VKS = {0x01, 0x02, 0x04, 0x05, 0x06}
 STALE_ASYNC_SECONDS = 2.0
 STALE_TRACKING_KEY = "_stale_async_state"
 MOUSE_ACTIONS = {
@@ -360,7 +361,8 @@ class WindowsInputBackend:
                 since.pop(key, None)
                 released.discard(key)
                 continue
-            if key in self._physical_keys:
+            # 鼠标钩子不维护按钮的持有状态，按住的按钮仍以异步状态为准。
+            if key in MOUSE_BUTTON_VKS or key in self._physical_keys:
                 released.discard(key)
                 return key
             if key in released:

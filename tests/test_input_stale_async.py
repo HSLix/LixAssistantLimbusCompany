@@ -60,6 +60,17 @@ def test_physical_key_never_released():
     assert backend.released == []
 
 
+@pytest.mark.parametrize("button", [0x01, 0x02, 0x04, 0x05, 0x06])
+def test_held_mouse_button_blocks_until_released(button):
+    backend = _backend(async_down=[button], idle=windows_input.STALE_ASYNC_SECONDS + 1)
+
+    assert backend.any_pressed()
+    assert backend.first_pressed_key() == button
+    backend.user32.async_down.clear()
+    assert not backend.any_pressed()
+    assert backend.released == []
+
+
 def test_short_idle_keeps_blocking():
     backend = _backend(async_down=[VK], idle=windows_input.STALE_ASYNC_SECONDS - 0.1)
     assert backend.first_pressed_key() == VK
