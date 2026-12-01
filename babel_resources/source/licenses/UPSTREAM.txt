@@ -1,0 +1,13 @@
+LLC_BABEL
+https://github.com/LocalizeLimbusCompany/LLC_BABEL
+Commit: 7958b43676afccbd5f38a47583da27907cabdabd
+The C# models and CFST files were taken from this commit. The standalone entry
+point, work-directory output override, and selected-domain hosts update were
+added for LALC. See LLC_BABEL-MIT.txt.
+
+CloudflareSpeedTest by XIU2
+https://github.com/XIU2/CloudflareSpeedTest
+Version: v2.3.5, commit 65b43aa58c5f9c7ab8ab83d2d27e35fc00d9cec4
+The separate CFST/cfst.exe is the Windows x64 binary bundled by LLC_BABEL.
+SHA-256: f8b38bbc265e8906d0f8549c84cc70653d8d798319db63790fc57d018216702a
+The corresponding source and GPL-3.0 text are included here.

@@ -138,6 +138,7 @@ def test_four_type_roundtrip_without_execution_or_session_restore(source, tmp_pa
 def test_default_resources_export_and_import_use_only_selected_public_objects(source, tmp_path):
     from lalc.agent_skills import DEFAULT_SKILL_NAMES
     from lalc.default_resources import export_default_resources, import_default_resources, is_empty_for_default_resources
+    from lalc.limbus_network import PAGE_FILENAME
     from lalc.user_pages import UserSettings
 
     manager, marker = source
@@ -148,6 +149,8 @@ def test_default_resources_export_and_import_use_only_selected_public_objects(so
     (manager.manifests_dir / f"{older}.json").write_text(json.dumps({**content, "manifest_id": older,
         "published_at": "2025-01-01T00:00:00Z"}), encoding="utf-8")
     UserSettings(manager.data_root).save("pages", "sharing.sample", {"private": True})
+    network_page = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
+    (manager.data_root / "pages" / PAGE_FILENAME).write_bytes(network_page.read_bytes())
     extra = manager.data_root / "skills" / "local-skill"
     extra.mkdir(parents=True)
     (extra / "SKILL.md").write_text("# Local skill\n", encoding="utf-8")
@@ -163,6 +166,7 @@ def test_default_resources_export_and_import_use_only_selected_public_objects(so
     assert {entry["kind"] for entry in result["completed"]} == {"workflow", "assets", "pages", "skills"}
     assert [item["manifest_id"] for item in target.list_manifests()] == [original["manifest_id"]]
     assert len(list((target.data_root / "skills").iterdir())) == len(DEFAULT_SKILL_NAMES) + 1
+    assert not (target.data_root / "pages" / Path(PAGE_FILENAME).stem).exists()
     assert not marker.exists() and not (target.data_root / "user-settings.json").exists()
     assert not (target.data_root / "developer-sessions").exists() and target.default_manifest_id() is None
     with pytest.raises(ValueError, match="已有用户资源"):

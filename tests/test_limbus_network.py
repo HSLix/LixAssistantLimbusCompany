@@ -1,0 +1,129 @@
+"""覆盖网络优选扩展页授权、助手结果、取消及正式 DEBUG 日志。
+
+项目根目录运行：QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_limbus_network.py
+"""
+
+import io
+import json
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+
+import pytest
+
+from lalc import step
+from lalc import limbus_network as network
+from lalc.run_logs import log_text
+from lalc.runtime import RunGate, UserInterruption
+from lalc.user_pages import PageAvailability, UserSettings, discover_pages
+from test_input_control import finished, service_for
+
+
+PAGE_SOURCE = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
+PARTIAL = {
+    "status": "partially_applied",
+    "reason": None,
+    "targets": {
+        "download_cdn": {"status": "updated"},
+        "game_api": {"status": "unchanged"},
+        "notice_api": {"status": "preserved", "reason": "no_usable_address"},
+    },
+}
+
+
+def install_page(root):
+    directory = root / "pages" / Path(network.PAGE_FILENAME).stem
+    directory.mkdir(parents=True)
+    shutil.copyfile(PAGE_SOURCE, directory / "page.py")
+
+
+@pytest.mark.parametrize("case", ["missing", "disabled", "off", "invalid"])
+def test_denied_action_does_not_launch(tmp_path, monkeypatch, case):
+    if case != "missing":
+        install_page(tmp_path)
+    if case == "disabled":
+        PageAvailability(tmp_path).set_enabled(network.PAGE_FILENAME, False)
+    else:
+        UserSettings(tmp_path).save("pages", network.PAGE_ID, {"enabled": {"missing": True, "off": False, "invalid": 1}[case]})
+    monkeypatch.setattr(network, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kwargs: pytest.fail("unauthorized launch")))
+    assert network.optimize_limbus_network(tmp_path, RunGate())["status"] == "no_permission"
+
+
+def test_installed_page_default_and_switch(tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    install_page(tmp_path)
+    [page], errors = discover_pages(tmp_path / "pages", UserSettings(tmp_path))
+    assert not errors and not page.tasks
+    assert page.widget.submit() == {"enabled": True}
+    assert network._enabled(tmp_path)
+    page.widget.enabled.setChecked(False)
+    page.context.save(page.widget.submit())
+    assert not network._enabled(tmp_path)
+    page.widget.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_windows_helper_uses_fixed_path_and_cooperative_cancellation(tmp_path, monkeypatch, cancel):
+    install_page(tmp_path)
+    app = tmp_path / "application"
+    helper = app / network.HELPER_DIRECTORY / network.HELPER_EXE
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    monkeypatch.setattr(network, "sys", SimpleNamespace(platform="win32", executable=app / "LALC.exe", frozen=True))
+    gate = RunGate()
+
+    class Process:
+        """替身检查进程参数和取消管道，不改系统文件。"""
+
+        def __init__(self, command, *, cwd, stdout, **_kwargs):
+            assert command[:2] == [str(helper), "--optimize"]
+            assert Path(command[2]).parent == tmp_path / "work" and cwd == helper.parent
+            self.stdin = io.BytesIO()
+            if not cancel:
+                stdout.write(json.dumps(PARTIAL).encode())
+            else:
+                gate.stop()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            assert self.stdin.closed
+
+        def poll(self):
+            return None if cancel else 0
+
+        def wait(self):
+            assert self.stdin.closed
+            return 3 if cancel else 0
+
+    monkeypatch.setattr(network, "subprocess", SimpleNamespace(Popen=Process, PIPE=-1))
+    if cancel:
+        with pytest.raises(UserInterruption):
+            network.optimize_limbus_network(tmp_path, gate)
+    else:
+        assert network.optimize_limbus_network(tmp_path, gate) == PARTIAL
+    assert not list((tmp_path / "work").iterdir())
+
+
+def test_registered_action_records_debug_result(tmp_path, monkeypatch):
+    service, _ = service_for(tmp_path)
+    monkeypatch.setattr(network, "optimize_limbus_network", lambda root, gate: PARTIAL)
+
+    @step
+    def execute(ctx) -> None:
+        ctx.action("control.optimize_limbus_network")
+
+    monkeypatch.setattr(service.manifest_manager.default.components["steps.control"].module, "execute", execute)
+    service.start("steps.control", {})
+    state = finished(service)
+    event = next(row for row in state["trace"] if row["event"] == "trusted_action_returned"
+                 and row["logical_name"] == "control.optimize_limbus_network")
+    assert event["level"] == "debug" and event["return_value"] == PARTIAL
+    assert "partially_applied" in log_text(event)
+    with pytest.raises(ValueError, match="Inconsistent"):
+        network._helper_result(json.dumps({**PARTIAL, "status": "applied"}))

@@ -20,6 +20,8 @@ from lalc.work_files import WorkDirectory
 from lalc.ocr import MODEL_HASHES
 from lalc.codesearch import MODEL_REPO, MODEL_REVISION, MODEL_FILES
 from lalc.agent_skills import DEFAULT_SKILL_NAMES
+from lalc.limbus_network import HELPER_DIRECTORY, HELPER_EXE, PAGE_FILENAME, PAGE_ID
+from lalc.page_packages import PageSnapshot, _relative
 from lalc.resource_version import read_resource_version, resource_asset_name
 
 PI_VERSION = "1.5.0"
@@ -28,6 +30,11 @@ CODESEARCH_VERSION = "1.7.9"
 CODESEARCH_SHA256 = "235d47228f53b6cc822a6cf924f83011aefc0f098fd8fb9f8f8c8f9091e20f6a"
 CODESEARCH_ARCHIVE = ROOT / "codesearch_resources/codesearch-windows-x86_64.zip"
 MODEL_ROOT = ROOT / "codesearch_resources/models"
+BABEL_ARCHIVE = ROOT / "babel_resources/lalcbabel-win-x64.zip"
+BABEL_SHA256 = "b39d671f54e70169b9e9bbbcdec96f6912a8e522300c80d3f75dd4f7e37be524"
+BABEL_UPSTREAM = "7958b43676afccbd5f38a47583da27907cabdabd"
+NETWORK_PAGE_SOURCE = ROOT / "babel_resources/page/page.py"
+NETWORK_PAGE_PACKAGE = "LALC-Limbus-Network-Page.zip"
 
 PI_URL = f"https://github.com/earendil-works/pi/releases/download/v{PI_VERSION}/pi-windows-x64.zip"
 
@@ -89,6 +96,33 @@ def check_codesearch(archive: Path, models: Path) -> None:
             raise ValueError("MiniLM model hash mismatch: " + filename)
 
 
+def add_limbus_network(destination: Path) -> None:
+    """校验并加入固定助手，生成需用户主动安装的独立扩展页包。"""
+    from lalc.sharing import page_declarations, save_package
+
+    if digest(BABEL_ARCHIVE) != BABEL_SHA256:
+        raise ValueError("LLC_BABEL ZIP 摘要不符。")
+    with zipfile.ZipFile(BABEL_ARCHIVE) as bundle:
+        names = set()
+        for item in bundle.infolist():
+            parts = _relative(item.filename.rstrip("/") if item.is_dir() else item.filename)
+            path = "/".join(parts).casefold()
+            if (item.orig_filename != item.filename or path in names
+                    or item.external_attr >> 16 & 0o170000 == 0o120000):
+                raise ValueError(f"Unsafe LLC_BABEL archive path: {item.filename}")
+            names.add(path)
+        required = {HELPER_EXE, "CFST/cfst.exe", "CFST/ip.txt", "licenses/UPSTREAM.txt"}
+        if not required <= {item.filename for item in bundle.infolist() if not item.is_dir()}:
+            raise ValueError("LLC_BABEL ZIP 缺少助手、测速数据或来源记录。")
+        bundle.extractall(destination / HELPER_DIRECTORY)
+
+    files = {"page.py": NETWORK_PAGE_SOURCE.read_bytes()}
+    declarations = page_declarations(PageSnapshot(files))
+    if declarations.get("PAGE_ID") != PAGE_ID or declarations.get("TASKS") != []:
+        raise ValueError("网络优选页面的登记与宿主授权不一致。")
+    save_package([{"kind": "pages", "id": PAGE_FILENAME, "files": files}], destination / NETWORK_PAGE_PACKAGE)
+
+
 def assemble(application: Path, archive: Path, destination: Path, info: dict, *, codesearch_archive=None, models=None,
              default_resources: Path | None = None, beta_number: int | None = None,
              resource_version: str | None = None) -> list[Path]:
@@ -113,6 +147,8 @@ def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
         stage = Path(directory)
         base = stage / "without-agent" / "LALC"
         shutil.copytree(application, base)
+        add_limbus_network(base)
+        info = {**info, "llc_babel": {"upstream_commit": BABEL_UPSTREAM, "archive_sha256": BABEL_SHA256}}
         (base / "Developer.cmd").write_bytes(b'@echo off\r\nstart "" "%~dp0LALC.exe" --developer\r\n')
         shutil.copyfile(ROOT / "packaging/install-update.ps1", base / "install-update.ps1")
         if default_resources is not None:

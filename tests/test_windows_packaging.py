@@ -64,6 +64,17 @@ def agent_resources(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "MODEL_FILES", hashes)
 
 
+@pytest.fixture(autouse=True)
+def babel_archive(tmp_path, monkeypatch):
+    archive = tmp_path / "babel.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for path in (build.HELPER_EXE, "CFST/cfst.exe", "CFST/ip.txt", "licenses/UPSTREAM.txt"):
+            bundle.writestr(path, path)
+    monkeypatch.setattr(build, "BABEL_ARCHIVE", archive)
+    monkeypatch.setattr(build, "BABEL_SHA256", build.digest(archive))
+    return archive
+
+
 def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, archive, monkeypatch, prepared_resources):
     app = tmp_path / "application"
     for name in ("LALC.exe", "LALC-console.exe", "_internal/lalc/MagicAndWonder.ico", "_internal/lalc/mirror_chyan.png", "_internal/lalc/pi_probe.ts", "_internal/lalc/pi_context.ts", *[f"_internal/lalc/skills/{name}/SKILL.md" for name in build.DEFAULT_SKILL_NAMES],
@@ -92,6 +103,14 @@ def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, a
         assert outputs[0].name.endswith("without-agent.zip") and outputs[1].name.endswith("with-agent.zip")
         assert not any("user-settings" in name or "candidate" in name for name in bundled.namelist())
         assert b'"%~dp0LALC.exe" --developer' in core["LALC/Developer.cmd"]
+        assert core["LALC/babel/LALC.BabelHelper.exe"] == b"LALC.BabelHelper.exe"
+        assert core["LALC/babel/CFST/cfst.exe"] == b"CFST/cfst.exe"
+        page_archive = tmp_path / build.NETWORK_PAGE_PACKAGE
+        page_archive.write_bytes(core[f"LALC/{build.NETWORK_PAGE_PACKAGE}"])
+        with zipfile.ZipFile(page_archive) as page:
+            [entry] = json.loads(page.read("sharing.json"))["objects"]
+            assert (entry["kind"], entry["id"]) == ("pages", build.PAGE_FILENAME)
+            assert page.read("objects/0/page.py") == build.NETWORK_PAGE_SOURCE.read_bytes()
         assert json.loads(core["LALC/build-info.json"])["default_resources_sha256"] == build.hashlib.sha256(
             core["LALC/default-resources.zip"]).hexdigest()
         assert json.loads(core["LALC/build-info.json"])["default_resources_version"] == version
@@ -113,6 +132,7 @@ def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, a
         attachment_name,
     ]
     assert beta[2].read_bytes() == resource.read_bytes()
+
     for path in beta[:2]:
         with zipfile.ZipFile(path) as package:
             assert json.loads(package.read("LALC/build-info.json"))["version"] == "0.1.0-beta.12"
@@ -125,6 +145,19 @@ def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, a
     with pytest.raises(ValueError, match="SKILL.md"):
         build.assemble(app, archive, tmp_path / "dist", {"version": "0.1.0"})
     assert {path: build.digest(path) for path in outputs} == before
+
+
+def test_babel_archive_rejects_tampering_and_unsafe_paths(tmp_path, monkeypatch, babel_archive):
+    with zipfile.ZipFile(babel_archive, "a") as archive:
+        archive.writestr("../outside.exe", b"unsafe")
+    target = tmp_path / "release"
+    target.mkdir()
+    with pytest.raises(ValueError, match="摘要不符"):
+        build.add_limbus_network(target)
+    monkeypatch.setattr(build, "BABEL_SHA256", build.digest(babel_archive))
+    with pytest.raises(ValueError, match="路径无效"):
+        build.add_limbus_network(target)
+    assert not list(target.iterdir())
 
 
 def test_export_metadata_rejects_missing_and_mismatched_zip(tmp_path):

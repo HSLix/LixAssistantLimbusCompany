@@ -432,6 +432,17 @@ def start_game(ctx) -> None:
     ctx.control_input("start_game")
 
 
+def optimize_limbus_network(ctx) -> dict[str, Any]:
+    """按扩展页授权尝试优选并应用游戏连接；返回状态、原因和各目标结果。
+
+    无权限或优选失败时返回普通结果。用户取消仍中断运行。动作不会启动或重启游戏。
+    """
+    from .limbus_network import optimize_limbus_network as optimize
+
+    executor = ctx._executor
+    return optimize(executor.manifest_manager.data_root, executor.gate)
+
+
 def read_page_json(ctx, *, page_id: str, name: str) -> dict[str, Any] | None:
     """读取指定页面的最新 JSON 对象，资源缺失时返回 None。"""
     return ctx._page_json_resources().read_json(page_id, name)
@@ -464,6 +475,7 @@ def application_actions() -> dict[str, TrustedAction]:
         "observe.wait": TrustedAction(wait, "observe"),
         "control.restart_game": TrustedAction(restart_game, "control"),
         START_GAME_ACTION: TrustedAction(start_game, "control"),
+        "control.optimize_limbus_network": TrustedAction(optimize_limbus_network, "control"),
         "page_resource.read_json": TrustedAction(read_page_json, "page_resource"),
         "page_resource.write_json": TrustedAction(write_page_json, "page_resource"),
     }
