@@ -20,7 +20,7 @@ from lalc.work_files import WorkDirectory
 from lalc.ocr import MODEL_HASHES
 from lalc.codesearch import MODEL_REPO, MODEL_REVISION, MODEL_FILES
 from lalc.agent_skills import DEFAULT_SKILL_NAMES
-from lalc.limbus_network import HELPER_DIRECTORY, HELPER_EXE, PAGE_FILENAME, PAGE_ID
+from lalc.limbus_network import HELPER_DIRECTORY, HELPER_EXE, PAGE_FILENAME, PAGE_ID, TASK_ID
 from lalc.page_packages import PageSnapshot, _relative
 from lalc.resource_version import read_resource_version, resource_asset_name
 
@@ -118,7 +118,8 @@ def add_limbus_network(destination: Path) -> None:
 
     files = {"page.py": NETWORK_PAGE_SOURCE.read_bytes()}
     declarations = page_declarations(PageSnapshot(files))
-    if declarations.get("PAGE_ID") != PAGE_ID or declarations.get("TASKS") != []:
+    if (declarations.get("PAGE_ID") != PAGE_ID
+            or [(task["id"], task["show_task_count"]) for task in declarations.get("TASKS", [])] != [(TASK_ID, False)]):
         raise ValueError("网络优选页面的登记与宿主授权不一致。")
     save_package([{"kind": "pages", "id": PAGE_FILENAME, "files": files}], destination / NETWORK_PAGE_PACKAGE)
 

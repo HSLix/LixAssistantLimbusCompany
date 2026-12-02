@@ -18,6 +18,7 @@ from .work_files import WorkDirectory
 
 PAGE_FILENAME = "limbus_network.py"
 PAGE_ID = "limbus.network"
+TASK_ID = "limbus.network"
 HELPER_DIRECTORY = "babel"
 HELPER_EXE = "LALC.BabelHelper.exe"
 TARGETS = {"download_cdn", "game_api", "notice_api"}
@@ -32,8 +33,11 @@ def _enabled(data_root: Path) -> bool:
         return False
     entry = page_entry(installed_page(data_root, PAGE_FILENAME))
     page = PageSnapshot({"page.py": FileContent.from_path(entry)})
-    return (page_declarations(page).get("PAGE_ID") == PAGE_ID
-            and UserSettings(data_root).value["pages"].get(PAGE_ID, {}).get("enabled", True) is True)
+    declarations = page_declarations(page)
+    return (declarations.get("PAGE_ID") == PAGE_ID
+            and any(task["id"] == TASK_ID and not task["show_task_count"]
+                    for task in declarations.get("TASKS", []))
+            and UserSettings(data_root).task_setting(TASK_ID)["enabled"])
 
 
 def _helper_result(stdout: str) -> dict[str, Any]:

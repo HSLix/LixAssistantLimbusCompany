@@ -437,9 +437,12 @@ def optimize_limbus_network(ctx) -> dict[str, Any]:
 
     无权限或优选失败时返回普通结果。用户取消仍中断运行。动作不会启动或重启游戏。
     """
-    from .limbus_network import optimize_limbus_network as optimize
+    from .limbus_network import TASK_ID, optimize_limbus_network as optimize
 
     executor = ctx._executor
+    if not any(TASK_ID in plan.supported_task_ids for plan in executor.manifest.components.values()
+               if plan.role == "automation_plan"):
+        return {"status": "no_permission", "reason": "task_not_available", "targets": {}}
     return optimize(executor.manifest_manager.data_root, executor.gate)
 
 

@@ -38,7 +38,6 @@ from .application_settings import (DEFAULT_APPEARANCE, DEFAULT_IDLE_SECONDS, MAX
                                    MIN_IDLE_SECONDS, load_application_settings, save_application_setting)
 from .manifest_source_gui import METADATA_ROLE, NOTES_ROLE, ManifestResultDelegate, manifest_search_text
 from .notifications import NotificationList
-from .limbus_network import PAGE_ID as NETWORK_PAGE_ID
 
 from .application import ApplicationService, StartError, default_data_root, default_candidate_root
 from .errors import result_diagnostics
@@ -606,11 +605,6 @@ class UserWindow(MainWindow):
         self.agent_status = QPushButton()
         self.agent_status.clicked.connect(self.show_agent_settings)
         left.addWidget(self.agent_status)
-        self.network_page = next((page for page in self.business_pages if page.page_id == NETWORK_PAGE_ID), None)
-        if self.network_page is not None:
-            self.network_enabled = QCheckBox(self.network_page.name)
-            self.network_enabled.toggled.connect(self.set_network_enabled)
-            left.addWidget(self.network_enabled)
         self.start_hint = QLabel()
         self.start_hint.setWordWrap(True)
         left.addWidget(self.start_hint)
@@ -1380,19 +1374,12 @@ class UserWindow(MainWindow):
     def submit_pages(self):
         """运行与重载前强制提交所有已加载页面，错误保留页面身份。"""
         for page in self.business_pages:
-            if page.context.requires_reload or page.page_id == NETWORK_PAGE_ID:
+            if page.context.requires_reload:
                 continue
             try:
                 page.context.save(page.widget.submit())
             except Exception as error:
                 raise ValueError(tr('Page {0} ({1}) failed to submit: {2}').format(page.name, page.page_id, error)) from error
-
-    def set_network_enabled(self, enabled):
-        """立即保存 Dashboard 的开关；失败时恢复当前保存值。"""
-        context = self.network_page.context
-        self._interact(lambda: context.save({**context.load(), "enabled": enabled}))
-        with QSignalBlocker(self.network_enabled):
-            self.network_enabled.setChecked(context.load().get("enabled", True) is True)
 
     def clean_details(self, text):
         from .agent_diagnostics import redact
@@ -1448,7 +1435,7 @@ class UserWindow(MainWindow):
             for task in page.tasks:
                 if task["id"] not in self.current_supported:
                     continue
-                saved = self.page_store.value["tasks"].get(task["id"], {"enabled": False, "count": 1})
+                saved = self.page_store.task_setting(task["id"])
                 row = QWidget()
                 layout = FlowLayout(row)
                 layout.setContentsMargins(9, 9, 9, 9)
@@ -1501,7 +1488,7 @@ class UserWindow(MainWindow):
 
     def save_task(self, identity):
         enabled, count = self.task_rows[identity]
-        saved = self.page_store.value["tasks"].get(identity, {"count": 1})
+        saved = self.page_store.task_setting(identity)
         self.page_store.save_task(identity, enabled.isChecked(), count.value() if count is not None else saved["count"])
 
     def save_user_enabled(self):
@@ -1569,11 +1556,6 @@ class UserWindow(MainWindow):
         controlled = bool(state.get("remote_control"))
         self.latest_button.setEnabled(not controlled)
         self.user_enabled.setEnabled(not controlled)
-        if self.network_page is not None:
-            context = self.network_page.context
-            with QSignalBlocker(self.network_enabled):
-                self.network_enabled.setChecked(context.load().get("enabled", True) is True)
-            self.network_enabled.setEnabled(not busy and not context.requires_reload)
         for enabled, count in self.task_rows.values():
             enabled.setEnabled(not controlled)
             if count is not None:

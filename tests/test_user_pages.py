@@ -50,12 +50,20 @@ def owner(tmp_path, app, monkeypatch, request):
     from lalc.developer import DeveloperHost
     root = tmp_path / "data"
     shutil.copytree(PAGES, root / "pages")
+    manifest = EXAMPLE / "manifest.json"
     if getattr(request, "param", False):
-        from lalc.limbus_network import PAGE_FILENAME
+        from lalc.limbus_network import PAGE_FILENAME, TASK_ID
         page = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
         shutil.copyfile(page, root / "pages" / PAGE_FILENAME)
+        fixture = tmp_path / "network-example"
+        shutil.copytree(EXAMPLE, fixture)
+        plan = fixture / "plan.py"
+        source = plan.read_text(encoding="utf-8").replace(
+            'SUPPORTED_TASK_IDS = ["sample.loop"]', f'SUPPORTED_TASK_IDS = ["sample.loop", "{TASK_ID}"]')
+        plan.write_text(source, encoding="utf-8")
+        manifest = fixture / "manifest.json"
     manager = ManifestManager(root)
-    published = manager.publish(EXAMPLE / "manifest.json")
+    published = manager.publish(manifest)
     assert published.ok, published.errors
     assert manager.set_default(published.loaded.manifest_id).ok
     service = ApplicationService(root, manifest_manager=manager)
@@ -75,21 +83,27 @@ def owner(tmp_path, app, monkeypatch, request):
 
 
 @pytest.mark.parametrize("owner", [True], indirect=True)
-def test_network_switch_is_on_dashboard_and_keeps_saved_permission(owner, monkeypatch):
-    from lalc.limbus_network import PAGE_ID, _enabled
+def test_network_uses_normal_task_row_and_settings_link(owner):
+    from lalc.gui import QPushButton
+    from lalc.limbus_network import PAGE_ID, TASK_ID, _enabled
 
     user = owner.user
     root = user.service.data_root
-    control = user.network_enabled
-    assert control.parentWidget().parentWidget().objectName() == "dashboard"
+    control, count = user.task_rows[TASK_ID]
+    assert count is None
+    assert not hasattr(user, "network_enabled")
     assert control.isChecked() and _enabled(root)
     control.setChecked(False)
     assert not _enabled(root)
-    monkeypatch.setattr(user.network_page.widget, "submit", lambda: {"enabled": True})
     user.submit_pages()
-    assert UserSettings(root).value["pages"][PAGE_ID] == {"enabled": False}
+    assert UserSettings(root).value["tasks"][TASK_ID] == {"enabled": False, "count": 1}
+    assert task_inputs(user.business_pages, user.current_supported, user.page_store)[0][TASK_ID] == 0
     control.setChecked(True)
     assert _enabled(root)
+    assert task_inputs(user.business_pages, user.current_supported, user.page_store)[0][TASK_ID] == 1
+    jump, = control.parentWidget().findChildren(QPushButton)
+    jump.click()
+    assert user.pages.currentWidget().objectName() == PAGE_ID
 
 
 def test_installed_page_follows_theme_without_replacing_widgets_or_values(owner):

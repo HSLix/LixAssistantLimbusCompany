@@ -59,6 +59,17 @@ class UserSettings:
             raise ValueError("循环次数必须为正整数。")
         self.save("tasks", task_id, {"enabled": enabled, "count": count})
 
+    def task_setting(self, task_id: str) -> dict:
+        """读取任务选择；网络优选首次改用任务行时沿用原开关。"""
+        from .limbus_network import TASK_ID, PAGE_ID
+
+        saved = self.value["tasks"].get(task_id)
+        if saved is not None:
+            return saved
+        enabled = (task_id == TASK_ID and
+                   self.value["pages"].get(PAGE_ID, {}).get("enabled", True) is True)
+        return {"enabled": enabled, "count": 1}
+
 
 class PageAvailability:
     """独立保存本机停用名单，页面更新及业务配置保存不改变启停状态。"""
@@ -310,7 +321,7 @@ def task_inputs(pages: list[BusinessPage], supported: tuple[str, ...], store: Us
     warnings.extend(f"Plan 任务缺少可用设置页：{identity}" for identity in sorted(allowed - registered))
     repetitions = {}
     for identity in registered | allowed:
-        saved = store.value["tasks"].get(identity, {"enabled": False, "count": 1})
+        saved = store.task_setting(identity)
         count = 1 if identity in single_run else saved["count"]
         repetitions[identity] = count if identity in registered & allowed and saved["enabled"] else 0
     return repetitions, deepcopy(store.value["pages"]), warnings

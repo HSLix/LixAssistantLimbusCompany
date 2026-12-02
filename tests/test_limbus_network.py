@@ -57,13 +57,15 @@ def test_installed_page_is_help_only_and_preserves_settings(tmp_path):
     app = QApplication.instance() or QApplication([])
     install_page(tmp_path)
     [page], errors = discover_pages(tmp_path / "pages", UserSettings(tmp_path))
-    assert not errors and not page.tasks
+    assert not errors and [(t["id"], t["show_task_count"]) for t in page.tasks] == [(network.TASK_ID, False)]
     assert not page.widget.findChildren(CheckBox)
     assert network._enabled(tmp_path)
     store = page.context.store
     store.save("pages", network.PAGE_ID, {"enabled": False})
     assert page.widget.submit() == {"enabled": False}
     assert not network._enabled(tmp_path)
+    store.save_task(network.TASK_ID, True, 1)
+    assert network._enabled(tmp_path)
     page.widget.close()
     app.processEvents()
 
@@ -112,8 +114,18 @@ def test_windows_helper_uses_fixed_path_and_cooperative_cancellation(tmp_path, m
     assert not list((tmp_path / "work").iterdir())
 
 
-def test_registered_action_records_debug_result(tmp_path, monkeypatch):
+@pytest.mark.parametrize("supports_network", [False, True])
+def test_registered_action_requires_plan_support_and_records_debug_result(tmp_path, monkeypatch, supports_network):
     service, _ = service_for(tmp_path)
+    if supports_network:
+        candidate = tmp_path / "candidate" / "manifest.json"
+        config = json.loads(candidate.read_text(encoding="utf-8"))
+        plan = candidate.parent / config["components"]["plans.default"]["source_path"]
+        with plan.open("a", encoding="utf-8") as stream:
+            stream.write(f"\nSUPPORTED_TASK_IDS = [{network.TASK_ID!r}]\n")
+        published = service.manifest_manager.publish(candidate)
+        assert published.ok, published.errors
+        assert service.manifest_manager.set_default(published.loaded.manifest_id).ok
     monkeypatch.setattr(network, "optimize_limbus_network", lambda root, gate: PARTIAL)
 
     @step
@@ -121,11 +133,15 @@ def test_registered_action_records_debug_result(tmp_path, monkeypatch):
         ctx.action("control.optimize_limbus_network")
 
     monkeypatch.setattr(service.manifest_manager.default.components["steps.control"].module, "execute", execute)
-    service.start("steps.control", {})
+    service.start("steps.control", {}, use_saved_config=False, task_repetitions={network.TASK_ID: 1})
     state = finished(service)
     event = next(row for row in state["trace"] if row["event"] == "trusted_action_returned"
                  and row["logical_name"] == "control.optimize_limbus_network")
-    assert event["level"] == "debug" and event["return_value"] == PARTIAL
-    assert "partially_applied" in log_text(event)
+    assert event["level"] == "debug"
+    if supports_network:
+        assert event["return_value"] == PARTIAL
+        assert "partially_applied" in log_text(event)
+    else:
+        assert event["return_value"]["status"] == "no_permission"
     with pytest.raises(ValueError, match="Inconsistent"):
         network._helper_result(json.dumps({**PARTIAL, "status": "applied"}))
