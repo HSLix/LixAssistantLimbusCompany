@@ -50,17 +50,19 @@ def test_denied_action_does_not_launch(tmp_path, monkeypatch, case):
     assert network.optimize_limbus_network(tmp_path, RunGate())["status"] == "no_permission"
 
 
-def test_installed_page_default_and_switch(tmp_path):
+def test_installed_page_is_help_only_and_preserves_settings(tmp_path):
     from PySide6.QtWidgets import QApplication
+    from qfluentwidgets import CheckBox
 
     app = QApplication.instance() or QApplication([])
     install_page(tmp_path)
     [page], errors = discover_pages(tmp_path / "pages", UserSettings(tmp_path))
     assert not errors and not page.tasks
-    assert page.widget.submit() == {"enabled": True}
+    assert not page.widget.findChildren(CheckBox)
     assert network._enabled(tmp_path)
-    page.widget.enabled.setChecked(False)
-    page.context.save(page.widget.submit())
+    store = page.context.store
+    store.save("pages", network.PAGE_ID, {"enabled": False})
+    assert page.widget.submit() == {"enabled": False}
     assert not network._enabled(tmp_path)
     page.widget.close()
     app.processEvents()

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from datetime import datetime
 import json
 import os
+from shutil import copytree
 import stat
 import threading
 import time
@@ -276,22 +277,90 @@ def test_import_change_columns_filter_and_full_name(window, source, tmp_path):
     identity = "ui/a-very-long-asset-group-name-that-cannot-fit-in-the-left-pane"
     put_asset(manager.data_root, identity, png("red"))
     put_asset(window.service.data_root, identity, png("red"))
+    put_asset(window.service.data_root, "ui", png("red"))
     package = make_package(source, tmp_path)
     dialog = ImportDialog(window, package)
     try:
         dialog.visit("assets")
         leaf = next(item for item in tree_items(dialog.assets) if item.data(0, 256) == identity)
+        parent = leaf.parent()
+        same_numbers = {dialog.number("assets", name) for name in (identity, "ui")}
+        assert dialog.changes_only.isChecked() and leaf.isHidden()
+        assert not same_numbers & dialog.selected
+        assert not parent.isHidden() and parent.text(1) == ""
+        dialog.set_kind_selected("assets", False)
+        dialog.assets.setCurrentItem(parent)
+        QTest.keyClick(dialog.assets, Qt.Key.Key_Space)
+        assert dialog.number("assets", "ui/child") in dialog.selected
+        assert not same_numbers & dialog.selected
+        dialog.set_kind_selected("assets", True)
+        assert not same_numbers & dialog.selected
+        dialog.changes_only.setChecked(False)
         dialog.assets.setCurrentItem(leaf)
         assert leaf.text(1) == "Same content"
-        assert leaf.text(2) == "No import needed"
+        assert leaf.text(2) == "Not selected"
         assert leaf.toolTip(0) == identity
         assert identity in dialog.asset_summary.text()
+        leaf.setCheckState(0, Qt.CheckState.Checked)
         selected = set(dialog.selected)
         dialog.changes_only.setChecked(True)
         assert leaf.isHidden() and dialog.selected == selected
         assert identity not in dialog.asset_summary.text()
+        dialog.set_kind_selected("assets", False)
+        assert not same_numbers & dialog.selected
+    finally:
+        dialog.close()
+        package.close()
+
+
+def test_same_page_stays_out_of_default_install(window, source, tmp_path, monkeypatch):
+    manager, _ = source
+    pages = manager.data_root / "pages"
+    copytree(pages / "sample", window.service.data_root / "pages/sample")
+    new_page = pages / "new"
+    new_page.mkdir()
+    (new_page / "page.py").write_text('PAGE_ID = "new.page"\nPAGE_NAME = "New page"\n', encoding="utf-8")
+    path = tmp_path / "pages.zip"
+    save_package(build_export(manager, {"pages": ["sample.py", "new.py"]}), path)
+    package = SharingPackage(path)
+    dialog = ImportDialog(window, package)
+    prompts = []
+    try:
+        same_number = dialog.number("pages", "sample.py")
+        same = next(item for item in tree_items(dialog.pages) if item.data(0, 256) == same_number)
+        assert same.isHidden() and same_number not in dialog.selected
+        assert dialog.selection_counts["pages"].text() == "1/2 selected"
+        assert dialog.change_counts["Same content"].text() == "Same content  1"
+        dialog.set_kind_selected("pages", True)
+        assert same_number not in dialog.selected
+
         dialog.changes_only.setChecked(False)
-        assert not leaf.isHidden()
+        assert not same.isHidden() and same.checkState(0) == Qt.CheckState.Unchecked
+        same.setCheckState(0, Qt.CheckState.Checked)
+        dialog.recheck()
+        assert not dialog.changes_only.isChecked() and same_number in dialog.selected
+        same.setCheckState(0, Qt.CheckState.Unchecked)
+
+        def confirm(parent, title, message, *args):
+            prompts.append(message)
+            return QMessageBox.StandardButton.Yes
+
+        dialog.trust.setChecked(True)
+        monkeypatch.setattr(QMessageBox, "question", confirm)
+        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        dialog.submit()
+        assert len(prompts) == 1 and "new.py" in prompts[0] and "sample.py" not in prompts[0]
+        assert [entry["id"] for entry in dialog.result_data["completed"]] == ["new.py"]
+
+        reopened = ImportDialog(window, package)
+        try:
+            assert reopened.changes_only.isChecked()
+            assert not reopened.selected and all(item.isHidden() for item in tree_items(reopened.pages))
+            assert reopened.selection_counts["pages"].text() == "0/2 selected"
+            reopened.trust.setChecked(True)
+            assert not reopened.commit.isEnabled()
+        finally:
+            reopened.close()
     finally:
         dialog.close()
         package.close()

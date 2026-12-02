@@ -245,6 +245,24 @@ def tree_items(tree):
         iterator += 1
 
 
+def subtree_items(item):
+    yield item
+    for index in range(item.childCount()):
+        yield from subtree_items(item.child(index))
+
+
+def update_group_checks(tree, states):
+    """父项的勾选状态仅汇总当前可操作的对象。"""
+    for item in reversed(list(tree_items(tree))):
+        children = {states[child] for index in range(item.childCount())
+                    if (child := item.child(index)) in states}
+        if item in states:
+            children.add(states[item])
+        if children:
+            states[item] = next(iter(children)) if len(children) == 1 else Qt.CheckState.PartiallyChecked
+            item.setCheckState(0, states[item])
+
+
 def import_columns(tree):
     """把状态和处理固定在名称之外；长名称不会挤掉两列。"""
     tree.setHeaderHidden(False)
@@ -292,7 +310,7 @@ def file_change_lines(changes):
             for name, kind in changes.items() if kind == change]
 
 
-def asset_tree(names):
+def asset_tree(names, *, for_import=False):
     """逻辑名直接参与选择，目录节点联动子项，默认只展开顶层。"""
     tree = QTreeWidget()
     tree.setHeaderHidden(True)
@@ -304,7 +322,10 @@ def asset_tree(names):
             if prefix not in nodes:
                 node = QTreeWidgetItem(parent, [segment])
                 node.setToolTip(0, prefix)
-                node.setFlags(node.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsAutoTristate)
+                if for_import:
+                    node.setCheckState(0, Qt.CheckState.Unchecked)
+                else:
+                    node.setFlags(node.flags() | Qt.ItemFlag.ItemIsAutoTristate)
                 nodes[prefix] = node
             parent = nodes[prefix]
         leaf = parent
@@ -333,8 +354,9 @@ def selected_list(widget):
 class SettingsTree(QTreeWidget):
     """页面父项联动配置分组，键盘和鼠标使用同一勾选状态。"""
 
-    def __init__(self):
+    def __init__(self, *, for_import=False):
         super().__init__()
+        self.for_import = for_import
         self.setHeaderHidden(True)
         self.setAccessibleName(tr("Page Settings"))
         self.leaves = {}
@@ -342,7 +364,8 @@ class SettingsTree(QTreeWidget):
     def add_page(self, identity, label, groups, selected):
         parent = QTreeWidgetItem(self, [label])
         if groups:
-            parent.setFlags(parent.flags() | Qt.ItemFlag.ItemIsAutoTristate)
+            if not self.for_import:
+                parent.setFlags(parent.flags() | Qt.ItemFlag.ItemIsAutoTristate)
             parent.setCheckState(0, Qt.CheckState.Unchecked)
         for key, group in (groups or {None: None}).items():
             item = QTreeWidgetItem(parent, [group["names"][current_language()]]) if group else parent
@@ -353,11 +376,12 @@ class SettingsTree(QTreeWidget):
     def selected(self):
         return {key for key, item in self.leaves.items() if item.checkState(0) == Qt.CheckState.Checked}
 
-    def toggle_all(self, checked):
+    def toggle_all(self, checked, *, visible_only=False):
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
         self.blockSignals(True)
         for item in self.leaves.values():
-            item.setCheckState(0, state)
+            if not visible_only or not item.isHidden():
+                item.setCheckState(0, state)
         self.blockSignals(False)
 
     def current_key(self):
@@ -724,6 +748,7 @@ class ImportDialog(QDialog):
             self.change_counts[status] = badge
         qconfig.themeChangedFinished.connect(self.refresh_change_colors)
         self.changes_only = CheckBox(tr("Show changes only"))
+        self.changes_only.setChecked(True)
         self.changes_only.toggled.connect(self.filter_changes)
         overview.addWidget(self.changes_only)
         layout.addLayout(overview)
@@ -748,7 +773,7 @@ class ImportDialog(QDialog):
             button.clicked.connect(lambda _, action=action: self.asset_action(action))
             actions.addWidget(button)
         assets.addLayout(actions)
-        self.assets = asset_tree([obj["id"] for obj in self.by_kind["assets"]])
+        self.assets = asset_tree([obj["id"] for obj in self.by_kind["assets"]], for_import=True)
         import_columns(self.assets)
         self.asset_side = QVBoxLayout()
         self.asset_summary = notice(tr("Select an Asset to inspect conflicts."))
@@ -824,7 +849,7 @@ class ImportDialog(QDialog):
         settings = self.panel("page_settings")
         settings.addWidget(notice(tr("Page settings may contain private information. The matching page may not be installed; configuration compatibility is not verified.")))
         settings.addWidget(notice(tr("Select settings groups to import. Unselected groups keep their local values.")))
-        self.page_settings = SettingsTree()
+        self.page_settings = SettingsTree(for_import=True)
         import_columns(self.page_settings)
         side = QVBoxLayout()
         actions = QHBoxLayout()
@@ -840,7 +865,7 @@ class ImportDialog(QDialog):
         side.addWidget(self.settings_details, 1)
         side.addWidget(self.settings_actions)
         import_split(settings, self.page_settings, side)
-        self.page_settings.itemChanged.connect(self.choose_settings)
+        self.page_settings.itemChanged.connect(self.settings_changed)
         self.page_settings.currentItemChanged.connect(self.render_settings)
         self.error_box = notice("")
         layout.addWidget(self.error_box)
@@ -865,7 +890,9 @@ class ImportDialog(QDialog):
         self.tabs.setCurrentItem(first)
         self.visit(first)
         for tree in (*self.object_trees.values(), self.assets):
-            item = next((item for item in tree_items(tree) if item.data(0, Qt.ItemDataRole.UserRole) is not None), None)
+            item = next((item for item in tree_items(tree)
+                         if not item.isHidden() and item.data(0, Qt.ItemDataRole.UserRole) is not None
+                         and item.data(1, Qt.ItemDataRole.UserRole) != "Same content"), None)
             if item is not None:
                 tree.setCurrentItem(item)
         if self.histories.count():
@@ -911,11 +938,13 @@ class ImportDialog(QDialog):
         return next((obj for obj in self.by_kind[kind] if obj["number"] == number), None)
 
     def set_kind_selected(self, kind, checked):
+        visible_only = checked and self.changes_only.isChecked()
         if kind == "page_settings":
-            self.page_settings.toggle_all(checked)
+            self.page_settings.toggle_all(checked, visible_only=visible_only)
             self.choose_settings()
             return
-        numbers = {obj["number"] for obj in self.by_kind[kind]}
+        numbers = {obj["number"] for obj in self.by_kind[kind] if not visible_only
+                   or change_label(self.checks.get(obj["number"], {}), kind) != "Same content"}
         self.selected.update(numbers) if checked else self.selected.difference_update(numbers)
         self.sync_selection()
         self.render_workflow()
@@ -934,6 +963,16 @@ class ImportDialog(QDialog):
         self.selected.update(number for number, _ in self.page_settings.selected())
         self.update_state()
 
+    def settings_changed(self, item, column):
+        if column != 0:
+            return
+        with QSignalBlocker(self.page_settings):
+            for index in range(item.childCount()):
+                child = item.child(index)
+                if not child.isHidden():
+                    child.setCheckState(0, item.checkState(0))
+        self.choose_settings()
+
     def visit(self, kind):
         self.stack.setCurrentIndex(KINDS.index(kind))
         self.viewed.add(kind)
@@ -948,6 +987,10 @@ class ImportDialog(QDialog):
         try:
             old = self.checks
             self.checks = sharing_task(self, lambda: inspect_objects(self.manager, self.package), title="Import sharing package")
+            if not old:
+                self.selected.difference_update(obj["number"] for obj in self.package.objects
+                    if change_label(self.checks[obj["number"]], obj["kind"]) == "Same content")
+                self.sync_selection()
             for obj in self.package.objects:
                 number = obj["number"]
                 if old.get(number, {}).get("before") != self.checks[number].get("before"):
@@ -964,9 +1007,12 @@ class ImportDialog(QDialog):
                 check = self.checks[number]
                 name = check.get("names", {}).get(current_language(), obj["id"])
                 self.page_settings.add_page(number, name, check.get("groups"), selected)
-            self.page_settings.setCurrentItem(self.page_settings.leaves.get(focus, next(iter(self.page_settings.leaves.values()), None)))
             self.page_settings.blockSignals(False)
             self.choose_settings()
+            current = self.page_settings.leaves.get(focus)
+            if current is None or current.isHidden():
+                current = next((item for item in self.page_settings.leaves.values() if not item.isHidden()), None)
+            self.page_settings.setCurrentItem(current)
         except Exception as error:
             self.inspection_error = self.window_host.clean_details(str(error))
         self.render_workflow()
@@ -1027,10 +1073,18 @@ class ImportDialog(QDialog):
         row = self.histories.currentRow()
         self.history_details.setPlainText(self.object_text(self.by_kind["history"][row]) if row >= 0 else tr("No contents in this category."))
 
-    def asset_changed(self, item, _):
-        identity = item.data(0, Qt.ItemDataRole.UserRole)
-        if identity is not None:
-            self.choose(self.number("assets", identity), item.checkState(0) == Qt.CheckState.Checked)
+    def asset_changed(self, item, column):
+        if column != 0:
+            return
+        filtered = self.changes_only.isChecked()
+        identities = {entry.data(0, Qt.ItemDataRole.UserRole) for entry in subtree_items(item)
+                      if not filtered or entry.data(1, Qt.ItemDataRole.UserRole) != "Same content"}
+        numbers = {obj["number"] for obj in self.by_kind["assets"] if obj["id"] in identities}
+        if item.checkState(0) == Qt.CheckState.Checked:
+            self.selected.update(numbers)
+        else:
+            self.selected.difference_update(numbers)
+        self.update_state()
 
     def skill_action(self, action, *, current_only=False):
         current = self.current_object("skills")
@@ -1074,9 +1128,17 @@ class ImportDialog(QDialog):
                  settings_preview(change["config"], change["fields"], current=change["current"])]
         self.settings_details.setPlainText("\n".join(lines))
 
-    def asset_action(self, action, *, current_only=False):
+    def current_asset_identity(self):
+        """筛选时用作目录的同内容素材组不提供变更详情。"""
         item = self.assets.currentItem()
-        identity = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if item is None or item.isHidden() or (
+            self.changes_only.isChecked() and item.data(1, Qt.ItemDataRole.UserRole) == "Same content"
+        ):
+            return None
+        return item.data(0, Qt.ItemDataRole.UserRole)
+
+    def asset_action(self, action, *, current_only=False):
+        identity = self.current_asset_identity()
         self.asset_actions.update({obj["number"]: action for obj in self.by_kind["assets"]
                                    if (not current_only or obj["id"] == identity) and self.checks.get(obj["number"], {}).get("conflict")})
         self.render_asset()
@@ -1090,8 +1152,7 @@ class ImportDialog(QDialog):
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.deleteLater()
-        current = self.assets.currentItem()
-        identity = current.data(0, Qt.ItemDataRole.UserRole) if current and not current.isHidden() else None
+        identity = self.current_asset_identity()
         if identity != self.asset_displayed:
             self.asset_more.setChecked(False)
             self.asset_displayed = identity
@@ -1177,8 +1238,7 @@ class ImportDialog(QDialog):
             self.asset_summary.setText(self.window_host.clean_details(str(error)))
 
     def render_asset_summary(self):
-        item = self.assets.currentItem()
-        identity = item.data(0, Qt.ItemDataRole.UserRole) if item and not item.isHidden() else None
+        identity = self.current_asset_identity()
         obj = next((obj for obj in self.by_kind["assets"] if obj["id"] == identity), None)
         if obj is None:
             self.asset_summary.setText(tr("Select an Asset to inspect conflicts."))
@@ -1275,15 +1335,25 @@ class ImportDialog(QDialog):
 
         self.assets.blockSignals(True)
         asset_objects = {obj["id"]: obj for obj in self.by_kind["assets"]}
+        asset_states = {}
         for item in reversed(list(tree_items(self.assets))):
             identity = item.data(0, Qt.ItemDataRole.UserRole)
             if identity is not None:
                 obj = asset_objects[identity]
                 check = self.checks.get(obj["number"], {})
-                show_status(item, identity.rsplit("/", 1)[-1], identity, change_label(check, "assets"), self.object_action(obj, check))
+                status = change_label(check, "assets")
+                show_status(item, identity.rsplit("/", 1)[-1], identity, status, self.object_action(obj, check))
+                state = Qt.CheckState.Checked if obj["number"] in self.selected else Qt.CheckState.Unchecked
+                if not filtered or status != "Same content":
+                    asset_states[item] = state
+                else:
+                    item.setCheckState(0, state)
+                    item.setText(1, "")
+                    item.setText(2, "")
             has_visible_child = any(not item.child(index).isHidden() for index in range(item.childCount()))
             if has_visible_child or identity is None:
                 item.setHidden(filtered and not has_visible_child)
+        update_group_checks(self.assets, asset_states)
         self.assets.blockSignals(False)
         for kind, tree in self.object_trees.items():
             tree.blockSignals(True)
@@ -1299,6 +1369,7 @@ class ImportDialog(QDialog):
                 totals[status] += 1
         self.page_settings.blockSignals(True)
         selected_groups = self.page_settings.selected()
+        settings_states = {}
         for obj in self.by_kind["page_settings"]:
             number = obj["number"]
             check = self.checks.get(number, {})
@@ -1312,9 +1383,12 @@ class ImportDialog(QDialog):
                     "Not selected" if (number, key) not in selected_groups else "No import needed" if group["same"]
                     else "Will overwrite" if group["conflict"] else "Import")
                 show_status(item, name, full_name, change_label(group, "page_settings"), action)
+                if not item.isHidden():
+                    settings_states[item] = item.checkState(0)
                 if item.parent():
                     item.parent().setHidden(filtered and all(item.parent().child(index).isHidden()
                                                               for index in range(item.parent().childCount())))
+        update_group_checks(self.page_settings, settings_states)
         self.page_settings.blockSignals(False)
         for status, count in totals.items():
             self.change_counts[status].setText(f"{tr(status)}  {count}")
@@ -1433,12 +1507,6 @@ class ImportDialog(QDialog):
             if number not in self.selected:
                 item.setCheckState(0, Qt.CheckState.Unchecked)
         self.page_settings.blockSignals(False)
-        self.assets.blockSignals(True)
-        for item in tree_items(self.assets):
-            identity = item.data(0, Qt.ItemDataRole.UserRole)
-            if identity is not None:
-                item.setCheckState(0, Qt.CheckState.Checked if self.number("assets", identity) in self.selected else Qt.CheckState.Unchecked)
-        self.assets.blockSignals(False)
 
 
 def open_sharing(window, *, exporting, resource=None):

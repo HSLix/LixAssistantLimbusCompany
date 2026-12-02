@@ -207,6 +207,25 @@ def test_grouped_export_and_import_from_gui(window, tmp_path, monkeypatch):
             assert dialog.result_data["failed"] is None
             expected = {**local, "theme_packs": {"preferences": {"A Certain World": "default", "ASEA": "avoid", "New": "prefer"}}}
             assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == expected
+            reopened = ImportDialog(window, package)
+            try:
+                tree = reopened.page_settings
+                assert tree.leaves[0, "themes"].isHidden()
+                assert not tree.leaves[0, "star"].isHidden()
+                tree.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+                assert tree.selected() == {(0, "star")}
+                reopened.set_kind_selected("page_settings", False)
+                reopened.set_kind_selected("page_settings", True)
+                assert tree.selected() == {(0, "star")}
+                reopened.changes_only.setChecked(False)
+                tree.leaves[0, "themes"].setCheckState(0, Qt.CheckState.Checked)
+                reopened.changes_only.setChecked(True)
+                reopened.recheck()
+                assert tree.selected() == {(0, "themes"), (0, "star")}
+                reopened.set_kind_selected("page_settings", False)
+                assert not tree.selected()
+            finally:
+                reopened.close()
             checks = inspect_objects(window.host.manager, package)
             result = import_selected(window.host.manager, package, checks, {0}, asset_actions={}, reviewed={},
                                      settings_groups={0: {"star"}}, confirm_settings_overwrites=True)

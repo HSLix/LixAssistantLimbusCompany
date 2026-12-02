@@ -46,10 +46,14 @@ def test_minimal_page_loads_and_submits_empty_config(tmp_path, app):
 
 
 @pytest.fixture
-def owner(tmp_path, app, monkeypatch):
+def owner(tmp_path, app, monkeypatch, request):
     from lalc.developer import DeveloperHost
     root = tmp_path / "data"
     shutil.copytree(PAGES, root / "pages")
+    if getattr(request, "param", False):
+        from lalc.limbus_network import PAGE_FILENAME
+        page = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
+        shutil.copyfile(page, root / "pages" / PAGE_FILENAME)
     manager = ManifestManager(root)
     published = manager.publish(EXAMPLE / "manifest.json")
     assert published.ok, published.errors
@@ -68,6 +72,24 @@ def owner(tmp_path, app, monkeypatch):
             window.shutdown()
             window.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("owner", [True], indirect=True)
+def test_network_switch_is_on_dashboard_and_keeps_saved_permission(owner, monkeypatch):
+    from lalc.limbus_network import PAGE_ID, _enabled
+
+    user = owner.user
+    root = user.service.data_root
+    control = user.network_enabled
+    assert control.parentWidget().parentWidget().objectName() == "dashboard"
+    assert control.isChecked() and _enabled(root)
+    control.setChecked(False)
+    assert not _enabled(root)
+    monkeypatch.setattr(user.network_page.widget, "submit", lambda: {"enabled": True})
+    user.submit_pages()
+    assert UserSettings(root).value["pages"][PAGE_ID] == {"enabled": False}
+    control.setChecked(True)
+    assert _enabled(root)
 
 
 def test_installed_page_follows_theme_without_replacing_widgets_or_values(owner):
