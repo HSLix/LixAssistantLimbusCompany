@@ -30,7 +30,6 @@ def asset_name(value: str) -> str:
     for part in value.split("/"):
         if (not part or len(part.encode("utf-8", errors="surrogatepass")) > 255
                 or unicodedata.normalize("NFC", part) != part
-                or not (part[0].isalpha() or part[0] == "_")
                 or any(not (char.isalnum() or char in "_-" or unicodedata.category(char).startswith("M"))
                        for char in part)
                 or PureWindowsPath(part).is_reserved()):

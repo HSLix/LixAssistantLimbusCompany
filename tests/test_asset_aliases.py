@@ -69,7 +69,11 @@ def test_merge_moves_references_and_preferences(tmp_path):
         "preferences": {OTHER: "consume"}}
 
 
-def test_sharing_alias_without_target_and_import_in_dependency_order(tmp_path, monkeypatch):
+@pytest.mark.parametrize("gift, alias", [
+    (GIFT, ALIAS),
+    ("mirror/gift/123/-ashes", "mirror/gift/_names/zh_CN/\u0301灰烬"),
+])
+def test_sharing_alias_without_target_and_import_in_dependency_order(tmp_path, monkeypatch, gift, alias):
     import lalc.sharing as sharing
 
     source = tmp_path / "source"
@@ -78,20 +82,22 @@ def test_sharing_alias_without_target_and_import_in_dependency_order(tmp_path, m
     for path in (source, destination, stages):
         path.mkdir()
     monkeypatch.setattr(sharing, "staging_root", lambda: stages)
-    save(AssetLibrary(source), GIFT, ALIAS)
+    digest = save(AssetLibrary(source), gift, alias)["sha256"]
     package_path = tmp_path / "sharing.zip"
-    save_package(build_export(ManifestManager(source), {"assets": [ALIAS, GIFT]}), package_path)
+    save_package(build_export(ManifestManager(source), {"assets": [alias, gift]}), package_path)
     manager = ManifestManager(destination)
     package = SharingPackage(package_path, destination)
     try:
         checks = inspect_objects(manager, package)
-        assert checks[0]["asset_target"] == GIFT
+        assert checks[0]["asset_target"] == gift
         with pytest.raises(ValueError, match="引用素材为空"):
             import_selected(manager, package, checks, {0}, asset_actions={}, reviewed={})
-        assert not AssetLibrary(destination).directory(ALIAS).exists()
+        assert not AssetLibrary(destination).directory(alias).exists()
         outcome = import_selected(manager, package, checks, {0, 1}, asset_actions={}, reviewed={})
         assert outcome["failed"] is None, outcome
-        assert AssetLibrary(destination).resolve_name(ALIAS) == GIFT
+        library = AssetLibrary(destination)
+        assert library.resolve_name(alias) == gift
+        assert library.group_image_hashes("mirror/gift") == {gift: [digest]}
     finally:
         package.close()
 

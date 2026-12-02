@@ -20,7 +20,7 @@ LALC 可以在 Windows 上按预先编写的工作流操作《边狱公司》。
 0. 游戏语言调整为英文（English）或[零协会的汉化中文](https://github.com/LocalizeLimbusCompany/LocalizeLimbusCompany)，两者的适配程度不一定相同，英文会优先适配（方便起变量名）；
 1. 罪人的编队和顺序设置，以及倾向的流派；
 2. 镜牢配置的编队；
-3. （可选）Agent 的 api key，然后打开启用 Agent，将会在工作流实在无法推进时让 Agent 介入修复工作流；
+3. （可选）Agent 的 api key，然后打开启用 Agent，将会在工作流实在无法推进时让 Agent 介入修复工作流到能继续的程度；
 
 ## 更新程序
 
