@@ -63,7 +63,7 @@ def test_invalid_language_file_is_preserved(tmp_path, value):
     assert path.read_bytes() == before
 
 
-def test_selection_is_saved_during_activity_but_does_not_retranslate_or_allow_reload(owner, app):
+def test_activity_blocks_language_selection_and_reload(owner):
     user = owner.user
     game_language = owner.service.game_language
     developer = owner.open_window(True)
@@ -73,13 +73,17 @@ def test_selection_is_saved_during_activity_but_does_not_retranslate_or_allow_re
     assert not hasattr(developer, "language_choice")
     before = user.start_button.text()
     with owner.service.activity("Agent"):
-        user.language_choice.setCurrentIndex(user.language_choice.findData("en_US"))
-        assert load_language(owner.service.data_root) == "en_US"
-        assert current_language() == "zh_CN"
         owner.bridge.flush()
+        assert not user.language_choice.isEnabled()
         assert not user.reload_button.isEnabled()
+        with pytest.raises(ValueError, match="不能切换"):
+            owner.switch_language("en_US")
         with pytest.raises(ValueError, match="不能重载"):
             owner.request_reload()
+    owner.bridge.flush()
+    assert user.language_choice.isEnabled()
+    assert load_language(owner.service.data_root) == "system"
+    assert current_language() == "zh_CN"
     dialog = ErrorDialog("原始错误 mixed", "原文 traceback")
     assert dialog.details_button.text() == "展开错误详情"
     assert dialog.details.toPlainText() == "原文 traceback"
@@ -87,12 +91,132 @@ def test_selection_is_saved_during_activity_but_does_not_retranslate_or_allow_re
     user.close()
     reopened = owner.open_window()
     assert reopened.start_button.text() == before
-    assert reopened.language_choice.currentData() == "en_US"
+    assert reopened.language_choice.currentData() == "system"
     assert owner.service.game_language == game_language
     developer.close()
     new_developer = owner.open_window(True)
     assert new_developer.repair_page.new_button.text() == "新建聊天"
     assert reopened.business_pages[0].context.language == "zh_CN"
+
+
+def test_switch_language_rebuilds_windows_from_loaded_pages_and_restores_chat(owner, app):
+    from lalc.chat_attachments import draft_attachments
+    from lalc.developer_session import DeveloperSession
+
+    old_user = owner.user
+    old_user.switchTo(old_user.general_settings)
+    old_user.steam_directory.setText("unsaved Steam directory")
+    developer = owner.open_window(True)
+    workbench = developer.repair_page
+    source = owner.service.status["default_manifest_id"]
+    session = DeveloperSession.create(owner.service, source, entry="gui")
+    session.conversation(load_history=False)
+    workbench.activate_session(session)
+    developer.switchTo(workbench)
+    workbench.message.setPlainText("继续检查这个页面")
+    workbench.images = draft_attachments([owner.service.data_root / "screen.png"], [])
+    workbench.manifest_references = [source]
+    old_page = next(page for page in old_user.business_pages if page.tasks)
+    old_page.widget.message.setText("unsaved page setting")
+    (owner.service.data_root / "pages" / "loop.py").write_text("raise AssertionError('reimported')", encoding="utf-8")
+    game_language = owner.service.game_language
+    old_user.language_choice.setCurrentIndex(old_user.language_choice.findData("en_US"))
+
+    assert owner.user is not old_user and owner.developer is not developer
+    assert owner.lifecycle.restart is None and owner.service.game_language == game_language
+    assert current_language() == load_language(owner.service.data_root) == "en_US"
+    assert owner.user.start_button.text() == "Start Plan"
+    assert owner.user.pages.currentWidget() is owner.user.general_settings
+    assert owner.user.steam_directory.text() == "unsaved Steam directory"
+    new_page = next(page for page in owner.user.business_pages if page.tasks)
+    assert new_page.context.language == "en_US"
+    assert new_page.widget.message.text() == "unsaved page setting"
+    restored = owner.developer.repair_page
+    assert owner.developer.pages.currentWidget() is restored
+    assert restored.new_button.text() == "New Chat"
+    assert restored.session is session
+    assert restored.message.toPlainText() == "继续检查这个页面"
+    assert restored.images == workbench.images and restored.manifest_references == [source]
+    app.processEvents()
+    owner.user.language_choice.setCurrentIndex(owner.user.language_choice.findData("zh_CN"))
+    assert owner.user.start_button.text() == "开始运行"
+    assert owner.developer.repair_page.message.toPlainText() == "继续检查这个页面"
+
+
+def test_page_validation_failure_keeps_original_windows_and_choice(owner, monkeypatch):
+    original = owner.user
+    page = next(page for page in original.business_pages if page.tasks)
+    page.widget.message.clear()
+    reports = []
+    monkeypatch.setattr(ErrorDialog, "open", lambda dialog: reports.append(dialog.details.toPlainText()))
+
+    original.language_choice.setCurrentIndex(original.language_choice.findData("en_US"))
+
+    assert owner.user is original and page.widget.message.text() == ""
+    assert original.language_choice.currentData() == load_language(owner.service.data_root) == "system"
+    assert current_language() == "zh_CN"
+    assert len(reports) == 1 and page.page_id in reports[0] and "消息不能为空" in reports[0]
+
+
+def test_mcp_stays_ready_and_callbacks_move_to_rebuilt_window(owner, monkeypatch):
+    owner.open_window(True)
+    remote = owner.service.remote_mcp
+    remote.transport, remote.enabled, remote.authorized = "stdio", True, True
+    try:
+        page = owner.user.business_pages[0]
+        recreate = page.recreate
+
+        def recreate_while_client_attempts_to_acquire(**kwargs):
+            with pytest.raises(ValueError, match="执行环境正忙"):
+                remote.acquire("client")
+            return recreate(**kwargs)
+
+        monkeypatch.setattr(page, "recreate", recreate_while_client_attempts_to_acquire)
+        old_callback = remote.on_feedback
+        owner.switch_language("en_US")
+        assert remote.transport == "stdio" and remote.enabled and remote.authorized
+        assert remote.on_feedback != old_callback
+        assert remote.on_feedback == owner.developer.remote_mcp_page.feedback_requested.emit
+        remote.owner = {"id": "client", "label": "client"}
+        owner.render_state(owner.service.status)
+        assert not owner.user.language_choice.isEnabled()
+        with pytest.raises(ValueError, match="busy"):
+            owner.switch_language("zh_CN")
+        assert owner.user.close()
+        assert not owner.open_window().language_choice.isEnabled()
+    finally:
+        remote.owner, remote.transport, remote.enabled, remote.authorized = None, None, False, False
+
+
+def test_switch_language_does_not_apply_pending_page_settings(owner):
+    previous_page = next(page for page in owner.user.business_pages if page.tasks)
+    initial = previous_page.widget.message.text()
+    UserSettings(owner.service.data_root).save("pages", previous_page.page_id, {"message": "imported"})
+    owner.service.invalidate_page_settings(previous_page.page_id)
+    assert not previous_page.context.requires_reload
+
+    owner.switch_language("en_US")
+
+    page = next(page for page in owner.user.business_pages if page.tasks)
+    assert page.context.language == "en_US" and page.context.requires_reload
+    assert page.widget.message.text() == initial
+    assert UserSettings(owner.service.data_root).value["pages"][page.page_id] == {"message": "imported"}
+
+
+def test_page_reusing_original_widget_aborts_language_switch(owner, monkeypatch):
+    user = owner.user
+    initial_pages = owner.page_state
+    page = user.business_pages[-1]
+    parent = page.widget.parent()
+    monkeypatch.setattr(page, "recreate", lambda **kwargs: page)
+    with pytest.raises(ValueError, match="existing widget"):
+        owner.switch_language("en_US")
+
+    assert owner.user is user and owner.page_state is initial_pages and user.isVisible()
+    assert page.widget.parent() is parent
+    assert current_language() == "zh_CN" and tr("General Settings") == "通用设置"
+    assert load_language(owner.service.data_root) == "system"
+    assert not owner.service.status["activity"]
 
 
 @pytest.mark.parametrize("language", ["zh_CN", "en_US"])
@@ -140,7 +264,12 @@ def test_save_failure_restores_language_control(owner, monkeypatch):
     def fail(*args):
         raise OSError("language disk failure")
     monkeypatch.setattr(i18n, "atomic_write_json", fail)
+    old_user, old_developer = owner.user, owner.open_window(True)
+    feedback = owner.service.remote_mcp.on_feedback
     owner.user.language_choice.setCurrentIndex(owner.user.language_choice.findData("en_US"))
+    assert owner.user is old_user and owner.developer is old_developer
+    assert owner.service.remote_mcp.on_feedback == feedback
+    assert current_language() == "zh_CN" and tr("General Settings") == "通用设置"
     assert owner.user.language_choice.currentData() == "system"
     assert load_language(owner.service.data_root) == "system"
     assert len(errors) == 1 and "language disk failure" in errors[0]

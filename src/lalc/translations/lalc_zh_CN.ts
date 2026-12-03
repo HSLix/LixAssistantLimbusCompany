@@ -849,8 +849,12 @@ Log: {1}</source>
     </message>
     <message>
       <location filename="../gui.py" line="534" />
-      <source>Language changes take effect after reloading the entire application.</source>
-      <translation>语言更改将在重新加载整个应用后生效。</translation>
+      <source>Cannot change the interface language while the application is busy.</source>
+      <translation>应用忙碌时不能切换界面语言。</translation>
+    </message>
+    <message>
+      <source>Page {0} ({1}) returned an existing widget.</source>
+      <translation>页面 {0}（{1}）返回了已存在的控件。</translation>
     </message>
     <message>
       <location filename="../developer_gui.py" line="666" />

@@ -1,5 +1,6 @@
-"""GUI 语言的独立保存、启动解析与 Qt 翻译资源；不改变游戏语言。"""
+"""GUI 语言的独立保存、解析与 Qt 翻译资源；不改变游戏语言。"""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def load_language(data_root: Path) -> str:
 
 
 def save_language(data_root: Path, language: str) -> None:
-    """只保存下次启动的选择，不替换当前进程的翻译器。"""
+    """独立保存 GUI 语言选择。"""
     if language not in LANGUAGES:
         raise ValueError("Invalid GUI language selection.")
     atomic_write_json(data_root / "gui-settings.json", {"language": language})
@@ -39,32 +40,50 @@ def resolve_language(selection: str, system: QLocale | None = None) -> str:
 
 
 def install_translations(app, language: str) -> None:
-    """在创建控件前安装并持有三类翻译器；生产路径每个应用仅安装一次。"""
+    """安装并持有三类翻译器。"""
+    with change_translations(app, language):
+        pass
+
+
+@contextmanager
+def change_translations(app, language: str):
+    """暂时安装新翻译器；失败时恢复已载入的旧翻译器。"""
     if language not in LANGUAGES[1:]:
-        raise ValueError("GUI startup language must be resolved.")
+        raise ValueError("GUI language must be resolved.")
     prepared = []
     if language == "zh_CN":
-        qt = QTranslator(app)
+        qt = QTranslator()
         if not qt.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
             raise RuntimeError("Qt Chinese translations are unavailable.")
-        fluent = FluentTranslator(QLocale(language), app)
-        own = QTranslator(app)
+        fluent = FluentTranslator(QLocale(language))
+        own = QTranslator()
         if not own.load(str(Path(__file__).with_name("translations") / "lalc_zh_CN.qm")):
             raise RuntimeError("LALC Chinese translations are unavailable.")
         if fluent.isEmpty():
             raise RuntimeError("Fluent Chinese translations are unavailable.")
         prepared = [qt, fluent, own]
-    for translator in getattr(app, "_lalc_translators", []):
+    previous = getattr(app, "_lalc_translators", [])
+    previous_language = current_language()
+    for translator in previous:
         app.removeTranslator(translator)
-        translator.deleteLater()
     for translator in prepared:
         app.installTranslator(translator)
     app._lalc_translators = prepared
     app._lalc_language = language
+    try:
+        yield
+    except BaseException:
+        for translator in prepared:
+            app.removeTranslator(translator)
+        for translator in previous:
+            app.installTranslator(translator)
+        app._lalc_translators = previous
+        app._lalc_language = previous_language
+        raise
 
 
 def current_language() -> str:
-    """返回本进程已生效语言，不读取待重启的持久化选择。"""
+    """返回本进程已安装的 GUI 语言。"""
     return getattr(QCoreApplication.instance(), "_lalc_language", "en_US")
 
 
