@@ -55,13 +55,17 @@ def test_control_toggle_confirms_before_start_and_revokes_on_close(gui, monkeypa
     page.toggle.click()
     wait_jobs(app, window)
     assert starts == [remote] and remote.enabled and remote.authorized
-    assert page.toggle.text() == tr('Disable MCP control')
+    assert page.toggle.text() == tr('Disable remote HTTP')
+    assert not page.stdio_toggle.isEnabled()
+    assert remote.saved_transport == "http"
     remote.acquire()
 
     page.toggle.click()
     wait_jobs(app, window)
     assert server.should_exit and not remote.enabled and not remote.authorized and remote.owner is None
-    assert page.toggle.text() == tr('Enable MCP control')
+    assert page.toggle.text() == tr('Enable remote HTTP')
+    assert page.stdio_toggle.isEnabled()
+    assert remote.saved_transport == "off"
 
 
 def test_separate_page_and_readonly_lab_exception(gui):

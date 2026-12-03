@@ -38,8 +38,11 @@ class RemoteMcpPage(QWidget):
         layout.addWidget(self.state)
         row = QHBoxLayout()
         self.toggle = PushButton(tr("Enable MCP control"))
-        self.toggle.clicked.connect(self.toggle_control)
+        self.toggle.clicked.connect(lambda: self.toggle_control("http"))
+        self.stdio_toggle = PushButton(tr("Enable local stdio"))
+        self.stdio_toggle.clicked.connect(lambda: self.toggle_control("stdio"))
         row.addWidget(self.toggle)
+        row.addWidget(self.stdio_toggle)
         row.addStretch()
         layout.addLayout(row)
         layout.addWidget(SubtitleLabel(tr("Connection")))
@@ -103,18 +106,25 @@ class RemoteMcpPage(QWidget):
         super().showEvent(event)
         self.refresh_sources()
 
-    def toggle_control(self):
-        """开启须本地确认，关闭沿用撤权和后台收尾。"""
-        if self.remote.enabled:
-            self.host_window.launch(self.remote.close)
+    def restore_control(self):
+        """面板装好审批回调后，恢复上一次已确认的接入方式。"""
+        transport = self.remote.saved_transport
+        if transport != "off":
+            self.host_window.launch(lambda: self.remote.open(transport))
+
+    def toggle_control(self, transport):
+        """开启即授权该入口，关闭或切换前须完整收尾。"""
+        if self.remote.saved_transport == transport or self.remote.transport == transport:
+            self.host_window.launch(lambda: self.remote.set_transport("off"))
             return
-        message = tr("Enable MCP control until you turn it off or exit LALC? An authorized client can publish and execute Python with this Windows user's permissions.")
+        message = tr("Enable MCP control and restore this setting when LALC restarts? An authorized client can publish and run Python with this Windows user's permissions.")
         if QMessageBox.question(self, tr("Enable MCP control"), message) != QMessageBox.StandardButton.Yes:
             return
         port, url = self.port.value(), self.url.text().strip()
         def start():
-            self.remote.configure(port, url)
-            self.remote.open()
+            if transport == "http":
+                self.remote.configure(port, url)
+            self.remote.set_transport(transport)
         self.host_window.launch(start)
 
     def reset_token(self):
@@ -214,8 +224,12 @@ class RemoteMcpPage(QWidget):
             self.refresh_sources()
             self.publish_revision = revision
         busy = bool(self.host_window.jobs) or bool(state.get("activity")) or state["phase"] == "running"
-        self.toggle.setText(tr("Disable MCP control") if snapshot["enabled"] else tr("Enable MCP control"))
-        self.toggle.setEnabled(not self.host_window.jobs and not snapshot["revoking"])
+        selected = self.remote.transport or self.remote.saved_transport
+        available = not self.host_window.jobs and not snapshot["revoking"]
+        self.toggle.setText(tr("Disable remote HTTP") if selected == "http" else tr("Enable remote HTTP"))
+        self.stdio_toggle.setText(tr("Disable local stdio") if selected == "stdio" else tr("Enable local stdio"))
+        self.toggle.setEnabled(available and selected in {"off", "http"})
+        self.stdio_toggle.setEnabled(available and selected in {"off", "stdio"})
         for control in (self.port, self.url, self.save):
             control.setEnabled(not snapshot["enabled"] and not owner and not self.host_window.jobs)
         self.token.setEnabled(not self.host_window.jobs)

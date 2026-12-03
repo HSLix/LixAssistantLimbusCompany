@@ -35,6 +35,9 @@ HTTP_CLIENTS = frozenset({"codex", "claude-code", "cursor", "vscode", "generic-h
 
 def default_stdio_command():
     """本地客户端 spawn 命令；复用当前解释器，避免 Windows PATH 里的 python 不对。"""
+    if getattr(sys, "frozen", False):
+        from pathlib import Path
+        return [str(Path(sys.executable).with_name("LALC-console.exe")), "--mcp-stdio"]
     return [sys.executable, "-m", "lalc.mcp_stdio"]
 
 
