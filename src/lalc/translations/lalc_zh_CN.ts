@@ -2697,7 +2697,11 @@ Original pixel region: {2}</source>
     <message><source>On</source><translation>开启</translation></message>
     <message><source>Persistent MCP workbench</source><translation>持久 MCP 工作台</translation></message>
     <message><source>Recent remote operations</source><translation>近期远程操作</translation></message>
-    <message><source>Enable MCP control until you turn it off or exit LALC? An authorized client can publish and execute Python with this Windows user's permissions.</source><translation>启用 MCP 控制，直到手动关闭或退出 LALC？获准控制的客户端可发布 Python 代码，并以当前 Windows 用户权限执行。</translation></message>
+    <message><source>Enable MCP control and restore this setting when LALC restarts? An authorized client can publish and run Python with this Windows user's permissions.</source><translation>启用 MCP 控制，并在重启 LALC 后恢复此设置？获准控制的客户端可发布 Python 代码，并以当前 Windows 用户权限执行。</translation></message>
+    <message><source>Enable remote HTTP</source><translation>开启远程 HTTP</translation></message>
+    <message><source>Disable remote HTTP</source><translation>关闭远程 HTTP</translation></message>
+    <message><source>Enable local stdio</source><translation>开启本机 stdio</translation></message>
+    <message><source>Disable local stdio</source><translation>关闭本机 stdio</translation></message>
     <message><source>Replace MCP Candidate</source><translation>替换 MCP Candidate</translation></message>
     <message><source>Replace the unpublished Candidate and its baseline? Page drafts, published versions, Assets and operation history are retained.</source><translation>替换未发布的 Candidate 及比较基线？页面草稿、已发布版本、识别素材 和操作记录保留。</translation></message>
     <message><source>Reset connection token</source><translation>重置连接令牌</translation></message>

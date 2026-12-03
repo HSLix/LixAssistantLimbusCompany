@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from .remote_mcp import MCP_TOOLS, READ_TOOLS, RemoteWorkbench
 from .repair_tools import RepairTools
 
-INSTRUCTIONS = """LALC Windows remote development workbench. Ask the local user to enable MCP control, then start with mcp_status.
+INSTRUCTIONS = """LALC Windows development workbench. Ask the local user to enable the selected MCP transport in the Developer GUI, then start with mcp_status.
 Acquire once with mcp_acquire and retain control_token privately for subsequent tools and reconnection. Another chat must not take over.
 Read list_skills and relevant Skill files (read scope=skills) before development; action_contracts is authoritative for APIs.
 Tool input schemas follow the service method signatures: an annotated parameter decides its own type.
@@ -171,7 +171,7 @@ def make_app(remote):
             return types.CallToolResult(content=[types.TextContent(type="text", text=str(redact(str(error))))], is_error=True)
 
     server = Server("LALC", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
-    external = urlsplit(remote.config["url"])
+    external = urlsplit(remote.config["url"] if remote.transport != "stdio" else "")
     hosts = ["127.0.0.1:*", "localhost:*"]
     origins = [f"http://127.0.0.1:{remote.config['port']}"]
     if external.hostname:
@@ -205,8 +205,8 @@ def start_server(remote):
     import uvicorn
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        sock.bind(("127.0.0.1", remote.config["port"]))
-        config = uvicorn.Config(make_app(remote), host="127.0.0.1", port=remote.config["port"],
+        sock.bind(("127.0.0.1", 0 if remote.transport == "stdio" else remote.config["port"]))
+        config = uvicorn.Config(make_app(remote), host="127.0.0.1", port=sock.getsockname()[1],
                                 log_level="warning", access_log=False, lifespan="on")
         server = uvicorn.Server(config)
         def run():

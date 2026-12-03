@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import hashlib
+import json
 from pathlib import Path
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -40,7 +41,7 @@ class GuiInstance:
                 QThread.msleep(50)
             raise RuntimeError("已有 LALC 实例未响应，请检查其启动或退出状态。")
 
-    def listen(self, open_window):
+    def listen(self, open_window, stdio_endpoint=None):
         """只有启动锁拥有者可清理旧通道并接受窗口唤起请求。"""
         self.server = QLocalServer()
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
@@ -63,6 +64,9 @@ class GuiInstance:
                             socket.write(b"rejected\n")
                         else:
                             socket.write(b"ok\n")
+                        socket.flush()
+                    elif command == b"mcp-stdio\n" and stdio_endpoint is not None:
+                        socket.write(json.dumps(stdio_endpoint()).encode() + b"\n")
                         socket.flush()
                     socket.disconnectFromServer()
                 socket.readyRead.connect(read)

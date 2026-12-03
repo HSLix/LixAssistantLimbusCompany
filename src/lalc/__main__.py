@@ -322,6 +322,10 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--mcp-stdio"]:
+        from .mcp_stdio import main as stdio_main
+
+        return stdio_main()
     if len(args) == 6 and args[0] == "--page-render-worker":
         from .page_render import render_worker
 

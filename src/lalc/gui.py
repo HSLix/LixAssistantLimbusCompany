@@ -369,7 +369,8 @@ class MainWindow(FluentWindow):
     def closeEvent(self, event):
         """退出等待取消、输入释放、日志和子进程清理，期间保持事件循环。"""
         remote = getattr(self.service, "_remote_mcp", None)
-        active = bool(self.jobs) or (self.owns_run and self.service.status["phase"] == "running") or bool(remote and remote.active)
+        owns_run = self.owns_run or bool(remote and remote.owner)
+        active = bool(self.jobs) or (owns_run and self.service.status["phase"] == "running") or bool(remote and remote.active)
         if active:
             event.ignore()
             if not self.closing:
@@ -396,7 +397,8 @@ class MainWindow(FluentWindow):
 
     def _finish_close(self):
         remote = getattr(self.service, "_remote_mcp", None)
-        if not self.jobs and not (remote and remote.active) and (not self.owns_run or self.service._thread is None or not self.service._thread.is_alive()):
+        owns_run = self.owns_run or bool(remote and remote.owner)
+        if not self.jobs and not (remote and remote.active) and (not owns_run or self.service._thread is None or not self.service._thread.is_alive()):
             self.close()
 
     def shutdown(self):
@@ -1637,6 +1639,8 @@ class GuiCoordinator:
             window = MainWindow(self.service, self.lifecycle, host=self.host, coordinator=self) if developer else UserWindow(
                 self.service, self.lifecycle, host=self.host, coordinator=self)
             setattr(self, name, window)
+            if developer:
+                QTimer.singleShot(0, window, window.remote_mcp_page.restore_control)
             if not developer and self.initialize_user_window:
                 QTimer.singleShot(0, window, window.check_framework_releases)
                 if not self.resource_prompted:
@@ -1720,6 +1724,8 @@ class GuiCoordinator:
                 page.widget.setParent(None)
             self.user = None
         elif window is self.developer:
+            if self.service.remote_mcp.transport is not None:
+                self.service.remote_mcp.close()
             self.service.remote_mcp.on_feedback = None
             self.service.remote_mcp.on_page_preview = None
             self.developer = None
@@ -1764,7 +1770,11 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
                     raise error
                 window._interact(fail)
             raise
-    instance.listen(open_requested)
+    def stdio_endpoint():
+        remote = getattr(service, "_remote_mcp", None)
+        return remote.stdio_endpoint() if remote is not None else None
+
+    instance.listen(open_requested, stdio_endpoint)
     app.setQuitOnLastWindowClosed(False)
     bridge.fatal.connect(lambda details: (coordinator.user or coordinator.developer).fatal_error(details)
                          if coordinator.user or coordinator.developer else lifecycle.present_fatal(details))
@@ -1785,7 +1795,11 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
     try:
         if ready is not None:
             QTimer.singleShot(0, ready)
-        for name in restore or (("developer" if developer else "user"),):
+        windows = restore or (("developer" if developer else "user"),)
+        if ("developer" not in windows and (service.data_root / "remote-mcp" / "config.json").is_file()
+                and service.remote_mcp.saved_transport != "off"):
+            windows = (*windows, "developer")
+        for name in windows:
             coordinator.open_window(name == "developer")
         return app.exec()
     finally:

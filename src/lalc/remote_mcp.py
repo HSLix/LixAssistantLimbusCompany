@@ -72,6 +72,8 @@ class RemoteWorkbench:
         self.owner = None
         self.authorized = False
         self.enabled = False
+        self.transport = None
+        self._stdio_token = None
         self.game_lock = None
         self.control_lock = None
         self.control_hash = None
@@ -175,9 +177,42 @@ class RemoteWorkbench:
             atomic_write_json(self.config_path, value)
             self.config = value
 
+    @property
+    def saved_transport(self):
+        """旧版的配置没有接入方式，首次升级仍从关闭状态开始。"""
+        return self.config.get("transport", "off")
+
+    def _save_transport(self, transport):
+        with self.service._condition:
+            value = {**self.config, "transport": transport}
+            atomic_write_json(self.config_path, value)
+            self.config = value
+
+    def set_transport(self, transport):
+        """持久化本地用户显式选择。应用退出只清理服务，不改变选择。"""
+        if transport == "off":
+            self._save_transport(transport)
+            self.close()
+            return
+        self.open(transport)
+        try:
+            self._save_transport(transport)
+        except OSError:
+            self.close()
+            raise
+
+    def stdio_endpoint(self):
+        """仅供现有 GUI 的同用户本地通道领取本次监听的临时凭据。"""
+        with self.service._condition:
+            if self.enabled and self.transport == "stdio" and self._stdio_token:
+                return {"port": self._server.config.port, "token": self._stdio_token}
+        return None
+
     def reset_token(self):
-        """先关闭控制，再轮换令牌；明文仅返回一次。"""
-        if self.enabled or self._server_thread is not None:
+        """轮换远程 HTTP 令牌并撤销该入口；本机 stdio 使用独立凭据。"""
+        if self.transport == "http" or self.saved_transport == "http":
+            self.set_transport("off")
+        elif self.enabled and self.transport is None:
             self.close()
         token = secrets.token_urlsafe(32)
         with self.service._condition:
@@ -187,9 +222,14 @@ class RemoteWorkbench:
         return token
 
     def authenticate(self, token):
+        if not self.enabled or not isinstance(token, str):
+            return False
+        actual = hashlib.sha256(token.encode()).hexdigest()
+        if self.transport == "stdio":
+            local_token = self._stdio_token
+            return bool(local_token and hmac.compare_digest(actual, hashlib.sha256(local_token.encode()).hexdigest()))
         expected = self.config.get("token_hash", "")
-        return bool(self.enabled and isinstance(token, str) and expected and
-                    hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), expected))
+        return bool(expected and hmac.compare_digest(actual, expected))
 
     def initialize(self, manifest_id=None, *, replace=False):
         """本地按明确版本事务替换 Candidate；保留独立页面草稿、审计和操作结果。"""
@@ -666,25 +706,27 @@ class RemoteWorkbench:
             self.service.stop()
             return {"stop_requested": True, "run_id": run_id}
 
-    def open(self):
-        """本地确认后启动回环 HTTP，并在监听成功时允许申请控制。"""
+    def open(self, transport="http"):
+        """只启动一个入口；本地 stdio 使用独立随机回环端口及临时令牌。"""
+        if transport not in {"http", "stdio"}:
+            raise ValueError("无效的 MCP 接入方式。")
         with self.service._condition:
-            if self.enabled:
-                return
-            if not self.config.get("token_hash"):
+            if self.transport is not None or self.enabled or self._revoking:
+                raise ValueError("请先关闭当前 MCP 服务并等待清理结束。")
+            if transport == "http" and not self.config.get("token_hash"):
                 raise ValueError("请先生成连接令牌。")
-            if self._revoking:
-                raise ValueError("停止清理尚未结束。")
+            self.transport = transport
+            self._stdio_token = secrets.token_urlsafe(32) if transport == "stdio" else None
         from .mcp_server import start_server
-        server, thread = start_server(self)
         try:
+            server, thread = start_server(self)
             with self.service._condition:
                 self._server, self._server_thread = server, thread
                 if not thread.is_alive():
                     raise RuntimeError("MCP 服务已退出。")
                 self.enabled = True
                 self.authorized = True
-                self.audit("service_opened", authorized=True)
+                self.audit("service_opened", authorized=True, transport=transport)
         except BaseException:
             self.close()
             raise
@@ -709,7 +751,10 @@ class RemoteWorkbench:
             self._server.should_exit = True
         if self._server_thread and self._server_thread is not threading.current_thread():
             self._server_thread.join()
-        self._server = self._server_thread = None
+        with self.service._condition:
+            self._server = self._server_thread = None
+            self.transport = None
+            self._stdio_token = None
         try:
             self.audit("service_closed")
         except OSError as error:
