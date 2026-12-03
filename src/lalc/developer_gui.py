@@ -1880,6 +1880,19 @@ class RepairPage(QWidget):
             self.reload_history()
         self.render(bool(self.window.jobs))
 
+    def restore_language_switch_draft(self, previous):
+        """接回同一会话和未发送的内容；新对话保留模式与来源选择。"""
+        if previous.session is not None:
+            self.activate_session(previous.session)
+        else:
+            self.mode.setCurrentItem(previous.mode.currentRouteKey())
+            self.baseline.setCurrentIndex(self.baseline.findData(previous.baseline.currentData()))
+        self.images = previous.images.copy()
+        self.manifest_references = previous.manifest_references.copy()
+        self.update_attachment_notice()
+        self.message.setPlainText(previous.message.toPlainText())
+        self.message.moveCursor(QTextCursor.MoveOperation.End)
+
     def show_published_manifest(self, identity):
         """显示本会话最近成功发布的版本；无记录时明确留空。"""
         text = tr('Published Manifest: {0}').format(identity) if identity else tr('No publish manifest yet')

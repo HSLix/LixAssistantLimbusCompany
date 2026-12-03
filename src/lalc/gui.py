@@ -346,6 +346,8 @@ class MainWindow(FluentWindow):
         def finished():
             self.jobs.remove(job)
             self.render_state(self.service.status)
+            if isinstance(self.coordinator, GuiCoordinator):
+                self.coordinator.refresh_language_choice()
             if "error" in outcome:
                 if not isinstance(outcome["error"], asyncio.CancelledError):
                     def fail():
@@ -357,6 +359,8 @@ class MainWindow(FluentWindow):
         job.finished.connect(finished)
         self.jobs.append(job)
         self.render_state(self.service.status)
+        if isinstance(self.coordinator, GuiCoordinator):
+            self.coordinator.refresh_language_choice()
         job.start()
 
     def cancel_operation(self):
@@ -624,6 +628,7 @@ class UserWindow(MainWindow):
         self.can_install_update = (sys.platform == 'win32' and packaged
                                    and all((application_dir / name).is_file() for name in REQUIRED_FILES))
         self.release_status = None
+        self.checking_releases = False
         self.update_workspace = None
         self.releases_checked.connect(self.show_framework_releases)
         self.announcement = ReleaseAnnouncement()
@@ -851,9 +856,6 @@ class UserWindow(MainWindow):
         self.language_choice.setCurrentIndex(self.language_choice.findData(load_language(service.data_root)))
         self.language_choice.currentIndexChanged.connect(lambda: self._interact(self.save_gui_language))
         application_layout.addWidget(self.language_choice)
-        language_notice = QLabel(tr("Language changes take effect after reloading the entire application."))
-        language_notice.setWordWrap(True)
-        application_layout.addWidget(language_notice)
         self.reload_button = QPushButton(tr('Save and reload the entire application'))
         self.reload_button.clicked.connect(lambda: self._interact(self.coordinator.request_reload))
         application_layout.addWidget(self.reload_button)
@@ -1010,7 +1012,9 @@ class UserWindow(MainWindow):
 
     def check_framework_releases(self):
         """版本查询与首页操作独立，窗口关闭后丢弃结果。"""
-        from .framework_update import check_releases
+        from .framework_update import ReleaseStatus, check_releases
+        self.checking_releases = True
+        self.coordinator.refresh_language_choice()
         self.check_update_button.setEnabled(False)
         self.update_button.setEnabled(False)
         self.framework_status.setText(tr('Checking for updates…'))
@@ -1020,7 +1024,11 @@ class UserWindow(MainWindow):
         variant, mirror = self.framework_variant, self.framework_build.get('mirror', {})
 
         def query():
-            result = check_releases(variant, mirror)
+            try:
+                result = check_releases(variant, mirror)
+            except Exception:
+                self.service.logger.exception("Release check failed")
+                result = ReleaseStatus(None, None, None)
             try:
                 self.releases_checked.emit(result)
             except RuntimeError:
@@ -1030,6 +1038,9 @@ class UserWindow(MainWindow):
 
     def show_framework_releases(self, result):
         from .framework_update import version_number
+        self.checking_releases = False
+        if self.coordinator.user is self:
+            self.coordinator.refresh_language_choice()
         self.release_status = result
         self.render_resource_update()
         if result.announcement is None:
@@ -1123,14 +1134,28 @@ class UserWindow(MainWindow):
         def ready(workspace):
             self.update_workspace = workspace
             if workspace:
-                self.update_button.setText(tr('Restart and install update'))
-                self.framework_status.setText(tr('The update has been verified and is ready to install.'))
+                self.show_prepared_update()
             else:
                 self.check_update_button.setEnabled(True)
                 self.framework_status.setText(tr('Could not download or verify the update. Try checking for updates again.'))
             self.update_button.setEnabled(bool(workspace))
 
         self.launch(prepare, ready)
+
+    def show_prepared_update(self):
+        self.check_update_button.setEnabled(False)
+        self.update_button.show()
+        self.update_button.setEnabled(True)
+        self.update_button.setText(tr('Restart and install update'))
+        self.framework_status.setText(tr('The update has been verified and is ready to install.'))
+
+    def restore_framework_update(self, previous):
+        """接回已取得的发布信息与待安装下载物。"""
+        if previous.release_status is not None:
+            self.show_framework_releases(previous.release_status)
+        self.update_workspace = previous.update_workspace
+        if self.update_workspace is not None:
+            self.show_prepared_update()
 
     def closeEvent(self, event):
         super().closeEvent(event)
@@ -1149,15 +1174,14 @@ class UserWindow(MainWindow):
         open_directory(self, path)
 
     def save_gui_language(self):
-        """保存失败恢复已落盘选择，不影响当前进程语言或运行快照。"""
-        from .i18n import load_language, save_language
+        """空闲时切换界面；失败时让旧窗口和选择继续可用。"""
+        from .i18n import load_language
         previous = load_language(self.service.data_root)
         try:
-            save_language(self.service.data_root, self.language_choice.currentData())
+            self.coordinator.switch_language(self.language_choice.currentData())
         except Exception:
-            self.language_choice.blockSignals(True)
-            self.language_choice.setCurrentIndex(self.language_choice.findData(previous))
-            self.language_choice.blockSignals(False)
+            with QSignalBlocker(self.language_choice):
+                self.language_choice.setCurrentIndex(self.language_choice.findData(previous))
             raise
 
     def save_appearance(self):
@@ -1375,6 +1399,7 @@ class UserWindow(MainWindow):
 
     def submit_pages(self):
         """运行与重载前强制提交所有已加载页面，错误保留页面身份。"""
+        self.sync_page_settings(self.service.status)
         for page in self.business_pages:
             if page.context.requires_reload:
                 continue
@@ -1520,10 +1545,8 @@ class UserWindow(MainWindow):
         self.owns_run = True
         self.render_state(self.service.status)
 
-    @Slot(dict)
-    def render_state(self, state):
-        if not hasattr(self, "start_button"):
-            return
+    def sync_page_settings(self, state):
+        """提交前也读取失效通知，避免界面刷新尚未收到通知时回写旧值。"""
         changes = state.get("invalidated_page_settings", {})
         previous = self.coordinator.page_settings_changes
         if changes != previous:
@@ -1533,6 +1556,12 @@ class UserWindow(MainWindow):
             for page in self.business_pages:
                 if changes.get(page.page_id) != previous.get(page.page_id):
                     page.context.requires_reload = True
+
+    @Slot(dict)
+    def render_state(self, state):
+        if not hasattr(self, "start_button"):
+            return
+        self.sync_page_settings(state)
         busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
@@ -1648,6 +1677,7 @@ class GuiCoordinator:
                     QTimer.singleShot(0, window, lambda: window._interact(window.prompt_default_resources))
         self.refresh_agent()
         window.render_state(self.service.ui_snapshot())
+        self.refresh_language_choice()
         window.showNormal()
         window.raise_()
         window.activateWindow()
@@ -1675,19 +1705,23 @@ class GuiCoordinator:
         self.user._agent_ready = not document["user_enabled"] or complete
         self.user.render_state(self.service.status)
 
-    def request_reload(self, restart=None):
-        """先保存并封闭所有入口，最终清理成功后才允许启动新进程。"""
-        def check_idle():
-            state = self.service.status
-            if (self.reloading or state["phase"] == "running" or state.get("activity") or state.get("remote_control") or
-                    self.service._thread is not None and self.service._thread.is_alive() or
-                    any(window.jobs or window.closing for window in (self.user, self.developer) if window)):
-                raise ValueError(tr('Cannot reload while either window has an activity or unfinished background operation.'))
-        check_idle()
-        parent = self.user or self.developer
-        if sys.platform != "win32" and self.host.secrets:
-            if QMessageBox.question(parent, tr('Reload'), tr('Restarting clears temporary API keys; you will need to enter them again. Continue?')) != QMessageBox.StandardButton.Yes:
-                return
+    def busy(self, state):
+        """两个窗口共用空闲门槛；MCP 待命本身不占用。"""
+        thread = self.service._thread
+        return (self.reloading or state["phase"] == "running" or state.get("activity") or state.get("remote_control")
+                or thread is not None and thread.is_alive()
+                or any(window.jobs or window.closing for window in (self.user, self.developer) if window))
+
+    def refresh_language_choice(self):
+        """后台检查和两个窗口的活动均会影响语言入口。"""
+        if self.user is not None:
+            self.user.language_choice.setEnabled(self.can_switch_language())
+
+    def can_switch_language(self):
+        return not self.busy(self.service.status) and not (self.user is not None and self.user.checking_releases)
+
+    def submit_window_settings(self):
+        """先提交两个窗口中的可编辑表单，再保存任务和外置页面。"""
         for window in (self.user, self.developer):
             if window is not None:
                 window.settings_page.submit()
@@ -1695,6 +1729,110 @@ class GuiCoordinator:
             for identity in self.user.task_rows:
                 self.user.save_task(identity)
             self.user.submit_pages()
+
+    def switch_language(self, selection):
+        """占用共享活动，避免更换窗口时启动任务或授予 MCP 控制权。"""
+        from .i18n import current_language, resolve_language, save_language
+        if not self.can_switch_language():
+            raise ValueError(tr('Cannot change the interface language while the application is busy.'))
+        language = resolve_language(selection)
+        try:
+            with self.service.activity("Interface language"):
+                if language == current_language():
+                    save_language(self.service.data_root, selection)
+                else:
+                    self.submit_window_settings()
+                    self._replace_translated_windows(language, selection)
+        finally:
+            self.refresh_language_choice()
+
+    def _replace_translated_windows(self, language, selection):
+        """新窗口和语言配置准备完成后才丢弃原窗口。"""
+        from .i18n import change_translations, save_language
+        app = QApplication.instance()
+        old_user, old_developer, old_pages = self.user, self.developer, self.page_state
+        old_warnings = self.warning_history
+        runtime_feedback = getattr(self.service, "on_runtime_feedback", None)
+        remote = self.service.remote_mcp if old_developer is not None else None
+        if remote is not None:
+            remote_callbacks = remote.on_feedback, remote.on_page_preview
+        new_user = new_developer = None
+        pages = []
+        active = app.activeWindow()
+        focus = None
+        try:
+            with change_translations(app, language):
+                if old_user is not None:
+                    store, current_pages, errors = old_pages
+                    widgets = {page.widget for page in current_pages}
+                    for page in current_pages:
+                        rebuilt = page.recreate(previous_context=page.context)
+                        if rebuilt.widget in widgets:
+                            raise ValueError(tr("Page {0} ({1}) returned an existing widget.").format(page.name, page.page_id))
+                        widgets.add(rebuilt.widget)
+                        pages.append(rebuilt)
+                    self.page_state = (store, pages, errors)
+                    self.warning_history = old_warnings.copy()
+                    new_user = UserWindow(self.service, self.lifecycle, host=self.host, coordinator=self)
+                    with QSignalBlocker(new_user.language_choice):
+                        new_user.language_choice.setCurrentIndex(new_user.language_choice.findData(selection))
+                    new_user.steam_directory.setText(old_user.steam_directory.text())
+                    new_user.restore_framework_update(old_user)
+                if old_developer is not None:
+                    new_developer = MainWindow(self.service, self.lifecycle, host=self.host, coordinator=self)
+                    new_developer.repair_page.restore_language_switch_draft(old_developer.repair_page)
+                for old, new in ((old_user, new_user), (old_developer, new_developer)):
+                    if new is not None:
+                        route = old.pages.currentWidget().objectName()
+                        page = new.pages.findChild(QWidget, route)
+                        if page is not None and new.pages.indexOf(page) >= 0:
+                            new.switchTo(page)
+                        new.restoreGeometry(old.saveGeometry())
+                        new.setWindowState(old.windowState() & ~Qt.WindowState.WindowActive)
+                        new.render_state(self.service.ui_snapshot())
+                self.user, self.developer = new_user, new_developer
+                self.refresh_agent()
+                save_language(self.service.data_root, selection)
+        except BaseException:
+            self.user, self.developer, self.page_state = old_user, old_developer, old_pages
+            self.warning_history = old_warnings
+            self.service.on_runtime_feedback = runtime_feedback
+            if remote is not None:
+                remote.on_feedback, remote.on_page_preview = remote_callbacks
+            for window in (new_user, new_developer):
+                if window is not None:
+                    window.deleteLater()
+            for page in pages:
+                if page.widget.parent() is None:
+                    page.widget.deleteLater()
+            raise
+        if old_user is not None:
+            old_user.update_workspace = None
+        for old, new in ((old_user, new_user), (old_developer, new_developer)):
+            if old is not None:
+                new.setVisible(old.isVisible())
+                old_page, new_page = old.pages.currentWidget(), new.pages.currentWidget()
+                if isinstance(old_page, QScrollArea) and isinstance(new_page, QScrollArea):
+                    new_page.verticalScrollBar().setValue(old_page.verticalScrollBar().value())
+                old.hide()
+                old.deleteLater()
+                if old is active:
+                    focus = new
+        if focus is not None:
+            focus.raise_()
+            focus.activateWindow()
+
+    def request_reload(self, restart=None):
+        """先保存并封闭所有入口，最终清理成功后才允许启动新进程。"""
+        def check_idle():
+            if self.busy(self.service.status):
+                raise ValueError(tr('Cannot reload while either window has an activity or unfinished background operation.'))
+        check_idle()
+        parent = self.user or self.developer
+        if sys.platform != "win32" and self.host.secrets:
+            if QMessageBox.question(parent, tr('Reload'), tr('Restarting clears temporary API keys; you will need to enter them again. Continue?')) != QMessageBox.StandardButton.Yes:
+                return
+        self.submit_window_settings()
         check_idle()
         windows = tuple(name for name in ("user", "developer") if getattr(self, name) is not None)
         self.reloading = True
@@ -1717,6 +1855,7 @@ class GuiCoordinator:
         for window in (self.user, self.developer):
             if window is not None:
                 window.render_state(state)
+        self.refresh_language_choice()
 
     def closed(self, window):
         if window is self.user:

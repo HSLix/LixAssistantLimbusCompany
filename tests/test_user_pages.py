@@ -505,7 +505,8 @@ def create_page(context):
             QTimer.singleShot(20, close_when_requested)
         else:
             assert context.language == "zh_CN"
-            owner.user.language_choice.setCurrentIndex(owner.user.language_choice.findData("en_US"))
+            from lalc.i18n import save_language
+            save_language(root, "en_US")
             assert owner.user.start_button.text() == "开始运行 Plan"
             (root / "pages/new.py").write_text('from PySide6.QtWidgets import QWidget\\nPAGE_ID="new"\\nPAGE_NAME="new"\\nclass P(QWidget):\\n    def submit(self): return {}\\ndef create_page(ctx): return P()\\n', encoding="utf-8")
             owner.request_reload()

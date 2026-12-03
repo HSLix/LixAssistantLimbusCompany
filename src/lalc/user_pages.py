@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import partial
 import importlib.util
 import json
 from threading import RLock
@@ -12,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from .assets import AssetLibrary
 from .process_lock import ProcessLock
@@ -125,16 +126,19 @@ class PageContext:
     def __init__(self, store: UserSettings, page_id: str, package_root: Path | None = None):
         self.store, self.page_id, self.package_root = store, page_id, package_root
         self.requires_reload = False
+        self._loaded_settings = deepcopy(store.value["pages"].get(page_id))
         self._mirror_settings = deepcopy(store.value["pages"].get(page_id)) if page_id == "mirror.settings" else _UNCHECKED
         from .i18n import current_language
         self.language = current_language()
 
     def translate(self, chinese: str, english: str) -> str:
-        """页面自带两语文案；语言固定为本次应用启动时的选择。"""
+        """使用创建此页面实例时的语言。"""
         return chinese if self.language == "zh_CN" else english
 
     def load(self, defaults: dict | None = None) -> dict:
-        return deepcopy(self.store.value["pages"].get(self.page_id, defaults or {}))
+        if not self.requires_reload:
+            self._loaded_settings = deepcopy(self.store.value["pages"].get(self.page_id))
+        return deepcopy(self._loaded_settings if self._loaded_settings is not None else defaults or {})
 
     def save(self, config: dict):
         if self.requires_reload:
@@ -142,6 +146,7 @@ class PageContext:
         if type(config) is not dict:
             raise ValueError("页面必须提交 JSON 对象。")
         self.store.save("pages", self.page_id, config, expected=self._mirror_settings)
+        self._loaded_settings = deepcopy(config)
         if self._mirror_settings is not _UNCHECKED:
             self._mirror_settings = deepcopy(config)
 
@@ -221,6 +226,7 @@ class BusinessPage:
     tasks: list[dict]
     widget: Any
     context: PageContext
+    recreate: Callable[..., BusinessPage]
     icon: Any = None
 
 
@@ -243,11 +249,15 @@ def load_page_module(path: Path, source: bytes):
     return module, page_id, name, tasks
 
 
-def create_business_page(path, module, page_id, name, tasks, store):
+def create_business_page(path, module, page_id, name, tasks, store, *, previous_context=None):
     """按共享契约创建页面；检查 submit 存在但不主动调用。"""
     from PySide6.QtWidgets import QWidget
     from qfluentwidgets import FluentIcon
     context = PageContext(store, page_id, Path(path).parent)
+    if previous_context is not None and previous_context.requires_reload:
+        context.requires_reload = True
+        context._loaded_settings = deepcopy(previous_context._loaded_settings)
+    recreate = partial(create_business_page, path, module, page_id, name, tasks, store)
     names = getattr(module, "PAGE_NAMES", {})
     if (type(names) is not dict or any(key not in {"zh_CN", "en_US"} or
             type(value) is not str or not value.strip() for key, value in names.items())):
@@ -260,7 +270,7 @@ def create_business_page(path, module, page_id, name, tasks, store):
     if icon is not None and not isinstance(icon, FluentIcon):
         logging.getLogger(__name__).warning("%s（%s）：PAGE_ICON 无效，使用默认导航图标。", path.name, page_id)
         icon = None
-    return BusinessPage(page_id, name, tasks, widget, context, icon or FluentIcon.APPLICATION)
+    return BusinessPage(page_id, name, tasks, widget, context, recreate, icon or FluentIcon.APPLICATION)
 
 
 def discover_pages(directory: Path, store: UserSettings) -> tuple[list[BusinessPage], list[str]]:
