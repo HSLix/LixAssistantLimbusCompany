@@ -2681,6 +2681,7 @@ Original pixel region: {2}</source>
     <message><source>Remote MCP</source><translation>远程 MCP</translation></message>
     <message><source>Connection</source><translation>连接</translation></message>
     <message><source>Copy client configuration</source><translation>复制客户端配置</translation></message>
+    <message><source>VS Code Copilot (project root .mcp.json)</source><translation>VS Code Copilot（项目根目录 .mcp.json）</translation></message>
     <message><source>Copy token</source><translation>复制令牌</translation></message>
     <message><source>Connection token — shown once</source><translation>连接令牌（仅显示一次）</translation></message>
     <message><source>Generate / reset connection token</source><translation>生成／重置连接令牌</translation></message>

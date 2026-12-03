@@ -21,7 +21,7 @@ CLIENTS = (
     ("claude-code", "Claude Code (JSON)"),
     ("claude-desktop", "Claude Desktop (JSON)"),
     ("cursor", "Cursor (JSON)"),
-    ("vscode", "VS Code (JSON)"),
+    ("vscode", "VS Code Copilot (project root .mcp.json)"),
     ("continue", "Continue (JSON)"),
     ("generic-stdio", "Generic stdio client (JSON)"),
     ("generic-http", "Generic HTTP client (JSON)"),
