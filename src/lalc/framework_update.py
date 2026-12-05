@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 import hashlib
 from html.parser import HTMLParser
 from http.client import HTTPException
@@ -302,7 +303,7 @@ def _extract(archive, destination, cancelled=lambda: False):
             bundle.extract(entry, destination)
 
 
-def _download_verified(package, archive, cancelled, *, size=None):
+def _download_verified(package, archive, cancelled, *, size=None, channel="", progress=None):
     """将 HTTPS 正式附件流式写入工作目录并验证摘要。"""
     digest = hashlib.sha256()
     done = 0
@@ -312,6 +313,10 @@ def _download_verified(package, archive, cancelled, *, size=None):
             cleanup.callback(archive.unlink, missing_ok=True)
             if urlsplit(response.geturl()).scheme != "https":
                 raise ValueError("Download requires HTTPS")
+            if progress:
+                length = getattr(response, "headers", {}).get("Content-Length", "")
+                total = size or (int(length) if length.isdecimal() else 0)
+                progress(0, total)
             while chunk := response.read(1024 * 1024):
                 if cancelled():
                     raise InterruptedError
@@ -319,7 +324,9 @@ def _download_verified(package, archive, cancelled, *, size=None):
                 if size is not None:
                     if done > size:
                         raise ValueError("Update download size mismatch")
-                    checkpoint(done, size, archive.name)
+                    checkpoint(done, size, channel or archive.name)
+                if progress:
+                    progress(done, total)
                 output.write(chunk)
                 digest.update(chunk)
         if (size is not None and done != size) or digest.hexdigest() != package.sha256:
@@ -340,19 +347,22 @@ def download_resource(package, archive, *, root=None):
                         and data.get("update_type") == "full"
                         and str(data.get("sha256", "")).lower() == package.sha256
                         and isinstance(url, str) and urlsplit(url).scheme == "https"):
-                    _download_verified(replace(package, url=url), archive, lambda: False, size=package.size)
+                    checkpoint(0, package.size, "MirrorChyan")
+                    _download_verified(replace(package, url=url), archive, lambda: False,
+                                       size=package.size, channel="MirrorChyan")
                     return
         except InterruptedError:
             raise
         except (OSError, ValueError, TypeError, HTTPException):
-            checkpoint(0, package.size, archive.name)
-    _download_verified(package, archive, lambda: False, size=package.size)
+            pass
+    checkpoint(0, package.size, "GitHub")
+    _download_verified(package, archive, lambda: False, size=package.size, channel="GitHub")
 
 
-def _prepare(package, workspace, variant, cancelled):
+def _prepare(package, workspace, variant, cancelled, progress=None):
     archive = workspace / "download.zip"
     try:
-        _download_verified(package, archive, cancelled)
+        _download_verified(package, archive, cancelled, progress=progress)
         _extract(archive, workspace, cancelled)
         payload = workspace / "LALC"
         if not all((payload / name).is_file() for name in REQUIRED_FILES):
@@ -364,7 +374,7 @@ def _prepare(package, workspace, variant, cancelled):
         archive.unlink(missing_ok=True)
 
 
-def prepare_update(root, status, target_version, variant, mirror, cancelled=lambda: False):
+def prepare_update(root, status, target_version, variant, mirror, cancelled=lambda: False, progress=None):
     """优先尝试同版镜像完整包，失败则向 GitHub 取同一版。"""
     providers = []
     if status.mirror == target_version:
@@ -374,19 +384,19 @@ def prepare_update(root, status, target_version, variant, mirror, cancelled=lamb
                 url, digest = data.get("url", ""), data.get("sha256", "")
                 if (version_number(data.get("version_name")) == target_version and data.get("update_type") == "full"
                         and urlsplit(url).scheme == "https" and re.fullmatch(r"[0-9a-fA-F]{64}", digest)):
-                    providers.append(Package(target_version, url, digest.lower()))
+                    providers.append(("MirrorChyan", Package(target_version, url, digest.lower())))
         except (OSError, ValueError, TypeError, HTTPException):
             pass
     if status.github and status.github.version == target_version:
-        providers.append(status.github)
-    for package in providers:
+        providers.append(("GitHub", status.github))
+    for channel, package in providers:
         if cancelled():
             break
         work = root / "work"
         work.mkdir(parents=True, exist_ok=True)
         workspace = Path(create_work_directory(dir=work, prefix="framework-update-"))
         try:
-            _prepare(package, workspace, variant, cancelled)
+            _prepare(package, workspace, variant, cancelled, partial(progress, channel) if progress else None)
             shutil.copyfile(Path(sys.executable).parent / "install-update.ps1", workspace / "install-update.ps1")
             return workspace
         except (OSError, ValueError, KeyError, TypeError, HTTPException, zipfile.BadZipFile, NotImplementedError):

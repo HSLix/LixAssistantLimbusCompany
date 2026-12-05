@@ -191,13 +191,17 @@ def test_shared_windows_and_independent_idle_close(windows):
 
 def test_steam_directory_validates_before_save_and_uses_shared_config(windows, tmp_path, monkeypatch):
     """User GUI 设置与自动缓存共用文件，坏目录不能覆盖已保存地址。"""
+    from PySide6.QtWidgets import QFileDialog
     from test_game_version import steam_install
     from lalc import game_version
     _, _, user, _ = windows
     root = tmp_path / 'Steam'
     steam_install(root)
     monkeypatch.setattr(game_version, 'read_game_version', lambda _: '1.118.0')
-    user.steam_directory.setText(str(root))
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *_: str(root))
+    user.choose_steam_directory()
+    assert user.steam_directory.text() == str(root)
+    assert game_version.load_steam_root(user.service.data_root) is None
     user.save_steam_directory()
     assert game_version.load_steam_root(user.service.data_root) == str(root)
     user.steam_directory.setText(str(tmp_path / 'missing'))
@@ -310,10 +314,14 @@ def test_current_framework_and_unseen_resource_are_independent(windows):
     user.show_framework_releases(status)
     assert user.framework_status.text() == tr("The framework is up to date.")
     assert not user.update_button.isEnabled()
+    assert user.framework_update_badge.isHidden()
+    assert not user.resource_update_badge.isHidden()
     assert user.resource_button.isEnabled() and user.resource_button.text() == tr("Download and preview")
     record_viewed_resource(user.service.data_root, resource)
     user.show_framework_releases(status)
-    assert user.resource_button.text() == tr("Preview again")
+    assert user.resource_button.isHidden() and user.resource_update_badge.isHidden()
+    assert user.resource_preview_again.text() == tr("Preview again")
+    assert not user.resource_preview_again.isHidden()
 
 
 def test_developer_tools_are_last_in_user_settings(windows):
@@ -338,10 +346,11 @@ def test_legacy_avatar_and_external_navigation(windows, monkeypatch):
     header = user.findChild(QWidget, 'version-updates').layout().itemAt(0).layout()
     buttons = [header.itemAt(i).widget() for i in range(header.count())]
     shortcuts = [widget for widget in buttons if isinstance(widget, QToolButton)]
-    assert [widget.objectName() for widget in shortcuts] == ['mirror-cdk-shortcut', 'quark-drive', 'github-repository']
-    assert shortcuts[1].toolTip() == tr('Quark Drive')
+    assert user.mirror_settings_button in buttons
+    assert [widget.objectName() for widget in shortcuts] == ['quark-drive', 'github-repository']
+    assert shortcuts[0].toolTip() == tr('Quark Drive')
+    shortcuts[0].click()
     shortcuts[1].click()
-    shortcuts[2].click()
     assert opened == [QUARK_SHARE_URL, REPOSITORY_URL]
     avatar.clicked.emit(True)
     dialog = user.findChild(MessageBox)
@@ -371,6 +380,7 @@ def test_mirror_cdk_can_be_saved_before_download_channel_is_configured(windows, 
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     assert shortcut.toolTip() == tr('MirrorChyan CDK: not set')
+    assert shortcut.text() == tr('Set up MirrorChyan')
     assert not shortcut.icon().isNull() and not user.clear_cdk_button.isEnabled()
     assert not user.mirror_cdk_row.findChildren(QLineEdit)
     shortcut.click()
@@ -392,6 +402,7 @@ def test_mirror_cdk_can_be_saved_before_download_channel_is_configured(windows, 
     save.click()
     assert path.read_bytes() == b"encrypted:kdc-elpmas"
     assert shortcut.toolTip() == tr('MirrorChyan CDK: set')
+    assert shortcut.text() == tr('MirrorChyan · CDK saved')
     app.processEvents()
 
     for cancel in ("reject", "close"):

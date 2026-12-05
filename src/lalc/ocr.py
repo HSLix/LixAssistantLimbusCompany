@@ -222,8 +222,8 @@ class OcrService:
 
     def recognize(self, image, *, region: dict[str, int] | None = None,
                   min_score: float = 0.0, det_options: dict[str, Any] | None = None,
-                  checkpoint) -> dict[str, Any]:
-        """识别一张 BGR 内存图；区域越界报错，不纠错、摘要或缓存结果。"""
+                  checkpoint, include_backend: bool = False) -> dict[str, Any]:
+        """识别 BGR 内存图；按需附带成功完成识别的后端供运行日志使用。"""
         import numpy as np
         from .recognition import checked_region
 
@@ -234,6 +234,8 @@ class OcrService:
             raise ValueError("OCR requires a non-empty uint8 BGR image.")
         area = checked_region(region, image.shape[1], image.shape[0])
         x, y, width, height = (area[key] for key in ("x", "y", "width", "height"))
+        items: list[dict[str, Any]] = []
+        response: dict[str, Any] = {"region": area, "items": items}
         checkpoint()
         # SDK 会修改实例上的推理参数，同一实例不能并发使用。
         with self._lock:
@@ -256,12 +258,13 @@ class OcrService:
                     self._engine = None
                     self._engine = self._load_engine()
                     result = self._infer(crop, det_options, checkpoint)
+                if include_backend:
+                    response["ocr_backend"] = "directml" if self._using_directml else "cpu"
             finally:
                 # 原生推理不能即时中断，返回或抛错前均先检查取消和所有权。
                 checkpoint()
-        items = []
         if result.boxes is None and result.txts is None and result.scores is None:
-            return {"region": area, "items": items}
+            return response
         if any(value is None for value in (result.boxes, result.txts, result.scores)):
             raise ValueError("OCR returned incomplete recognition results.")
         for polygon, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
@@ -281,7 +284,7 @@ class OcrService:
                           "box": {"x": left, "y": top, "width": right - left + 1, "height": bottom - top + 1},
                           "polygon": points.tolist(), "centerxy": [(left + right) // 2, (top + bottom) // 2]})
         checkpoint()
-        return {"region": area, "items": items}
+        return response
 
 
 ocr_service = OcrService()

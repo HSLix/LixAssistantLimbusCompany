@@ -123,7 +123,10 @@ def sharing_task(parent, operation: Callable[[], T], *, allow_unknown_space=Fals
             else:
                 bar.setRange(0, 0)
                 overall_percent.clear()
-            label.setText(tr("Processing: {0}").format(name) if name else tr("Checking files and available resources…"))
+            if name in {"MirrorChyan", "GitHub"}:
+                label.setText(tr("Downloading via {0}").format(tr(name)))
+            else:
+                label.setText(tr("Processing: {0}").format(name) if name else tr("Checking files and available resources…"))
         def reject(self):
             worker.cancel()
             cancel.setEnabled(False)

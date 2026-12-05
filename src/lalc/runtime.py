@@ -791,10 +791,15 @@ class WorkflowExecutor:
             "classification": action.classification,
             "inputs": _json_copy(inputs),
         }
+        return_fields: dict[str, Any] = {}
+
         def invoke() -> Any:
             self._active_action = action.classification
             try:
                 result = action.execute(self.context, **deepcopy(inputs))
+                if logical_name == "observe.ocr" and type(result) is dict and "ocr_backend" in result:
+                    result = result.copy()
+                    return_fields["ocr_backend"] = result.pop("ocr_backend")
                 return _normalize_output(result, get_type_hints(
                     action.execute, globalns=action.execute.__globals__
                 )["return"])
@@ -812,7 +817,8 @@ class WorkflowExecutor:
                               if self._observation_evidence else {"image_unavailable": True}}
                 if logical_name == START_GAME_ACTION and self._game_window_recovered:
                     raise ExecutionFailure("game_start_failed", "窗口恢复规则只能调用一次游戏启动动作。")
-                result = self._invoke(invoke, fields, phase="execute", event="trusted_action")
+                result = self._invoke(invoke, fields, phase="execute", event="trusted_action",
+                                      return_fields=return_fields)
                 if logical_name == START_GAME_ACTION:
                     self._game_window_recovered = True
                 return result
@@ -949,7 +955,7 @@ class WorkflowExecutor:
 
     def _invoke(
         self, invoke: Callable[[], Any], fields: dict[str, Any], *,
-        phase: str, event: str, returned: str | None = None,
+        phase: str, event: str, returned: str | None = None, return_fields: dict[str, Any] | None = None,
     ) -> Any:
         """统一记录调用、耗时和完整异常；保留已归一错误，只有原始错误需包装。"""
 
@@ -964,7 +970,8 @@ class WorkflowExecutor:
         try:
             result = invoke()
             self.emit(returned or f"{event}_returned", {
-                **fields, "return_value": _trace_value(result), "duration_ms": _duration_ms(started),
+                **fields, **(return_fields or {}), "return_value": _trace_value(result),
+                "duration_ms": _duration_ms(started),
             })
             return result
         except UserInterruption as error:

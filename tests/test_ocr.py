@@ -20,6 +20,7 @@ from lalc.application import ApplicationService
 from lalc.focused import FocusedAutomationSession, WindowError
 from lalc.manifest import ManifestManager
 from lalc.ocr import OcrService, model_files
+from lalc.run_logs import log_text
 from lalc.runtime import ExecutionFailure, RunGate, UserInterruption, WorkflowExecutor
 from test_focused_observation import FakeWindowPlatform
 
@@ -212,7 +213,8 @@ def test_application_requires_existing_valid_capture_and_checks_after_inference(
     assert session.image is None and service.window_platform.captures == 1
 
 
-def test_real_action_dispatch_validation_and_trace(tmp_path):
+@pytest.mark.parametrize(("backend", "label"), [("directml", "GPU (DirectML)"), ("cpu", "CPU")])
+def test_real_action_dispatch_validation_and_trace(tmp_path, backend, label):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     (candidate / "step.py").write_text('''"""测试截图后 OCR 的正式调用。"""
@@ -236,9 +238,10 @@ def execute(ctx) -> list[str]:
     recognized = {"region": {"x": 0, "y": 0, "width": 2, "height": 2}, "items": [
         {"text": "战斗开始", "score": 0.97, "box": {"x": 0, "y": 0, "width": 2, "height": 2},
          "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "centerxy": [0, 0]}]}
-    def recognize(image, *, region, min_score, det_options, checkpoint):
+    def recognize(image, *, region, min_score, det_options, checkpoint, include_backend):
         assert region is None and min_score == 0.9 and det_options == {"unclip_ratio": 1.2}
-        return recognized
+        assert include_backend
+        return {**recognized, "ocr_backend": backend}
 
     service.ocr_service = SimpleNamespace(recognize=recognize)
     run = service.start("steps.ocr", {})
@@ -249,6 +252,10 @@ def execute(ctx) -> list[str]:
                  and event["logical_name"] == "observe.ocr")
     assert event["inputs"] == {"region": None, "min_score": 0.9, "det_options": {"unclip_ratio": 1.2}}
     assert event["return_value"] == {"observation": 1, **recognized}
+    assert event["level"] == "debug" and event["ocr_backend"] == backend
+    assert log_text(event).splitlines().count(f"OCR backend: {label}") == 1
+    assert "OCR backend:" not in log_text({key: value for key, value in event.items() if key != "ocr_backend"})
+    assert "OCR backend:" not in log_text({**event, "event": "trusted_action_failed"})
     assert event["duration_ms"] >= 0 and service.window_platform.captures == 1
     executor = WorkflowExecutor(published.loaded, RunGate(), lambda *args: None, ocr=service._ocr)
     with pytest.raises(ExecutionFailure, match="observe Trusted Action"):
@@ -362,7 +369,8 @@ def test_gpu_error_retries_frame_on_cpu_until_setting_changes(monkeypatch, tmp_p
 
     monkeypatch.setattr(service, "_load_engine", load)
     image = np.zeros((8, 8, 3), dtype=np.uint8)
-    service.recognize(image, checkpoint=lambda: None)
+    result = service.recognize(image, checkpoint=lambda: None, include_backend=True)
+    assert result["ocr_backend"] == "cpu"
     assert loads == ["directml", "cpu"] and frames == [image.tolist()] * 2
     assert service.automatic_backend == "cpu"
     assert caplog.records[-1].levelname == "ERROR"
@@ -393,8 +401,9 @@ def test_startup_resolves_default_and_reuses_prepared_engine(monkeypatch, tmp_pa
     service.prepare_startup()
     assert service.automatic_backend == ("directml" if gpu_available else "cpu")
     assert load_application_settings(tmp_path) == {}
-    assert len(service.recognize(np.zeros((8, 8, 3), dtype=np.uint8),
-                                 checkpoint=lambda: None)["items"]) == 2
+    result = service.recognize(np.zeros((8, 8, 3), dtype=np.uint8), checkpoint=lambda: None, include_backend=True)
+    assert len(result["items"]) == 2
+    assert result["ocr_backend"] == ("directml" if gpu_available else "cpu")
     assert loads == [True]
 
 

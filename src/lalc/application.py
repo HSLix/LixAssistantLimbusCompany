@@ -517,7 +517,7 @@ class ApplicationService:
             observation = session.observation
             result = self.ocr_service.recognize(
                 client_image(session.image, session.size), region=region, min_score=min_score,
-                det_options=det_options, checkpoint=checkpoint,
+                det_options=det_options, checkpoint=checkpoint, include_backend=True,
             )
             checkpoint()
             if session.observation == observation:

@@ -239,6 +239,7 @@ class RemoteMcpPage(QWidget):
         self.pause.setEnabled(bool(owner) and state["phase"] == "running")
         self.stop.setEnabled(bool(owner) and (state["phase"] == "running" or bool(snapshot["operation_id"])))
         self.records.setPlainText("\n".join(json.dumps(row, ensure_ascii=False) for row in snapshot["recent"][-10:]))
+        return snapshot
 
     def refresh_sources(self):
         """只在打开页面或实际发布后刷新，运行日志通知不扫描版本目录。"""

@@ -2898,5 +2898,23 @@ Last used: {1}</source><translation>来源 Manifest：{0}
     <message><source>Enter a new CDK</source><translation>输入新的 CDK</translation></message>
     <message><source>Open the MirrorChyan project page</source><translation>打开 Mirror 酱项目页</translation></message>
     <message><source>Saving a MirrorChyan CDK requires Windows</source><translation>Mirror 酱 CDK 需要在 Windows 上保存</translation></message>
+    <message><source>MCP is on</source><translation>已开启</translation></message>
+    <message><source>Standing by</source><translation>待命</translation></message>
+    <message><source>Connected</source><translation>已连接</translation></message>
+    <message><source>MirrorChyan</source><translation>Mirror 酱</translation></message>
+    <message><source>Set up MirrorChyan</source><translation>设置 Mirror 酱</translation></message>
+    <message><source>MirrorChyan · CDK saved</source><translation>Mirror 酱 · 已配置</translation></message>
+    <message><source>CDK saved</source><translation>CDK 已配置</translation></message>
+    <message><source>CDK not set</source><translation>CDK 未配置</translation></message>
+    <message><source>Set CDK</source><translation>设置 CDK</translation></message>
+    <message><source>Get a CDK</source><translation>获取 CDK</translation></message>
+    <message><source>Change CDK</source><translation>更换 CDK</translation></message>
+    <message><source>Update available</source><translation>有更新</translation></message>
+    <message><source>Choose folder</source><translation>选择文件夹</translation></message>
+    <message><source>Downloading via {0}</source><translation>正在通过 {0} 下载</translation></message>
+    <message><source>Accelerates downloads for the framework, official resources and theme pack mapping.</source><translation>用于框架、官方资源包和镜牢主题包映射的下载加速。</translation></message>
+    <message><source>Support plan</source><translation>支持计划</translation></message>
+    <message><source>MirrorChyan shares part of its revenue with LALC developers. This share supports the built-in Agent in maintaining workflows.</source><translation>Mirror 酱会将部分收益分给 LALC 开发者。这笔分成将用于支持内置 Agent 维护工作流。</translation></message>
+    <message><source>The results are published in official resource packages that every LALC user can get for free from the Dashboard.</source><translation>维护成果随官方资源包发布，所有 LALC 用户都可以在首页免费获取。</translation></message>
 </context>
 </TS>

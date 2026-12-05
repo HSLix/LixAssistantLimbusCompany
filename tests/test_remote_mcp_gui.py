@@ -58,6 +58,14 @@ def test_control_toggle_confirms_before_start_and_revokes_on_close(gui, monkeypa
     assert page.toggle.text() == tr('Disable remote HTTP')
     assert not page.stdio_toggle.isEnabled()
     assert remote.saved_transport == "http"
+    window.remote_mcp_nav.setCompacted(True)
+    window.render_mcp_navigation(remote.snapshot())
+    assert not window.remote_mcp_dot.isHidden()
+    assert "HTTP" in window.remote_mcp_nav.toolTip()
+    window.remote_mcp_nav.setCompacted(False)
+    window.render_mcp_navigation(remote.snapshot())
+    assert window.remote_mcp_dot.isHidden()
+    assert tr("MCP is on") in window.remote_mcp_nav.text()
     remote.acquire()
 
     page.toggle.click()
@@ -66,6 +74,8 @@ def test_control_toggle_confirms_before_start_and_revokes_on_close(gui, monkeypa
     assert page.toggle.text() == tr('Enable remote HTTP')
     assert page.stdio_toggle.isEnabled()
     assert remote.saved_transport == "off"
+    assert window.remote_mcp_dot.isHidden()
+    assert window.remote_mcp_nav.text() == tr("Remote MCP")
 
 
 def test_separate_page_and_readonly_lab_exception(gui):

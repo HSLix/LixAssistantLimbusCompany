@@ -229,6 +229,7 @@ def test_bad_mirror_package_falls_back_to_verified_github(tmp_path, monkeypatch,
 
     monkeypatch.setattr(update, "_mirror", mirror)
     attempts = []
+    progress = []
 
     class Response(io.BytesIO):
         def geturl(self):
@@ -243,8 +244,10 @@ def test_bad_mirror_package_falls_back_to_verified_github(tmp_path, monkeypatch,
     github = update.Package(version, "https://github.example/package", hashlib.sha256(payload).hexdigest())
     status = update.ReleaseStatus("news", github, version)
     root = tmp_path / "data"
-    workspace = update.prepare_update(root, status, version, variant, {})
+    workspace = update.prepare_update(root, status, version, variant, {},
+                                      progress=lambda *item: progress.append(item))
     assert attempts == [mirror_url, github.url]
+    assert [channel for channel, done, _ in progress if done == 0] == ["MirrorChyan", "GitHub"]
     assert (workspace / "LALC/LALC.exe").is_file()
     assert (workspace / "install-update.ps1").read_text() == "trusted installed script"
     assert list((root / "work").iterdir()) == [workspace]

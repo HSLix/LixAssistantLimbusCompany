@@ -153,6 +153,10 @@ def log_text(record: dict) -> str:
     if status in {"failed", "interrupted"}:
         status += " (attempted)"
     text = f"{record['logical_name']} · {status}\n" + json.dumps(record.get("inputs", {}), ensure_ascii=False)
+    if status == "returned" and record["logical_name"] == "observe.ocr":
+        backend = record.get("ocr_backend")
+        if backend in ("directml", "cpu"):
+            text += "\nOCR backend: " + ("GPU (DirectML)" if backend == "directml" else "CPU")
     result = record.get("return_value")
     for i, item in enumerate(action_match_hits(record), 1):
         if isinstance(item, dict) and "score" in item:

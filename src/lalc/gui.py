@@ -9,8 +9,8 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer, QSize, QUrl, QPointF, QRectF, QSignalBlocker
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QTextDocument
+from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer, QSize, QUrl, QSignalBlocker
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QMessageBox, QScrollArea, QFileDialog,
-    QGraphicsOpacityEffect, QListWidgetItem, QSizePolicy, QFrame, QTextBrowser, QLabel as NativeLabel,
+    QGraphicsOpacityEffect, QListWidgetItem, QSizePolicy, QFrame, QProgressBar, QTextBrowser, QLabel as NativeLabel,
 )
 
 from qfluentwidgets import (
@@ -322,7 +322,17 @@ class MainWindow(FluentWindow):
             (self.remote_mcp_page, "developer-remote-mcp", tr('Remote MCP'), FluentIcon.LINK),
         ):
             page.setObjectName(identity)
-            self.addSubInterface(page, icon, name)
+            item = self.addSubInterface(page, icon, name)
+            if page is self.remote_mcp_page:
+                self.remote_mcp_nav = item
+        self.remote_mcp_dot = NativeLabel(self.remote_mcp_nav)
+        self.remote_mcp_dot.setFixedSize(8, 8)
+        self.remote_mcp_dot.move(29, 5)
+        self.remote_mcp_dot.setStyleSheet('background: #d53946; border-radius: 4px;')
+        self.remote_mcp_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.navigationInterface.displayModeChanged.connect(
+            lambda _: QTimer.singleShot(0, self, lambda: self.render_mcp_navigation(
+                self.remote_mcp_page.remote.snapshot())))
         self.pages.currentChanged.connect(self._refresh_workbench_on_entry)
         self.widgetLayout.removeWidget(self.stackedWidget)
         layout.addWidget(self.stackedWidget, 1)
@@ -496,13 +506,28 @@ class MainWindow(FluentWindow):
             self.recognition_page.capture_button.setEnabled(not busy)
         self.settings_page.render(busy or controlled)
         self.repair_page.render(busy or controlled)
-        self.remote_mcp_page.refresh_state(state)
+        self.render_mcp_navigation(self.remote_mcp_page.refresh_state(state))
+
+    def render_mcp_navigation(self, snapshot):
+        """用当前授权服务状态更新开发者侧栏提示。"""
+        name = tr('Remote MCP')
+        active = snapshot['enabled'] and snapshot['authorized'] and not snapshot['revoking']
+        self.remote_mcp_nav.setText(f'{name} · {tr("MCP is on")}' if active else name)
+        self.remote_mcp_dot.setVisible(active and self.remote_mcp_nav.isCompacted)
+        tooltip = f'{name} · {tr("Off")}'
+        if active:
+            transport = self.remote_mcp_page.remote.transport
+            state = tr('Connected') if snapshot['controller'] else tr('Standing by')
+            tooltip = f'{name} · {("HTTP" if transport == "http" else "stdio")} · {state}'
+        self.remote_mcp_nav.setToolTip(tooltip)
+        self.remote_mcp_nav.setAccessibleName(self.remote_mcp_nav.text())
 
 
 class UserWindow(MainWindow):
     """用户只选择 Default 并运行其唯一 Plan；普通配置不占用游戏。"""
 
     releases_checked = Signal(object)
+    framework_download_progress = Signal(str, object, object)
 
     def __init__(self, service, lifecycle=None, *, host, coordinator):
         # 共用窗口清理/后台操作和脱敏错误处理，用户页面独立构建。
@@ -632,6 +657,7 @@ class UserWindow(MainWindow):
         self.checking_releases = False
         self.update_workspace = None
         self.releases_checked.connect(self.show_framework_releases)
+        self.framework_download_progress.connect(self.show_framework_download_progress)
         self.announcement = ReleaseAnnouncement()
         self.announcement.setOpenLinks(False)
         self.announcement.anchorClicked.connect(lambda url: QDesktopServices.openUrl(url) if url.scheme() == 'https' else None)
@@ -656,24 +682,21 @@ class UserWindow(MainWindow):
         self.framework_status.setWordWrap(True)
         self.check_update_button = QPushButton(tr('Check for updates'))
         self.check_update_button.clicked.connect(self.check_framework_releases)
-        self.update_button = QPushButton(tr('Update'))
+        self.update_button = PrimaryPushButton(tr('Update'))
         self.update_button.setEnabled(False)
         self.update_button.hide()
         self.update_button.clicked.connect(lambda: self._interact(self.update_framework))
         self.resource_status = QLabel()
         self.resource_status.setTextFormat(Qt.TextFormat.PlainText)
         self.resource_status.setWordWrap(True)
-        self.resource_button = QPushButton(tr('Download and preview'))
-        self.resource_button.clicked.connect(lambda: self._interact(self.open_resource_update))
-        self.render_resource_update()
-        for title, widgets in ((tr('Announcements'), (self.announcement, view_release)), (tr('Disclaimer'), (disclaimer,))):
-            card = CardWidget()
-            content = QVBoxLayout(card)
-            content.setContentsMargins(20, 20, 20, 20)
-            content.addWidget(SubtitleLabel(title))
-            for widget in widgets:
-                content.addWidget(widget)
-            information.addWidget(card)
+        self.resource_button = PrimaryPushButton(tr('Download and preview'))
+        self.resource_preview_again = QPushButton(tr('Preview again'))
+        for button in (self.resource_button, self.resource_preview_again):
+            button.clicked.connect(lambda: self._interact(self.open_resource_update))
+        self.framework_progress = QProgressBar()
+        self.framework_progress.setTextVisible(False)
+        self.framework_progress.setFixedHeight(5)
+        self.framework_progress.hide()
         updates = CardWidget()
         updates.setObjectName('version-updates')
         update_layout = QVBoxLayout(updates)
@@ -682,7 +705,7 @@ class UserWindow(MainWindow):
         header.addWidget(SubtitleLabel(tr('Version & Update')))
         header.addStretch()
         self.mirror_icon = QIcon(str(Path(__file__).with_name('mirror_chyan.png')))
-        self.mirror_settings_button = ToolButton(self.mirror_icon)
+        self.mirror_settings_button = QPushButton(self.mirror_icon, tr('Set up MirrorChyan'))
         self.mirror_settings_button.setObjectName('mirror-cdk-shortcut')
         self.mirror_settings_button.clicked.connect(self.open_mirror_settings)
         quark = ToolButton(FluentIcon.CLOUD)
@@ -695,30 +718,57 @@ class UserWindow(MainWindow):
         github.setToolTip(tr('GitHub repository'))
         github.setAccessibleName(github.toolTip())
         github.clicked.connect(self.open_repository)
-        for button in (self.mirror_settings_button, quark, github):
+        header.addWidget(self.mirror_settings_button)
+        for button in (quark, github):
             button.setFixedSize(34, 34)
-            button.setIconSize(QSize(24, 24) if button is self.mirror_settings_button else QSize(18, 18))
+            button.setIconSize(QSize(18, 18))
             header.addWidget(button)
         header.addWidget(self.check_update_button)
         update_layout.addLayout(header)
-        for icon, title, labels, button in (
-            (FluentIcon.APPLICATION, tr('Framework'), (self.framework_version, framework_build_type, self.framework_status), self.update_button),
-            (FluentIcon.FOLDER, tr('Official resource package'), (self.resource_status,), self.resource_button),
+        self.framework_update_badge = QLabel(tr('Update available'))
+        self.resource_update_badge = QLabel(tr('Update available'))
+        for icon, title, labels, buttons, badge in (
+            (FluentIcon.APPLICATION, tr('Framework'),
+             (self.framework_version, framework_build_type, self.framework_status, self.framework_progress),
+             (self.update_button,), self.framework_update_badge),
+            (FluentIcon.FOLDER, tr('Official resource package'), (self.resource_status,),
+             (self.resource_button, self.resource_preview_again), self.resource_update_badge),
         ):
-            update_layout.addSpacing(6)
+            divider = QFrame()
+            divider.setFrameShape(QFrame.Shape.HLine)
+            divider.setFixedHeight(1)
+            setCustomStyleSheet(divider, 'QFrame {background:#e5e5e5; border:0;}', 'QFrame {background:#444; border:0;}')
+            update_layout.addWidget(divider)
             row = QHBoxLayout()
             symbol = IconWidget(icon)
             symbol.setFixedSize(18, 18)
             row.addWidget(symbol, alignment=Qt.AlignmentFlag.AlignTop)
             details = QVBoxLayout()
-            details.addWidget(StrongBodyLabel(title))
+            title_row = QHBoxLayout()
+            title_row.addWidget(StrongBodyLabel(title))
+            setCustomStyleSheet(
+                badge, 'QLabel {background:#e4f4f2; color:#005f59; border-radius:7px; padding:2px 6px;}',
+                'QLabel {background:#15433f; color:#b4eee8; border-radius:7px; padding:2px 6px;}')
+            title_row.addWidget(badge)
+            title_row.addStretch()
+            details.addLayout(title_row)
             for label in labels:
-                label.setWordWrap(True)
                 details.addWidget(label)
             row.addLayout(details, 1)
-            row.addWidget(button, alignment=Qt.AlignmentFlag.AlignVCenter)
+            for button in buttons:
+                row.addWidget(button, alignment=Qt.AlignmentFlag.AlignVCenter)
             update_layout.addLayout(row)
+        self.framework_update_badge.hide()
+        self.render_resource_update()
         information.addWidget(updates)
+        for title, widgets in ((tr('Announcements'), (self.announcement, view_release)), (tr('Disclaimer'), (disclaimer,))):
+            card = CardWidget()
+            content = QVBoxLayout(card)
+            content.setContentsMargins(20, 20, 20, 20)
+            content.addWidget(SubtitleLabel(title))
+            for widget in widgets:
+                content.addWidget(widget)
+            information.addWidget(card)
         information.addStretch()
         dash.addLayout(information, 1)
         self.navigationInterface.addItemHeader(tr('GENERAL'))
@@ -826,12 +876,15 @@ class UserWindow(MainWindow):
         self.mirror_cdk_row.setObjectName('mirror-cdk-settings')
         cdk_row = QHBoxLayout(self.mirror_cdk_row)
         cdk_row.setContentsMargins(0, 0, 0, 0)
-        cdk_row.addWidget(StrongBodyLabel(tr('MirrorChyan CDK')))
+        mirror_symbol = IconWidget(self.mirror_icon)
+        mirror_symbol.setFixedSize(21, 21)
+        cdk_row.addWidget(mirror_symbol)
+        cdk_row.addWidget(StrongBodyLabel(tr('MirrorChyan')))
         self.mirror_cdk_status = NativeLabel()
         cdk_row.addWidget(self.mirror_cdk_status)
         cdk_row.addStretch()
-        cdk_row.addWidget(HyperlinkButton(FluentIcon.LINK, MIRROR_PROJECT_URL, tr('Open the MirrorChyan project page')))
-        self.set_cdk_button = QPushButton(tr('Set'))
+        cdk_row.addWidget(HyperlinkButton(FluentIcon.LINK, MIRROR_PROJECT_URL, tr('Get a CDK')))
+        self.set_cdk_button = PrimaryPushButton(tr('Set CDK'))
         self.set_cdk_button.setAccessibleName(tr('Set MirrorChyan CDK'))
         self.set_cdk_button.clicked.connect(self.open_mirror_cdk_dialog)
         cdk_row.addWidget(self.set_cdk_button)
@@ -840,6 +893,21 @@ class UserWindow(MainWindow):
         self.clear_cdk_button.clicked.connect(lambda: self._interact(lambda: self.save_mirror_cdk('')))
         cdk_row.addWidget(self.clear_cdk_button)
         application_layout.addWidget(self.mirror_cdk_row)
+        mirror_usage = QLabel(tr('Accelerates downloads for the framework, official resources and theme pack mapping.'))
+        mirror_usage.setWordWrap(True)
+        application_layout.addWidget(mirror_usage)
+        support = CardWidget()
+        support.setObjectName('mirror-support')
+        support_layout = QVBoxLayout(support)
+        support_layout.addWidget(StrongBodyLabel(tr('Support plan')))
+        for text in (
+            tr('MirrorChyan shares part of its revenue with LALC developers. This share supports the built-in Agent in maintaining workflows.'),
+            tr('The results are published in official resource packages that every LALC user can get for free from the Dashboard.'),
+        ):
+            notice = QLabel(text)
+            notice.setWordWrap(True)
+            support_layout.addWidget(notice)
+        application_layout.addWidget(support)
         self.mirror_cdk_saved = secret_path(service.data_root, CDK_SECRET).is_file()
         self.set_cdk_button.setEnabled(sys.platform == 'win32')
         if sys.platform != 'win32':
@@ -853,15 +921,16 @@ class UserWindow(MainWindow):
             self.steam_directory.setText(load_steam_root(service.data_root) or '')
         except Exception as error:
             service.logger.error('Cannot read Steam directory settings: %s', error)
-        application_layout.addWidget(self.steam_directory)
-        steam_buttons = QHBoxLayout()
-        browse_steam = QPushButton(tr('Choose Steam directory'))
-        browse_steam.clicked.connect(lambda: self.choose_steam_directory())
-        steam_buttons.addWidget(browse_steam)
+        steam_path = QHBoxLayout()
+        steam_path.addWidget(self.steam_directory, 1)
         save_steam = QPushButton(tr('Save Steam directory'))
         save_steam.clicked.connect(lambda: self._interact(self.save_steam_directory))
-        steam_buttons.addWidget(save_steam)
-        application_layout.addLayout(steam_buttons)
+        steam_path.addWidget(save_steam)
+        browse_steam = QPushButton(FluentIcon.FOLDER, tr('Choose folder'))
+        browse_steam.setAccessibleName(tr('Choose Steam directory'))
+        browse_steam.clicked.connect(self.choose_steam_directory)
+        steam_path.addWidget(browse_steam)
+        application_layout.addLayout(steam_path)
         from .i18n import load_language
         application_layout.addWidget(QLabel(tr("Interface language")))
         self.language_choice = QComboBox()
@@ -976,25 +1045,14 @@ class UserWindow(MainWindow):
     def show_mirror_cdk_state(self):
         """将已保存状态同步到设置和首页，无需联网。"""
         status = tr('MirrorChyan CDK: set') if self.mirror_cdk_saved else tr('MirrorChyan CDK: not set')
-        show_secret_status(self.mirror_cdk_status, self.mirror_cdk_saved)
         self.mirror_cdk_status.setAccessibleName(status)
         self.mirror_settings_button.setToolTip(status)
         self.mirror_settings_button.setAccessibleName(status)
         self.clear_cdk_button.setEnabled(sys.platform == 'win32' and self.mirror_cdk_saved)
-        if self.mirror_cdk_saved:
-            pixmap = QPixmap(48, 48)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            with QPainter(pixmap) as painter:
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.drawPixmap(0, 0, self.mirror_icon.pixmap(42, 42))
-                painter.setPen(QPen(Qt.GlobalColor.white, 2))
-                painter.setBrush(QColor('#168160'))
-                painter.drawEllipse(QRectF(25, 25, 22, 22))
-                painter.drawLine(QPointF(30, 36), QPointF(34, 40))
-                painter.drawLine(QPointF(34, 40), QPointF(42, 32))
-        else:
-            pixmap = self.mirror_icon.pixmap(QSize(48, 48), QIcon.Mode.Disabled)
-        self.mirror_settings_button.setIcon(QIcon(pixmap))
+        self.mirror_settings_button.setText(tr('MirrorChyan · CDK saved') if self.mirror_cdk_saved
+                                            else tr('Set up MirrorChyan'))
+        self.mirror_cdk_status.setText(tr('CDK saved') if self.mirror_cdk_saved else tr('CDK not set'))
+        self.set_cdk_button.setText(tr('Change CDK') if self.mirror_cdk_saved else tr('Set CDK'))
 
     def open_mirror_settings(self):
         """切换到通用设置并滚动到 CDK 一栏。"""
@@ -1033,6 +1091,9 @@ class UserWindow(MainWindow):
         self.update_button.setEnabled(False)
         self.framework_status.setText(tr('Checking for updates…'))
         self.resource_button.setEnabled(False)
+        self.resource_preview_again.setEnabled(False)
+        self.framework_update_badge.hide()
+        self.resource_update_badge.hide()
         self.resource_status.setText(tr('Checking for updates…'))
         self.announcement.setPlaceholderText(tr('Loading the GitHub release announcement…'))
         variant, mirror = self.framework_variant, self.framework_build.get('mirror', {})
@@ -1070,6 +1131,8 @@ class UserWindow(MainWindow):
         current = version_number(self.framework_build['version'])
         installable = max(filter(None, (github_package, mirror if self.mirror_cdk_saved else None)), default=None)
         self.framework_target = installable if installable and current and installable > current else None
+        self.framework_update_badge.setVisible(bool(newest and current and newest > current
+                                                    and '-beta.' not in self.framework_build['version']))
         self.update_button.setEnabled(bool(self.framework_target) and self.can_install_update)
         self.update_button.setVisible(self.update_button.isEnabled())
         self.update_button.setText(tr('Update to {0}').format('.'.join(map(str, self.framework_target)))
@@ -1095,7 +1158,9 @@ class UserWindow(MainWindow):
         from .default_resources import viewed_resource_packages
         result = self.release_status
         resource = result.resource if result is not None else None
-        self.resource_button.setVisible(resource is not None)
+        self.resource_button.hide()
+        self.resource_preview_again.hide()
+        self.resource_update_badge.hide()
         if resource is None:
             if result is None:
                 message = tr('Official resource updates have not been checked.')
@@ -1109,8 +1174,11 @@ class UserWindow(MainWindow):
         viewed = resource.sha256 in viewed_resource_packages(self.service.data_root)
         self.resource_status.setText(tr('Latest resource package: {0}\nAlready viewed.').format(date) if viewed
                                      else tr('Latest resource package: {0}\nA new package is available to import.').format(date))
-        self.resource_button.setText(tr('Preview again') if viewed else tr('Download and preview'))
+        self.resource_button.setVisible(not viewed)
+        self.resource_preview_again.setVisible(viewed)
+        self.resource_update_badge.setVisible(not viewed)
         self.resource_button.setEnabled(True)
+        self.resource_preview_again.setEnabled(True)
 
     def open_resource_update(self):
         """下载校验后走普通分享导入，关闭预览不写入任何资源。"""
@@ -1133,11 +1201,13 @@ class UserWindow(MainWindow):
         self.update_button.setEnabled(False)
         self.check_update_button.setEnabled(False)
         self.framework_status.setText(tr('Downloading and verifying the update…'))
+        self.framework_update_badge.hide()
 
         def prepare():
             try:
                 workspace = prepare_update(self.service.data_root, self.release_status, self.framework_target,
-                                           self.framework_variant, self.framework_build.get('mirror', {}), lambda: self.closing)
+                                           self.framework_variant, self.framework_build.get('mirror', {}),
+                                           lambda: self.closing, self.framework_download_progress.emit)
             except OSError:
                 return None
             if self.closing and workspace:
@@ -1146,6 +1216,7 @@ class UserWindow(MainWindow):
             return workspace
 
         def ready(workspace):
+            self.framework_progress.hide()
             self.update_workspace = workspace
             if workspace:
                 self.show_prepared_update()
@@ -1155,6 +1226,17 @@ class UserWindow(MainWindow):
             self.update_button.setEnabled(bool(workspace))
 
         self.launch(prepare, ready)
+
+    @Slot(str, object, object)
+    def show_framework_download_progress(self, channel, done, total):
+        if self.closing or self.update_workspace is not None:
+            return
+        text = tr('Downloading via {0}').format(tr(channel))
+        percent = min(100, done * 100 // total) if total else 0
+        self.framework_progress.setRange(0, 100 if total else 0)
+        self.framework_progress.setValue(percent)
+        self.framework_status.setText(text + (f' · {percent}%' if total else ''))
+        self.framework_progress.show()
 
     def show_prepared_update(self):
         self.check_update_button.setEnabled(False)
