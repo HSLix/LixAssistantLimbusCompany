@@ -19,7 +19,7 @@ from .focused import FocusedAutomationSession, MissingTargetWindow, WindowsWindo
 from .assets import AssetLibrary, game_language as checked_game_language
 from .run_logs import ACTION_ENDS, COMPONENT_TIMING_SUMMARY, LIVE_LOG_LIMIT, component_timing_text, is_live_log
 from .control import InputSession
-from .ocr import ocr_service
+from .ocr import OcrService
 from .ledger import LedgerWriteError, WorkflowRunLedger, application_event_totals, workflow_health
 from .manifest import LoadedManifest, ManifestManager, ValidationError
 from .page_resources import PageJsonResources
@@ -77,7 +77,7 @@ class ApplicationService:
         self.window_platform = window_platform
         self.game_language = checked_game_language(game_language)
         self.asset_library = AssetLibrary(self.data_root)
-        self.ocr_service = ocr_service
+        self.ocr_service = OcrService(self.data_root, logger=self.logger)
         self._focused_session: FocusedAutomationSession | None = None
         self._capture_evidence: dict[str, Any] | None = None
         self._staged_crops: dict[str, tuple[bytes, tuple[int, int], dict[str, int], int]] = {}

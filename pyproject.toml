@@ -17,7 +17,8 @@ automation = [
     "opencv-python-headless>=4.10,<5",
     "pillow>=13.0.0",
     "rapidocr==3.10.0",
-    "onnxruntime==1.31.1",
+    "onnxruntime==1.31.1; sys_platform != 'win32' or (platform_machine != 'AMD64' and platform_machine != 'x86_64')",
+    "onnxruntime-directml==1.24.4; sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')",
 ]
 agent = []
 mcp = [

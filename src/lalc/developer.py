@@ -243,11 +243,10 @@ class DeveloperHost:
 
     def recognize_preview(self, snapshot, region=None):
         """只识别已固定的截图；不连接窗口，不替换 Capture 预览。"""
-        from .ocr import ocr_service
         from .recognition import client_image
         with self.service.activity("OCR"):
             pixels, size, _ = snapshot
-            return ocr_service.recognize(client_image(pixels, size), region=region, checkpoint=lambda: None)
+            return self.service.ocr_service.recognize(client_image(pixels, size), region=region, checkpoint=lambda: None)
 
     def match_crop_preview(self, snapshot, region):
         """以固定截图裁剪模板并同图匹配；不截图、不写入素材库。"""

@@ -25,7 +25,8 @@ licenses and notices. Refer to the corresponding distributions and packaged meta
 
 Local OCR includes RapidOCR 3.10.0 (Apache-2.0), its converted PP-OCRv6 Small
 detection and recognition models (upstream Baidu/PaddleOCR rights holders,
-Apache-2.0), and ONNX Runtime 1.31.1 (Microsoft, MIT). Their distribution metadata,
+Apache-2.0), and ONNX Runtime (Microsoft, MIT), with version 1.24.4 and DirectML
+in the Windows x64 build. Their distribution metadata,
 license texts and RapidOCR MODEL_LICENSES.md are included in the packaged application.
 The recognition dictionary is embedded in the model; no separate font is bundled
 for OCR rendering. Sources: https://github.com/RapidAI/RapidOCR and

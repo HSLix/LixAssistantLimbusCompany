@@ -154,7 +154,7 @@ def test_engine_is_lazy_reused_and_serialized(monkeypatch):
             return output()
         finally:
             busy.release()
-    monkeypatch.setattr(service, "_load_engine", lambda: loads.append(1) or engine)
+    monkeypatch.setattr(service, "_load_engine", lambda **_: loads.append(1) or engine)
     assert not loads
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: service.recognize(np.zeros((8, 8, 3), dtype=np.uint8),
@@ -291,3 +291,119 @@ def test_engine_params_limit_onnxruntime_threads(monkeypatch, tmp_path):
     assert seen["EngineConfig.onnxruntime.intra_op_num_threads"] == 4
     assert seen["EngineConfig.onnxruntime.inter_op_num_threads"] == 1
     assert seen["Det.model_path"] == str(det) and seen["Rec.model_path"] == str(rec)
+
+
+@pytest.mark.parametrize("rec_provider", ["DmlExecutionProvider", "CPUExecutionProvider"])
+def test_directml_probes_both_models_before_using_gpu(monkeypatch, tmp_path, rec_provider, caplog):
+    import onnxruntime as ort
+    from omegaconf import OmegaConf
+
+    paths = {f"PP-OCRv6_{task}_small.onnx": tmp_path / task for task in ("det", "rec")}
+    engine = SimpleNamespace(cfg=OmegaConf.create({"Det": {}, "Rec": {}}))
+    sessions = []
+
+    class Session:
+        def __init__(self, model, *, sess_options, providers):
+            assert not sess_options.enable_mem_pattern
+            assert providers == ["DmlExecutionProvider", "CPUExecutionProvider"]
+            self.provider = rec_provider if model == str(tmp_path / "rec") else "DmlExecutionProvider"
+            self.fallback = True
+            sessions.append(self)
+
+        def get_providers(self):
+            return [self.provider]
+
+        def disable_fallback(self):
+            self.fallback = False
+
+    monkeypatch.setattr(ort, "get_available_providers", lambda: ["CPUExecutionProvider"])
+    monkeypatch.setattr(ort, "InferenceSession", Session)
+    service = OcrService()
+    assert not service._try_directml(engine, paths, 2, 1)
+    assert not sessions
+    assert not caplog.records
+    service._preference = "directml"
+    assert not service._try_directml(engine, paths, 2, 1)
+    assert caplog.records[-1].levelname == "ERROR"
+
+    monkeypatch.setattr(ort, "get_available_providers", lambda: ["DmlExecutionProvider", "CPUExecutionProvider"])
+    enabled = service._try_directml(engine, paths, 2, 1)
+    assert len(sessions) == 2
+    if rec_provider == "DmlExecutionProvider":
+        assert enabled and engine.cfg.Det.session is sessions[0] and engine.cfg.Rec.session is sessions[1]
+        assert not any(session.fallback for session in sessions)
+    else:
+        assert not enabled and "session" not in engine.cfg.Det and "session" not in engine.cfg.Rec
+        assert caplog.records[-1].levelname == "ERROR"
+
+
+def test_gpu_error_retries_frame_on_cpu_until_setting_changes(monkeypatch, tmp_path, caplog):
+    from rapidocr.inference_engine.onnxruntime.main import ONNXRuntimeError
+
+    from lalc.application_settings import save_application_setting
+
+    service = OcrService(tmp_path)
+    service.automatic_backend = None
+    loads = []
+    frames = []
+
+    def load(*, use_directml=False):
+        backend = "directml" if use_directml else "cpu"
+        loads.append(backend)
+        service._using_directml = backend == "directml"
+
+        def infer(image, **_):
+            frames.append(image.tolist())
+            if backend == "directml":
+                raise ONNXRuntimeError("device unavailable")
+            return output()
+
+        return infer
+
+    monkeypatch.setattr(service, "_load_engine", load)
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    service.recognize(image, checkpoint=lambda: None)
+    assert loads == ["directml", "cpu"] and frames == [image.tolist()] * 2
+    assert service.automatic_backend == "cpu"
+    assert caplog.records[-1].levelname == "ERROR"
+    service.recognize(image, checkpoint=lambda: None)
+    assert loads == ["directml", "cpu"]
+    save_application_setting(tmp_path, "ocr_backend", "cpu")
+    service.recognize(image, checkpoint=lambda: None)
+    assert loads == ["directml", "cpu"]
+    save_application_setting(tmp_path, "ocr_backend", "directml")
+    service.recognize(image, checkpoint=lambda: None)
+    assert loads == ["directml", "cpu", "directml", "cpu"]
+
+
+@pytest.mark.parametrize("gpu_available", [True, False])
+def test_startup_resolves_default_and_reuses_prepared_engine(monkeypatch, tmp_path, gpu_available):
+    from lalc.application_settings import load_application_settings
+
+    service = OcrService(tmp_path)
+    service.automatic_backend = None
+    loads = []
+
+    def load(*, use_directml=False):
+        loads.append(use_directml)
+        service._using_directml = gpu_available
+        return lambda *args, **kwargs: output()
+
+    monkeypatch.setattr(service, "_load_engine", load)
+    service.prepare_startup()
+    assert service.automatic_backend == ("directml" if gpu_available else "cpu")
+    assert load_application_settings(tmp_path) == {}
+    assert len(service.recognize(np.zeros((8, 8, 3), dtype=np.uint8),
+                                 checkpoint=lambda: None)["items"]) == 2
+    assert loads == [True]
+
+
+def test_startup_skips_gpu_when_cpu_is_saved(monkeypatch, tmp_path):
+    from lalc.application_settings import save_application_setting
+
+    save_application_setting(tmp_path, "ocr_backend", "cpu")
+    service = OcrService(tmp_path)
+    service.automatic_backend = None
+    monkeypatch.setattr(service, "_load_engine", lambda **_: pytest.fail("启动时不得加载 CPU 配置的模型"))
+    service.prepare_startup()
+    assert service.automatic_backend is None

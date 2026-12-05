@@ -60,6 +60,42 @@ def test_general_settings_sharing_buttons_are_import_then_export_in_one_row(wind
     assert calls == [False, True]
 
 
+def test_general_settings_saves_ocr_backend_and_restores_selection_on_write_error(windows, monkeypatch):
+    from lalc import gui
+    from lalc.application_settings import load_application_settings
+    from lalc.i18n import tr
+
+    _, owner, user, _ = windows
+    ocr = owner.service.ocr_service
+    ocr.automatic_backend = None
+    user.refresh_ocr_backend()
+    assert user.ocr_backend_choice.currentData() == "system"
+    assert user.ocr_backend_status.text() == tr("Checking GPU support…")
+    monkeypatch.setattr(ocr, "prepare_startup", lambda: setattr(ocr, "automatic_backend", "cpu"))
+    owner.start_ocr_check()
+    owner.ocr_check_thread.join()
+    owner.bridge.flush()
+    assert user.ocr_backend_choice.currentData() == "system"
+    assert user.ocr_backend_status.text() == tr("Automatically selected {0}.").format("CPU")
+    assert "ocr_backend" not in load_application_settings(owner.service.data_root)
+
+    choice = user.ocr_backend_choice
+    choice.setCurrentIndex(choice.findData("directml"))
+    choice.activated.emit(choice.currentIndex())
+    owner.render_state(owner.service.status)
+    assert choice.currentData() == "directml"
+    assert load_application_settings(owner.service.data_root)["ocr_backend"] == "directml"
+
+    def reject(*args):
+        raise OSError("settings write failed")
+
+    monkeypatch.setattr(gui, "save_application_setting", reject)
+    monkeypatch.setattr(user, "_interact", lambda action: pytest.raises(OSError, action))
+    choice.setCurrentIndex(choice.findData("cpu"))
+    choice.activated.emit(choice.currentIndex())
+    assert choice.currentData() == "directml"
+
+
 def test_general_settings_switches_live_and_restores_saved_theme(windows, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPalette

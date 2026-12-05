@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import logging
 import math
 import os
+import sys
 import threading
 import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
+from .application_settings import DEFAULT_OCR_BACKEND, load_application_settings
 
 MODEL_HASHES = {
     "PP-OCRv6_det_small.onnx": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
@@ -99,13 +102,45 @@ def model_files() -> dict[str, Path]:
 
 
 class OcrService:
-    """首次使用加载模型，复用同一 CPU 实例；返回原图坐标和 JSON 数据。"""
+    """按本机设置复用串行 OCR 实例；返回原图坐标和 JSON 数据。"""
 
-    def __init__(self) -> None:
+    def __init__(self, data_root: Path | None = None, *, logger: logging.Logger | None = None) -> None:
+        self._data_root = data_root
+        self._logger = logger or logging.getLogger(__name__)
+        self.automatic_backend = None if sys.platform == "win32" else "cpu"
+        self._preference = DEFAULT_OCR_BACKEND
+        self._using_directml = False
         self._engine = None
         self._lock = threading.Lock()
 
-    def _load_engine(self):
+    def prepare_startup(self) -> None:
+        """提前准备 GPU 会话；CPU 仍在实际识别时加载。"""
+        with self._lock:
+            try:
+                self._prepare_engine(gpu_only=True)
+            except Exception:
+                if self.automatic_backend is None:
+                    self.automatic_backend = "cpu"
+                self._logger.exception("Could not check DirectML at startup.")
+
+    def _prepare_engine(self, *, gpu_only: bool = False) -> None:
+        """锁内读取最新偏好并缓存所需引擎；自动选择只保留在本进程。"""
+        settings = load_application_settings(self._data_root) if self._data_root is not None else {}
+        preference = settings.get("ocr_backend", DEFAULT_OCR_BACKEND)
+        use_directml = (preference == "directml"
+                        or (preference == DEFAULT_OCR_BACKEND and self.automatic_backend != "cpu"))
+        if gpu_only and not use_directml:
+            return
+        if preference != self._preference:
+            self._preference = preference
+            if use_directml != self._using_directml:
+                self._engine = None
+        if self._engine is None:
+            self._engine = self._load_engine(use_directml=use_directml)
+            if use_directml:
+                self.automatic_backend = "directml" if self._using_directml else "cpu"
+
+    def _load_engine(self, *, use_directml: bool = False):
         """显式使用本地模型，禁用方向分类及 SDK 默认的识别分数过滤。"""
         paths = model_files()
         from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
@@ -126,7 +161,64 @@ class OcrService:
                 f"{stage}.ocr_version": OCRVersion.PPOCRV6,
                 f"{stage}.model_path": str(paths[f"PP-OCRv6_{task}_small.onnx"]),
             })
-        return RapidOCR(params=params)
+        engine = RapidOCR(params=params)
+        self._using_directml = False
+        if use_directml:
+            self._using_directml = self._try_directml(engine, paths, intra, inter)
+        return engine
+
+    def _try_directml(self, engine, paths: dict[str, Path], intra: int, inter: int) -> bool:
+        """以两个实际 OCR 模型检查本机能否创建 GPU 推理会话。"""
+        import onnxruntime as ort
+        from omegaconf import flag_override
+
+        provider = "DmlExecutionProvider"
+        log_fallback = self._logger.error if self._preference == "directml" else self._logger.info
+        if provider not in ort.get_available_providers():
+            log_fallback("DirectML is unavailable; OCR is using CPU.")
+            return False
+        options = ort.SessionOptions()
+        options.enable_mem_pattern = False
+        options.enable_cpu_mem_arena = False
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.intra_op_num_threads = intra
+        options.inter_op_num_threads = inter
+        sessions = []
+        try:
+            for task in ("det", "rec"):
+                session = ort.InferenceSession(str(paths[f"PP-OCRv6_{task}_small.onnx"]), sess_options=options,
+                                               providers=[provider, "CPUExecutionProvider"])
+                if session.get_providers()[:1] != [provider]:
+                    log_fallback("DirectML fell back on the OCR %s model; OCR is using CPU.", task)
+                    return False
+                session.disable_fallback()
+                sessions.append(session)
+        except Exception as error:
+            log_fallback("DirectML OCR initialization failed; OCR is using CPU: %s", error)
+            return False
+        # RapidOCR 支持注入原生会话；配置对象默认禁止保存这类 Python 对象。
+        for config, session in zip((engine.cfg.Det, engine.cfg.Rec), sessions, strict=True):
+            with flag_override(config, "allow_objects", True):
+                config.session = session
+        self._logger.info("OCR is using DirectML.")
+        return True
+
+    def _infer(self, image, det_options, checkpoint):
+        """本次检测参数只作用于当前调用，推理失败后也恢复默认值。"""
+        detector = None
+        default_postprocess = None
+        try:
+            if det_options:
+                detector = self._engine._load_det_model()
+                default_postprocess = detector.postprocess_op
+                settings = {key: self._engine.cfg.Det[key] for key in _DET_OPTIONS}
+                detector.postprocess_op = type(default_postprocess)(**(settings | det_options))
+            checkpoint()
+            return self._engine(image.copy(), use_cls=False, text_score=0.0)
+        finally:
+            if detector is not None:
+                detector.postprocess_op = default_postprocess
 
     def recognize(self, image, *, region: dict[str, int] | None = None,
                   min_score: float = 0.0, det_options: dict[str, Any] | None = None,
@@ -146,22 +238,25 @@ class OcrService:
         # SDK 会修改实例上的推理参数，同一实例不能并发使用。
         with self._lock:
             checkpoint()
-            detector = None
-            default_postprocess = None
             try:
-                if self._engine is None:
+                self._prepare_engine()
+                crop = image[y:y + height, x:x + width]
+                try:
+                    result = self._infer(crop, det_options, checkpoint)
+                except Exception as error:
+                    if not self._using_directml:
+                        raise
+                    from rapidocr.inference_engine.onnxruntime.main import ONNXRuntimeError
+
+                    if not isinstance(error, ONNXRuntimeError):
+                        raise
+                    checkpoint()
+                    self._logger.error("DirectML OCR inference failed; retrying on CPU: %s", error)
+                    self.automatic_backend = "cpu"
+                    self._engine = None
                     self._engine = self._load_engine()
-                if det_options:
-                    # 固定版本的 SDK 只支持逐次覆盖部分参数；替换后处理以复用模型并隔离本次设置。
-                    detector = self._engine._load_det_model()
-                    default_postprocess = detector.postprocess_op
-                    settings = {key: self._engine.cfg.Det[key] for key in _DET_OPTIONS}
-                    detector.postprocess_op = type(default_postprocess)(**(settings | det_options))
-                checkpoint()
-                result = self._engine(image[y:y + height, x:x + width].copy(), use_cls=False, text_score=0.0)
+                    result = self._infer(crop, det_options, checkpoint)
             finally:
-                if detector is not None:
-                    detector.postprocess_op = default_postprocess
                 # 原生推理不能即时中断，返回或抛错前均先检查取消和所有权。
                 checkpoint()
         items = []

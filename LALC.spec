@@ -1,4 +1,5 @@
 # Build on Windows x64; user data and optional pi are assembled separately.
+import platform
 import sys
 import tomllib
 from pathlib import Path
@@ -7,6 +8,9 @@ from PySide6.QtCore import QLibraryInfo
 from lalc.ocr import model_files
 
 root = Path(SPECPATH)
+ort_distribution = ("onnxruntime-directml"
+                    if sys.platform == "win32" and platform.machine() in ("AMD64", "x86_64")
+                    else "onnxruntime")
 version_file = None
 if sys.platform == "win32":
     version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
@@ -40,7 +44,7 @@ a = Analysis(
     + sum((copy_metadata(name) for name in (
         "PySide6", "PySide6-Essentials", "PySide6-Addons", "PySide6-Fluent-Widgets",
         "PySideSix-Frameless-Window", "darkdetect",
-        "rapidocr", "onnxruntime",
+        "rapidocr", ort_distribution,
     )), []),
     hiddenimports=["onnxruntime", "rapidocr.inference_engine.onnxruntime", "UnityPy.resources", "PIL.AvifImagePlugin"],
     hookspath=[str(root / "packaging_hooks")],

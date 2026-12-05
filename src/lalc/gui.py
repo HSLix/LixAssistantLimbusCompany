@@ -34,8 +34,9 @@ from qfluentwidgets import (
 
 from .i18n import tr
 from .appearance import DARK_SURFACE, DARK_WINDOW, apply_appearance
-from .application_settings import (DEFAULT_APPEARANCE, DEFAULT_IDLE_SECONDS, MAX_IDLE_SECONDS,
-                                   MIN_IDLE_SECONDS, load_application_settings, save_application_setting)
+from .application_settings import (DEFAULT_APPEARANCE, DEFAULT_IDLE_SECONDS, DEFAULT_OCR_BACKEND,
+                                   MAX_IDLE_SECONDS, MIN_IDLE_SECONDS, load_application_settings,
+                                   save_application_setting)
 from .manifest_source_gui import METADATA_ROLE, NOTES_ROLE, ManifestResultDelegate, manifest_search_text
 from .notifications import NotificationList
 
@@ -792,6 +793,19 @@ class UserWindow(MainWindow):
         self.appearance_choice.currentIndexChanged.connect(lambda: self._interact(self.save_appearance))
         application_layout.addWidget(appearance_label)
         application_layout.addWidget(self.appearance_choice)
+        application_layout.addWidget(QLabel("ONNX Runtime"))
+        self.ocr_backend_choice = QComboBox()
+        self.ocr_backend_choice.setAccessibleName("ONNX Runtime")
+        self.ocr_backend_choice.addItem(tr("Follow system"), userData=DEFAULT_OCR_BACKEND)
+        self.ocr_backend_choice.addItem("DirectML", userData="directml")
+        self.ocr_backend_choice.addItem("CPU", userData="cpu")
+        self._saved_ocr_backend = local_settings.get("ocr_backend", DEFAULT_OCR_BACKEND)
+        self.ocr_backend_choice.activated.connect(lambda: self._interact(self.save_ocr_backend))
+        application_layout.addWidget(self.ocr_backend_choice)
+        self.ocr_backend_status = QLabel()
+        self.ocr_backend_status.setWordWrap(True)
+        application_layout.addWidget(self.ocr_backend_status)
+        self.refresh_ocr_backend()
         idle_label = QLabel(tr('Keyboard and mouse idle time before automatic recovery'))
         idle_label.setWordWrap(True)
         self.input_idle_seconds = QSpinBox()
@@ -1207,6 +1221,35 @@ class UserWindow(MainWindow):
             with QSignalBlocker(self.input_idle_seconds):
                 self.input_idle_seconds.setValue(previous)
             raise
+
+    def refresh_ocr_backend(self):
+        """保留已选模式，将自动检测结果显示在下方。"""
+        index = self.ocr_backend_choice.findData(self._saved_ocr_backend)
+        if self.ocr_backend_choice.currentIndex() != index:
+            self.ocr_backend_choice.setCurrentIndex(index)
+        if self._saved_ocr_backend == DEFAULT_OCR_BACKEND:
+            actual = self.service.ocr_service.automatic_backend
+            text = (tr("Automatically selected {0}.").format("DirectML" if actual == "directml" else "CPU")
+                    if actual else tr("Checking GPU support…"))
+        elif self._saved_ocr_backend == "directml":
+            text = tr("DirectML uses GPU acceleration and falls back to CPU if unavailable.")
+        else:
+            text = ""
+        self.ocr_backend_status.setText(text)
+        self.ocr_backend_status.setVisible(bool(text))
+
+    def save_ocr_backend(self):
+        """保存下次 OCR 选用的后端；写入失败时恢复原选择。"""
+        backend = self.ocr_backend_choice.currentData()
+        try:
+            save_application_setting(self.service.data_root, "ocr_backend", backend)
+        except Exception:
+            self.refresh_ocr_backend()
+            raise
+        self._saved_ocr_backend = backend
+        self.refresh_ocr_backend()
+        if backend == DEFAULT_OCR_BACKEND:
+            self.coordinator.start_ocr_check()
 
     def choose_steam_directory(self):
         """只选择客户端目录，保存前不更改版本观测配置。"""
@@ -1655,6 +1698,21 @@ class GuiCoordinator:
         self.bridge = StateBridge(service, self.render_state)
         self.warning_history = []
         self.page_state = None
+        self.ocr_check_thread = None
+
+    def start_ocr_check(self):
+        """后台运行一次本机 GPU 检查，完成后通过 GUI 线程刷新默认项。"""
+        if ((self.ocr_check_thread is not None and self.ocr_check_thread.is_alive())
+                or self.service.ocr_service.automatic_backend is not None
+                or load_application_settings(self.service.data_root).get("ocr_backend") == "cpu"):
+            return
+
+        def check():
+            self.service.ocr_service.prepare_startup()
+            self.bridge.dirty.set()
+
+        self.ocr_check_thread = threading.Thread(target=check, name="ocr-startup", daemon=True)
+        self.ocr_check_thread.start()
 
     def open_window(self, developer=False):
         """复用已有窗口；已关闭的窗口可在同一服务上重新创建。"""
@@ -1855,6 +1913,8 @@ class GuiCoordinator:
         for window in (self.user, self.developer):
             if window is not None:
                 window.render_state(state)
+        if self.user is not None:
+            self.user.refresh_ocr_backend()
         self.refresh_language_choice()
 
     def closed(self, window):
@@ -1883,6 +1943,8 @@ class GuiCoordinator:
                 if self.reloading:
                     window.close()
         self.service.shutdown()
+        if self.ocr_check_thread is not None:
+            self.ocr_check_thread.join()
 
 
 def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, restore=(), ready=None) -> int:
@@ -1940,6 +2002,7 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
             windows = (*windows, "developer")
         for name in windows:
             coordinator.open_window(name == "developer")
+        QTimer.singleShot(0, coordinator.start_ocr_check)
         return app.exec()
     finally:
         interrupt_timer.stop()

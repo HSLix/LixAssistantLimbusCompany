@@ -1,4 +1,4 @@
-"""保存本机主题和自动恢复设置，供界面与无界面运行共用。"""
+"""保存本机主题、自动恢复和 OCR 设置，供界面与无界面运行共用。"""
 
 import json
 from pathlib import Path
@@ -11,12 +11,16 @@ DEFAULT_APPEARANCE = "system"
 DEFAULT_IDLE_SECONDS = 5
 MIN_IDLE_SECONDS = 1
 MAX_IDLE_SECONDS = 120
+DEFAULT_OCR_BACKEND = "system"
+OCR_BACKENDS = (DEFAULT_OCR_BACKEND, "directml", "cpu")
 
 
 def _validate(settings):
-    if (type(settings) is not dict or settings.keys() - {"appearance", "input_idle_seconds"}
+    if (type(settings) is not dict or settings.keys() - {"appearance", "input_idle_seconds", "ocr_backend"}
             or settings.get("appearance", DEFAULT_APPEARANCE) not in APPEARANCES):
         raise ValueError("Invalid application settings.")
+    if settings.get("ocr_backend", DEFAULT_OCR_BACKEND) not in OCR_BACKENDS:
+        raise ValueError("Invalid ONNX Runtime backend.")
     seconds = settings.get("input_idle_seconds", DEFAULT_IDLE_SECONDS)
     if type(seconds) is not int or not MIN_IDLE_SECONDS <= seconds <= MAX_IDLE_SECONDS:
         raise ValueError("Input idle time must be between 1 and 120 seconds.")

@@ -758,6 +758,21 @@ Log: {1}</source>
     </message>
     <message>
       <location filename="../gui.py" />
+      <source>Checking GPU support…</source>
+      <translation>正在检测 GPU 支持…</translation>
+    </message>
+    <message>
+      <location filename="../gui.py" />
+      <source>Automatically selected {0}.</source>
+      <translation>已自动选择 {0}。</translation>
+    </message>
+    <message>
+      <location filename="../gui.py" />
+      <source>DirectML uses GPU acceleration and falls back to CPU if unavailable.</source>
+      <translation>DirectML 使用 GPU 加速，不可用时自动使用 CPU。</translation>
+    </message>
+    <message>
+      <location filename="../gui.py" />
       <source>Keyboard and mouse idle time before automatic recovery</source>
       <translation>自动恢复前的键鼠空闲时间</translation>
     </message>
