@@ -98,6 +98,7 @@ class ApplicationService:
         self._runtime_session_key = None
         self._run_options = {"automatic_repair_default": True}
         self._run_idle_seconds: int | None = None
+        self._ocr_warnings: set[str] = set()
         self._state: dict[str, Any] = {
             "phase": "idle",
             "paused": False,
@@ -521,6 +522,13 @@ class ApplicationService:
             )
             checkpoint()
             if session.observation == observation:
+                warning = result.pop("ocr_warning", None)
+                if warning is not None and warning not in self._ocr_warnings:
+                    self._emit("component_log", {
+                        "logical_name": "observe.ocr", "role": "trusted_action",
+                        "level": "warning", "message": warning,
+                    })
+                    self._ocr_warnings.add(warning)
                 return {"observation": observation, **result}
 
     def _control_input(self, operation: str, arguments: dict[str, Any]) -> None:
@@ -696,6 +704,7 @@ class ApplicationService:
         self._trace_path = trace_path
         self._ledger = WorkflowRunLedger(self.data_root, run_id)
         self._live_logs.clear()
+        self._ocr_warnings.clear()
         self._mcp_logs.clear()
         self._live_logs_trimmed = False
         self._state.update(

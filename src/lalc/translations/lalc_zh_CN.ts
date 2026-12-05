@@ -772,6 +772,34 @@ Log: {1}</source>
       <translation>DirectML 使用 GPU 加速，不可用时自动使用 CPU。</translation>
     </message>
     <message>
+      <source>DirectML is enabled.</source>
+      <translation>已启用 DirectML。</translation>
+    </message>
+    <message>
+      <source>The current ONNX Runtime does not provide DirectML. OCR switched to CPU.</source>
+      <translation>当前 ONNX Runtime 未提供 DirectML，已自动回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>Could not check DirectML at startup; OCR is using CPU.</source>
+      <translation>启动时未能完成 DirectML 检测，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>DirectML fell back on the OCR det model; OCR is using CPU.</source>
+      <translation>文字检测模型未能启用 DirectML，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>DirectML fell back on the OCR rec model; OCR is using CPU.</source>
+      <translation>文字识别模型未能启用 DirectML，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>DirectML OCR initialization failed; OCR is using CPU.</source>
+      <translation>DirectML 初始化失败，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>DirectML OCR inference failed; OCR is using CPU.</source>
+      <translation>DirectML 推理失败，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
       <location filename="../gui.py" />
       <source>Keyboard and mouse idle time before automatic recovery</source>
       <translation>自动恢复前的键鼠空闲时间</translation>
@@ -783,8 +811,8 @@ Log: {1}</source>
     </message>
     <message>
       <location filename="../gui.py" />
-      <source>Applies from the next run, including after user takeover and before automatic refocusing.</source>
-      <translation>下次运行生效，包括用户接管后与自动聚焦前的等待。</translation>
+      <source>Waits for continuous inactivity after takeover or before refocusing. Applies from the next run.</source>
+      <translation>接管后或自动切回游戏前，需连续空闲。下次运行生效。</translation>
     </message>
     <message>
       <location filename="../gui.py" line="641" />

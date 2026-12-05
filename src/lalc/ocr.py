@@ -110,8 +110,14 @@ class OcrService:
         self.automatic_backend = None if sys.platform == "win32" else "cpu"
         self._preference = DEFAULT_OCR_BACKEND
         self._using_directml = False
+        self._directml_warning: str | None = None
         self._engine = None
         self._lock = threading.Lock()
+
+    @property
+    def directml_warning(self) -> str | None:
+        """供设置页读取已确认的回退原因，避免等待正在执行的推理。"""
+        return self._directml_warning if self.automatic_backend == "cpu" else None
 
     def prepare_startup(self) -> None:
         """提前准备 GPU 会话；CPU 仍在实际识别时加载。"""
@@ -121,6 +127,7 @@ class OcrService:
             except Exception:
                 if self.automatic_backend is None:
                     self.automatic_backend = "cpu"
+                    self._directml_warning = "Could not check DirectML at startup; OCR is using CPU."
                 self._logger.exception("Could not check DirectML at startup.")
 
     def _prepare_engine(self, *, gpu_only: bool = False) -> None:
@@ -164,6 +171,7 @@ class OcrService:
         engine = RapidOCR(params=params)
         self._using_directml = False
         if use_directml:
+            self._directml_warning = None
             self._using_directml = self._try_directml(engine, paths, intra, inter)
         return engine
 
@@ -175,7 +183,8 @@ class OcrService:
         provider = "DmlExecutionProvider"
         log_fallback = self._logger.error if self._preference == "directml" else self._logger.info
         if provider not in ort.get_available_providers():
-            log_fallback("DirectML is unavailable; OCR is using CPU.")
+            self._directml_warning = "DirectML is unavailable; OCR is using CPU."
+            log_fallback(self._directml_warning)
             return False
         options = ort.SessionOptions()
         options.enable_mem_pattern = False
@@ -190,11 +199,13 @@ class OcrService:
                 session = ort.InferenceSession(str(paths[f"PP-OCRv6_{task}_small.onnx"]), sess_options=options,
                                                providers=[provider, "CPUExecutionProvider"])
                 if session.get_providers()[:1] != [provider]:
-                    log_fallback("DirectML fell back on the OCR %s model; OCR is using CPU.", task)
+                    self._directml_warning = f"DirectML fell back on the OCR {task} model; OCR is using CPU."
+                    log_fallback(self._directml_warning)
                     return False
                 session.disable_fallback()
                 sessions.append(session)
         except Exception as error:
+            self._directml_warning = "DirectML OCR initialization failed; OCR is using CPU."
             log_fallback("DirectML OCR initialization failed; OCR is using CPU: %s", error)
             return False
         # RapidOCR 支持注入原生会话；配置对象默认禁止保存这类 Python 对象。
@@ -254,12 +265,15 @@ class OcrService:
                         raise
                     checkpoint()
                     self._logger.error("DirectML OCR inference failed; retrying on CPU: %s", error)
+                    self._directml_warning = "DirectML OCR inference failed; OCR is using CPU."
                     self.automatic_backend = "cpu"
                     self._engine = None
                     self._engine = self._load_engine()
                     result = self._infer(crop, det_options, checkpoint)
                 if include_backend:
                     response["ocr_backend"] = "directml" if self._using_directml else "cpu"
+                    if not self._using_directml and self._preference != "cpu" and self._directml_warning:
+                        response["ocr_warning"] = self._directml_warning
             finally:
                 # 原生推理不能即时中断，返回或抛错前均先检查取消和所有权。
                 checkpoint()

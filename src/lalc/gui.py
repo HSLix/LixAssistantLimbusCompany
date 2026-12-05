@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QTextDocume
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QDialogButtonBox,
+    QBoxLayout, QDialogButtonBox,
     QHBoxLayout,
     QVBoxLayout,
     QWidget,
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from qfluentwidgets import (
     FluentWindow, FluentIcon, InfoBarIcon,
-    CardWidget, SubtitleLabel, TitleLabel, PrimaryPushButton, ListWidget, FlowLayout, SearchLineEdit,
+    CardWidget, CaptionLabel, HorizontalSeparator, SubtitleLabel, TitleLabel, PrimaryPushButton, ListWidget, FlowLayout, SearchLineEdit,
     NavigationAvatarWidget, NavigationItemPosition,
     TransparentToolButton, ToolButton, HyperlinkButton, IconWidget, MessageBox, MessageBoxBase, StrongBodyLabel,
     CustomStyleSheet, isDarkTheme, qconfig, setCustomStyleSheet,
@@ -523,6 +523,34 @@ class MainWindow(FluentWindow):
         self.remote_mcp_nav.setAccessibleName(self.remote_mcp_nav.text())
 
 
+class ApplicationSettingRow(QWidget):
+    """将标题、说明和控件保持在同一行，窄窗口中顺序堆叠。"""
+
+    def __init__(self, title: str, control: QWidget, description: CaptionLabel | None = None):
+        super().__init__()
+        self.row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.row.setContentsMargins(0, 6, 0, 6)
+        self.row.setSpacing(16)
+        copy = QVBoxLayout()
+        copy.setSpacing(3)
+        label = StrongBodyLabel(title)
+        label.setWordWrap(True)
+        copy.addWidget(label)
+        if description is not None:
+            description.setWordWrap(True)
+            description.setTextColor("#5b5b5b", "#c5ced7")
+            copy.addWidget(description)
+        self.row.addLayout(copy, 1)
+        control.setFixedWidth(160)
+        self.row.addWidget(control, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        narrow = event.size().width() < 460
+        self.row.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+        self.row.setSpacing(8 if narrow else 16)
+
+
 class UserWindow(MainWindow):
     """用户只选择 Default 并运行其唯一 Plan；普通配置不占用游戏。"""
 
@@ -833,17 +861,16 @@ class UserWindow(MainWindow):
         application_layout.setContentsMargins(16, 16, 16, 16)
         application_layout.addWidget(SubtitleLabel(tr('Application')))
         local_settings = load_application_settings(service.data_root)
-        appearance_label = QLabel(tr('Appearance'))
+        appearance_label = tr('Appearance')
         self.appearance_choice = QComboBox()
-        self.appearance_choice.setAccessibleName(appearance_label.text())
+        self.appearance_choice.setAccessibleName(appearance_label)
         for label, value in ((tr('Follow system'), 'system'), (tr('Light'), 'light'), (tr('Dark'), 'dark')):
             self.appearance_choice.addItem(label, userData=value)
         self.appearance_choice.setCurrentIndex(self.appearance_choice.findData(
             local_settings.get("appearance", DEFAULT_APPEARANCE)))
         self.appearance_choice.currentIndexChanged.connect(lambda: self._interact(self.save_appearance))
-        application_layout.addWidget(appearance_label)
-        application_layout.addWidget(self.appearance_choice)
-        application_layout.addWidget(QLabel("ONNX Runtime"))
+        application_layout.addWidget(ApplicationSettingRow(appearance_label, self.appearance_choice))
+        application_layout.addWidget(HorizontalSeparator())
         self.ocr_backend_choice = QComboBox()
         self.ocr_backend_choice.setAccessibleName("ONNX Runtime")
         self.ocr_backend_choice.addItem(tr("Follow system"), userData=DEFAULT_OCR_BACKEND)
@@ -851,25 +878,20 @@ class UserWindow(MainWindow):
         self.ocr_backend_choice.addItem("CPU", userData="cpu")
         self._saved_ocr_backend = local_settings.get("ocr_backend", DEFAULT_OCR_BACKEND)
         self.ocr_backend_choice.activated.connect(lambda: self._interact(self.save_ocr_backend))
-        application_layout.addWidget(self.ocr_backend_choice)
-        self.ocr_backend_status = QLabel()
-        self.ocr_backend_status.setWordWrap(True)
-        application_layout.addWidget(self.ocr_backend_status)
+        self.ocr_backend_status = CaptionLabel()
+        application_layout.addWidget(ApplicationSettingRow("ONNX Runtime", self.ocr_backend_choice, self.ocr_backend_status))
         self.refresh_ocr_backend()
-        idle_label = QLabel(tr('Keyboard and mouse idle time before automatic recovery'))
-        idle_label.setWordWrap(True)
+        application_layout.addWidget(HorizontalSeparator())
+        idle_label = tr('Keyboard and mouse idle time before automatic recovery')
         self.input_idle_seconds = QSpinBox()
-        self.input_idle_seconds.setAccessibleName(idle_label.text())
+        self.input_idle_seconds.setAccessibleName(idle_label)
         self.input_idle_seconds.setRange(MIN_IDLE_SECONDS, MAX_IDLE_SECONDS)
         self.input_idle_seconds.setSuffix(" " + tr('seconds'))
         self.input_idle_seconds.setKeyboardTracking(False)
         self.input_idle_seconds.setValue(local_settings.get("input_idle_seconds", DEFAULT_IDLE_SECONDS))
         self.input_idle_seconds.valueChanged.connect(lambda: self._interact(self.save_input_idle_seconds))
-        application_layout.addWidget(idle_label)
-        application_layout.addWidget(self.input_idle_seconds)
-        idle_notice = QLabel(tr('Applies from the next run, including after user takeover and before automatic refocusing.'))
-        idle_notice.setWordWrap(True)
-        application_layout.addWidget(idle_notice)
+        idle_notice = CaptionLabel(tr("Waits for continuous inactivity after takeover or before refocusing. Applies from the next run."))
+        application_layout.addWidget(ApplicationSettingRow(idle_label, self.input_idle_seconds, idle_notice))
         from .agent_settings import secret_path
         from .framework_update import CDK_SECRET
         self.mirror_cdk_row = QWidget()
@@ -1305,19 +1327,29 @@ class UserWindow(MainWindow):
             raise
 
     def refresh_ocr_backend(self):
-        """保留已选模式，将自动检测结果显示在下方。"""
+        """保留所选模式，在设置行显示检测结果或已确认的回退原因。"""
         index = self.ocr_backend_choice.findData(self._saved_ocr_backend)
         if self.ocr_backend_choice.currentIndex() != index:
             self.ocr_backend_choice.setCurrentIndex(index)
-        if self._saved_ocr_backend == DEFAULT_OCR_BACKEND:
-            actual = self.service.ocr_service.automatic_backend
+        ocr = self.service.ocr_service
+        actual = ocr.automatic_backend
+        warning = ocr.directml_warning if self._saved_ocr_backend != "cpu" else None
+        if warning == "DirectML is unavailable; OCR is using CPU.":
+            text = tr("The current ONNX Runtime does not provide DirectML. OCR switched to CPU.")
+        elif warning:
+            text = tr(warning)
+        elif self._saved_ocr_backend == DEFAULT_OCR_BACKEND:
             text = (tr("Automatically selected {0}.").format("DirectML" if actual == "directml" else "CPU")
                     if actual else tr("Checking GPU support…"))
         elif self._saved_ocr_backend == "directml":
-            text = tr("DirectML uses GPU acceleration and falls back to CPU if unavailable.")
+            text = (tr("DirectML is enabled.") if actual == "directml"
+                    else tr("DirectML uses GPU acceleration and falls back to CPU if unavailable."))
         else:
             text = ""
-        self.ocr_backend_status.setText(text)
+        if self.ocr_backend_status.text() != text:
+            colors = ("#805514", "#f5c77b") if warning else ("#5b5b5b", "#c5ced7")
+            self.ocr_backend_status.setTextColor(*colors)
+            self.ocr_backend_status.setText(text)
         self.ocr_backend_status.setVisible(bool(text))
 
     def save_ocr_backend(self):

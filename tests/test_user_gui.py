@@ -86,6 +86,18 @@ def test_general_settings_saves_ocr_backend_and_restores_selection_on_write_erro
     assert choice.currentData() == "directml"
     assert load_application_settings(owner.service.data_root)["ocr_backend"] == "directml"
 
+    ocr._directml_warning = "DirectML is unavailable; OCR is using CPU."
+    owner.render_state(owner.service.status)
+    assert choice.currentData() == "directml"
+    assert user.ocr_backend_status.text() == tr(
+        "The current ONNX Runtime does not provide DirectML. OCR switched to CPU.")
+
+    choice.setCurrentIndex(choice.findData("cpu"))
+    choice.activated.emit(choice.currentIndex())
+    assert user.ocr_backend_status.isHidden()
+    choice.setCurrentIndex(choice.findData("directml"))
+    choice.activated.emit(choice.currentIndex())
+
     def reject(*args):
         raise OSError("settings write failed")
 
@@ -94,6 +106,26 @@ def test_general_settings_saves_ocr_backend_and_restores_selection_on_write_erro
     choice.setCurrentIndex(choice.findData("cpu"))
     choice.activated.emit(choice.currentIndex())
     assert choice.currentData() == "directml"
+
+
+def test_application_settings_align_controls_and_stack_when_narrow(windows):
+    from PySide6.QtWidgets import QBoxLayout
+
+    app, _, user, _ = windows
+    controls = [user.appearance_choice, user.ocr_backend_choice, user.input_idle_seconds]
+    rows = [control.parentWidget() for control in controls]
+    assert len({control.width() for control in controls}) == 1
+    for row in rows:
+        # 脱离设置页约束，实际调整行宽以覆盖窄屏布局。
+        row.setParent(None)
+        row.resize(520, 80)
+        row.show()
+        app.processEvents()
+        assert row.layout().direction() == QBoxLayout.Direction.LeftToRight
+        row.resize(360, 100)
+        app.processEvents()
+        assert row.layout().direction() == QBoxLayout.Direction.TopToBottom
+        row.close()
 
 
 def test_general_settings_switches_live_and_restores_saved_theme(windows, monkeypatch):
