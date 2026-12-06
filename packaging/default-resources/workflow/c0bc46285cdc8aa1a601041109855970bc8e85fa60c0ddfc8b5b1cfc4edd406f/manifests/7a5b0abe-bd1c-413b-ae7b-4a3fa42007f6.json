@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "镜牢主题包页难度核对改到第一轮 4 秒稳定帧之后（原来在进入页面约 0.5 秒就核对）；难度切换后回到循环顶部重新等满 4 秒再识别卡片，避免在顶栏淡入帧上把 ///HARD 判成 not_identified（run 923）。",
+  "AdditionalMessage": "镜牢主题包识别改为逐张卡片的小窗口整组匹配：用详情图标（mirror/theme_pack_detail）命中位置划分卡片窗口，以详情图标下方 150x240 封面为基准四周各放宽 PACK_WINDOW_PAD=12 像素，改用 observe.match_asset_group_in_regions 在同一帧逐窗匹配 mirror/theme_pack（阈值仍为 0.95），多窗口结果按中心去重合并；窗口夹到客户区后放不下封面模板时退回一次整屏整组匹配。逐窗未命中即按本页没有已收录主题包处理（进入收录），不再补整屏匹配。匹配阈值、偏好、收录与选择逻辑均未改。",
   "components": {
     "plan": {
       "component_id": "sha256:ba55ff5d712b484ad7f701b22dbb008eeebfa0068f5247b42181ee1eba8418b4"
@@ -359,7 +359,7 @@
       "component_id": "sha256:ac0883974f9e3f657895e4a73175e026ce5b3c24432ecaec423288161ede47f0"
     },
     "sub_workflow.mirror_theme_pack": {
-      "component_id": "sha256:c60b9e027e3da4d2d0777df6b7ba1ad306fbaf65c9ca1020f6e38a766e40bbaa"
+      "component_id": "sha256:0dfb952ffbba8e1fa7099ee92a0eb2e5488cdcb68c5aa7885a0b551d952c0a74"
     },
     "sub_workflow.stamina_convert": {
       "component_id": "sha256:9bd9bef53f840ddd92361d035698709f7f6aec803b6ce186da52dfb85e27aab1"
@@ -386,8 +386,8 @@
       "component_id": "sha256:4bfee354430ab4c8d744a1c8153d2e0527f8cb32f6150d9a18ec6a05f1439474"
     }
   },
-  "manifest_id": "f088fba2-b448-41cf-9f63-0b955bd38673",
-  "published_at": "2026-12-06T07:37:07.911565+00:00",
+  "manifest_id": "7a5b0abe-bd1c-413b-ae7b-4a3fa42007f6",
+  "published_at": "2026-12-06T07:46:14.784623+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"

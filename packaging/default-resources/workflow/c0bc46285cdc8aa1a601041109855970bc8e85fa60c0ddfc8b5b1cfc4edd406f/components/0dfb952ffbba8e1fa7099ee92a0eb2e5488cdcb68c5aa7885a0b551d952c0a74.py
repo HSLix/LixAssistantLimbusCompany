@@ -13,8 +13,12 @@
    每轮的稳定截图都带 info 日志（含刷新后的第 2、3… 轮），
    便于按轮对照刷新前后的实际卡片名单；
 2. 先用 mirror/theme_pack_detail（每张卡片右上角的放大镜）找出这一页的卡片，
-   再用 mirror/theme_pack 对已收录模板做整组匹配（显式传 PACK_THRESHOLD＝0.95，开发者要求
-   从 Action 默认的 0.9 收紧）认出已收录的主题包；
+   再按详情图标把页面划分成「每张卡片一个搜索窗口」——以详情图标下方 150x240 的封面矩形为基准，
+   四周各放宽 PACK_WINDOW_PAD 像素（比主题包模板大一圈、留点冗余），用
+   observe.match_asset_group_in_regions 在同一帧里逐窗做 mirror/theme_pack 整组匹配
+   （开发者要求：复用自维护饰品按标志划分小区域来加速的那套做法；整组匹配仍显式传
+   PACK_THRESHOLD＝0.95，开发者要求从 Action 默认的 0.9 收紧）认出已收录的主题包；
+   窗口夹到客户区后放不下封面模板时退回一次整屏整组匹配（较慢，与改动前一致）；
    命中中心落在这张卡片的相对窗口内就算同一张卡片（模板就是从详情图标下方裁出来的，
    两者在同一张卡片上的相对位置固定）；
 3. 认不出来的卡片就是还没收录的主题包：在开始这次观察的同一帧里，把每张未收录卡片的详情图标
@@ -77,6 +81,15 @@ CARD_DX_MIN = -170
 CARD_DX_MAX = 60
 CARD_DY_MIN = -40
 CARD_DY_MAX = 420
+# 整组匹配改为「按详情图标划分的逐张卡片小窗口」（开发者要求：复用自维护饰品按标志划分小区域来加速的
+# 做法，窗口只比主题包模板大一圈、留点冗余）：每张卡片以详情图标下方 150x240 的封面矩形为基准
+# （与 _crop_region 完全同一套几何，模板就是从这里裁出来的），四周各放宽 PACK_WINDOW_PAD 像素
+# 作为搜索窗口，交给 observe.match_asset_group_in_regions 在同一帧里分别匹配（模板只读、解码一次）。
+# 整屏可匹配位置约 1131x481≈54 万处；单张卡片的窗口只有 (150+24)x(240+24)，可匹配位置约 25x25≈625 处，
+# 三张卡合计不到整屏的千分之一，整组匹配因此大幅加速。
+PACK_WINDOW_PAD = 12
+# 多窗口结果合并时，命中中心相距不超过这么多像素视为同一处（窗口之间不重叠，正常不会重复）
+PACK_DEDUP_RADIUS = 3
 # 选择偏好与镜牢设置页「主题包」一致：settings.mirror.settings.theme_packs.preferences
 MIRROR_PAGE_ID = "mirror.settings"
 THEME_PACKS_KEY = "theme_packs"
@@ -140,14 +153,91 @@ def _details(ctx: RunContext) -> list:
     return sorted(hits, key=lambda hit: int((hit.get("centerxy") or (0, 0))[0]))
 
 
-def _known(ctx: RunContext) -> list:
-    """对当前帧做一次 mirror/theme_pack 整组匹配（阈值 PACK_THRESHOLD＝0.95）。"""
-    return (
+def _known(ctx: RunContext, details: list, size: dict[str, int]) -> list:
+    """
+    对当前帧做一次 mirror/theme_pack 整组匹配（阈值 PACK_THRESHOLD＝0.95），方式是逐张卡片的小窗口匹配：
+    先用详情图标把页面划分成每张卡片一个窗口（封面四周各放宽 PACK_WINDOW_PAD 像素），
+    再用 observe.match_asset_group_in_regions 在同一帧里逐窗匹配（模板只读、解码一次），
+    多窗口结果按命中中心去重后合并。窗口夹到客户区后放不下封面模板时，退回一次整屏整组匹配
+    （较慢，行为与改动前一致），保证不会因为几何假设漏检。
+    逐窗一张都没命中属于正常结果：这一页没有已收录的主题包，全部卡片都要收录，因此不再补整屏匹配。
+    """
+    windows = _pack_windows(ctx, details, size)
+    if not windows:
+        ctx.log(
+            "主题包页没能按详情图标划出卡片窗口，退回一次整屏整组匹配（较慢）",
+            level="warning",
+            screenshot=True,
+        )
+        return (
+            ctx.action(
+                "observe.match_asset_group", group=PACK_GROUP, threshold=PACK_THRESHOLD
+            )
+            or []
+        )
+    groups = (
         ctx.action(
-            "observe.match_asset_group", group=PACK_GROUP, threshold=PACK_THRESHOLD
+            "observe.match_asset_group_in_regions",
+            group=PACK_GROUP,
+            regions=windows,
+            threshold=PACK_THRESHOLD,
+            nms=True,
         )
         or []
     )
+    hits: list = []
+    centers: list = []
+    for window_hits in groups:
+        for hit in window_hits or []:
+            center = hit.get("centerxy")
+            if not center:
+                continue
+            x, y = int(center[0]), int(center[1])
+            if any(
+                abs(x - seen_x) <= PACK_DEDUP_RADIUS and abs(y - seen_y) <= PACK_DEDUP_RADIUS
+                for seen_x, seen_y in centers
+            ):
+                continue
+            centers.append((x, y))
+            hits.append(hit)
+    ctx.log(
+        f"逐窗匹配：{len(windows)} 张卡片窗口（封面四周各放宽 {PACK_WINDOW_PAD} 像素，"
+        f"阈值 {PACK_THRESHOLD}）共命中 {len(hits)} 个已收录主题包"
+    )
+    if not hits:
+        ctx.log(
+            "逐窗匹配没有命中任何已收录主题包：按这一页确实没有已收录主题包处理，"
+            "这些卡片全部进入收录"
+        )
+    return hits
+
+
+def _pack_windows(ctx: RunContext, details: list, size: dict[str, int]) -> list:
+    """
+    按详情图标把这一页划分成「每张卡片一个搜索窗口」：以详情图标下方 150x240 的封面矩形
+    （与 _crop_region 同一套几何，模板就是从这里裁出来的）为基准，四周各放宽 PACK_WINDOW_PAD 像素，
+    再夹在客户区内（窗口必须完整落在客户区，也不能小于封面模板）。
+    夹完小于 CROP_WIDTH x CROP_HEIGHT 的卡片不参与窗口匹配（整张封面已不在画面内）。
+    返回按详情图标从左到右排列的窗口列表。
+    """
+    width = int(size.get("width") or 0)
+    height = int(size.get("height") or 0)
+    windows: list = []
+    for detail in details:
+        region = _crop_region(detail)
+        x0 = max(region["x"] - PACK_WINDOW_PAD, 0)
+        y0 = max(region["y"] - PACK_WINDOW_PAD, 0)
+        x1 = min(region["x"] + CROP_WIDTH + PACK_WINDOW_PAD, width)
+        y1 = min(region["y"] + CROP_HEIGHT + PACK_WINDOW_PAD, height)
+        if x1 - x0 < CROP_WIDTH or y1 - y0 < CROP_HEIGHT:
+            ctx.log(
+                f"详情图标中心 {tuple(detail.get('centerxy') or ())} 的卡片窗口夹到客户区后"
+                f"小于封面模板 {CROP_WIDTH}x{CROP_HEIGHT}，这张卡片不参与窗口匹配",
+                level="warning",
+            )
+            continue
+        windows.append({"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0})
+    return windows
 
 
 def _crop_region(detail: dict) -> dict[str, int]:
@@ -466,7 +556,7 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
             ctx.log(
                 f"第{round_index}轮：本页 {len(details)} 张卡片里有 {len(marked)} 张带未探索标记"
             )
-        cards = _cards(ctx, details, _known(ctx), prefs, marked)
+        cards = _cards(ctx, details, _known(ctx, details, meta), prefs, marked)
         ctx.log(
             f"第{round_index}轮：{len(details)} 张卡片里按阈值 {PACK_THRESHOLD} 认出 "
             f"{sum(1 for card in cards if card['asset'])} 张已收录主题包，"
