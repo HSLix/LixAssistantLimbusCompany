@@ -41,18 +41,6 @@ jobs:
           RELEASE_MODE: ${{ inputs.release }}
         run: |
           $buildArgs = @()
-          $resourceZip = 'packaging/default-resources.zip'
-          if (Test-Path -LiteralPath $resourceZip) {
-            if (-not (Test-Path -LiteralPath $resourceZip -PathType Leaf)) {
-              throw "Expected a ZIP file at $resourceZip."
-            }
-            $buildArgs += '--default-resources', $resourceZip
-            if ($env:RELEASE_MODE -ne 'build-only') {
-              $buildArgs += '--require-resource-version'
-            }
-          } elseif ($env:RELEASE_MODE -eq 'stable') {
-            throw "Stable releases require $resourceZip in the release commit."
-          }
           if ($env:RELEASE_MODE -eq 'beta') {
             $buildArgs += '--beta', $env:GITHUB_RUN_NUMBER
           }
@@ -100,9 +88,9 @@ jobs:
             release_flags=(--prerelease --latest=false)
             extra_assets=()
           fi
-          if [[ -f packaging/default-resources.zip || $RELEASE_MODE == stable ]]; then
-            shopt -s nullglob
-            resource_assets=(dist/default-resources-*.zip)
+          shopt -s nullglob
+          resource_assets=(dist/default-resources-*.zip)
+          if [[ ${#resource_assets[@]} -gt 0 ]]; then
             if [[ ${#resource_assets[@]} != 1 ]]; then
               echo "Windows build must produce exactly one versioned default resource ZIP." >&2
               exit 1
@@ -110,7 +98,7 @@ jobs:
             extra_assets+=("${resource_assets[0]}")
           fi
           {
-            if [[ ! -f packaging/default-resources.zip ]]; then
+            if [[ ${#resource_assets[@]} == 0 ]]; then
               printf '%s\n' '> [!IMPORTANT]' \
                 '> 此版本未内置默认资源包。运行工作流前，请另行获取并导入与此版本兼容的资源包。' '>' \
                 '> This release does not include default resources. Obtain and import a compatible resource package before running workflows.' ''

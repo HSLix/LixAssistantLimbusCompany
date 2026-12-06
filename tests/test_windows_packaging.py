@@ -14,7 +14,8 @@ import pytest
 from lalc import application
 import lalc.__main__ as cli
 from lalc.resource_version import read_resource_version, resource_asset_name
-from scripts import prepare_default_resource, publish_default_resources
+from scripts import prepare_resource_snapshot, publish_default_resources
+from scripts.resource_snapshot import assemble_snapshot
 from test_sharing import source
 
 
@@ -25,13 +26,14 @@ spec.loader.exec_module(build)
 
 @pytest.fixture
 def prepared_resources(tmp_path, monkeypatch, source):
+    monkeypatch.setattr("lalc.file_content.available_memory", lambda: 8 * 1024**3)
     packaging = tmp_path / "packaging"
     packaging.mkdir()
-    monkeypatch.setattr(prepare_default_resource, "ROOT", tmp_path)
-    monkeypatch.setattr(prepare_default_resource, "default_data_root", lambda: source[0].data_root)
-    prepare_default_resource.main()
+    monkeypatch.setattr(prepare_resource_snapshot, "ROOT", tmp_path)
+    monkeypatch.setattr(prepare_resource_snapshot, "default_data_root", lambda: source[0].data_root)
+    prepare_resource_snapshot.main()
     resource = packaging / "default-resources.zip"
-    return resource, read_resource_version(resource)
+    return resource, assemble_snapshot(packaging / "default-resources", resource)
 
 
 @pytest.fixture
@@ -323,3 +325,52 @@ def test_codesearch_and_model_tampering_are_rejected(agent_resources, tmp_path):
     build.CODESEARCH_ARCHIVE.write_bytes(b'tampered archive')
     with pytest.raises(ValueError, match='codesearch ZIP'):
         build.check_codesearch(build.CODESEARCH_ARCHIVE, build.MODEL_ROOT)
+
+
+def test_snapshot_rejects_missing_modified_and_extra_files(prepared_resources, tmp_path):
+    resource, version = prepared_resources
+    snapshot = resource.parent / "default-resources"
+    index = json.loads((snapshot / "snapshot.json").read_text(encoding="utf-8"))
+    from scripts.resource_snapshot import object_path
+    obj = index["objects"][0]
+    target = snapshot / object_path(obj) / next(iter(obj["files"]))
+    content = target.read_bytes()
+    target.write_bytes(content + b"changed")
+    with pytest.raises(ValueError):
+        assemble_snapshot(snapshot, tmp_path / "bad.zip")
+    target.unlink()
+    with pytest.raises(ValueError, match="缺失"):
+        assemble_snapshot(snapshot, tmp_path / "bad.zip")
+    target.write_bytes(content)
+    (snapshot / "unexpected").write_text("extra")
+    with pytest.raises(ValueError, match="未登记"):
+        assemble_snapshot(snapshot, tmp_path / "bad.zip")
+    assert not (tmp_path / "bad.zip").exists()
+
+
+def test_default_build_uses_snapshot_or_warns(prepared_resources, monkeypatch, capsys):
+    resource, version = prepared_resources
+    monkeypatch.setattr(build, "ROOT", resource.parents[1])
+    selected, selected_version = build.select_resources(None)
+    assert selected_version == version and selected.is_file()
+    assert str(resource.parent / "default-resources") in capsys.readouterr().out
+    import shutil
+    shutil.rmtree(resource.parent / "default-resources")
+    assert build.select_resources(None) == (None, None)
+    assert "警告" in capsys.readouterr().out
+
+
+def test_snapshot_failed_replacement_restores_previous(prepared_resources, monkeypatch):
+    from scripts.resource_snapshot import prepare_snapshot
+    resource, version = prepared_resources
+    snapshot = resource.parent / "default-resources"
+    previous = (snapshot / "snapshot.json").read_bytes()
+    original = Path.rename
+    def fail_pending(path, target):
+        if path.name == "default-resources" and path.parent.name.startswith(".resource-snapshot-"):
+            raise OSError("simulated failure")
+        return original(path, target)
+    monkeypatch.setattr(Path, "rename", fail_pending)
+    with pytest.raises(OSError, match="simulated"):
+        prepare_snapshot(resource, snapshot, version)
+    assert (snapshot / "snapshot.json").read_bytes() == previous

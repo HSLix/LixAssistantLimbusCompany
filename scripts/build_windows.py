@@ -16,6 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 from lalc.work_files import WorkDirectory
 from lalc.ocr import MODEL_HASHES
 from lalc.codesearch import MODEL_REPO, MODEL_REVISION, MODEL_FILES
@@ -222,6 +223,26 @@ def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
     return [destination / path.name for path in outputs]
 
 
+def select_resources(requested, require_version=False):
+    """默认组装仓库快照，缺失时提示并允许纯框架构建。"""
+    from scripts.resource_snapshot import SNAPSHOT, assemble_snapshot
+    source = requested
+    resource_version = None
+    if source is None:
+        snapshot = ROOT / "packaging" / SNAPSHOT
+        if snapshot.exists() or snapshot.is_symlink():
+            print(f"使用默认资源快照：{snapshot}", flush=True)
+            output = ROOT / ".generated/windows-build"
+            output.mkdir(parents=True, exist_ok=True)
+            source = output / "default-resources.zip"
+            resource_version = assemble_snapshot(snapshot, source)
+        else:
+            print(f"\n*** 警告：未发现默认资源快照 {snapshot}；此次构建不含默认资源！ ***\n", flush=True)
+    elif require_version or source.with_suffix(".txt").exists():
+        resource_version = read_resource_version(source)
+    return source, resource_version
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pi-zip", type=Path, default=ROOT / "pi_resources/pi-windows-x64.zip")
@@ -238,21 +259,7 @@ def main(argv=None) -> int:
     archive = args.pi_zip.resolve(strict=True)
     check_pi(archive)
     check_codesearch(args.codesearch_zip, args.models)
-    from lalc.application import default_data_root
-    from lalc.default_resources import DEFAULT_RESOURCE_NAME
-    source = args.default_resources
-    if source is None:
-        local_data = default_data_root()
-        approved_zip = ROOT / "packaging" / DEFAULT_RESOURCE_NAME
-        if not os.environ.get("GITHUB_ACTIONS") and (local_data / "manifests").is_dir():
-            source = local_data
-        elif approved_zip.is_file():
-            source = approved_zip
-    if source is None:
-        print("未发现默认资源包或正式数据目录，此次只构建框架。")
-    resource_version = None
-    if source is not None and (args.require_resource_version or source.with_suffix(".txt").exists()):
-        resource_version = read_resource_version(source)
+    source, resource_version = select_resources(args.default_resources, args.require_resource_version)
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     work = ROOT / ".generated/windows-build"
     env = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(work / "venv")}

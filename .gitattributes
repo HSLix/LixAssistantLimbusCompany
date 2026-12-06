@@ -1,3 +1,5 @@
 # MiniLM 模型按原始字节校验，检出时保留上游换行。
 /codesearch_resources/models/** -text
 /packaging/update_to.bat text eol=crlf
+# 资源快照按文件摘要校验，跨平台检出必须保留原始字节。
+/packaging/default-resources/** -text
