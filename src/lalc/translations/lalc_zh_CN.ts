@@ -728,6 +728,9 @@ Log: {1}</source>
       <source>Execution interrupted</source>
       <translation>执行中断</translation>
     </message>
+    <message><source>Disk space is full</source><translation>磁盘空间已满</translation></message>
+    <message><source>Free up space on the drive containing LALC data ({0}), then retry.</source><translation>请清理 LALC 数据目录所在盘（{0}）的空间后重试。</translation></message>
+    <message><source>Free up space on the drive containing LALC data, then retry.</source><translation>请清理 LALC 数据目录所在磁盘的空间后重试。</translation></message>
     <message>
       <location filename="../gui.py" line="247" />
       <source>Exit</source>
@@ -2357,6 +2360,8 @@ Original pixel region: {2}</source>
     <message><source>Partial export starts with the newest records. Each volume is smaller than 20 MB.</source><translation>局部导出从最新记录开始，每卷小于 20 MB。</translation></message>
     <message><source>Maximum volumes</source><translation>最多卷数</translation></message>
     <message><source>No log records fit in a ZIP smaller than 20 MB.</source><translation>没有可导出的日志记录能装入小于 20 MB 的 ZIP。</translation></message>
+    <message><source>Log exported successfully.</source><translation>日志导出成功。</translation></message>
+    <message><source>Log exported successfully. The ZIP contains separate log ZIP files. Extract it and send the files to Discord one by one to stay under the file size limit.</source><translation>日志导出成功。这个压缩包中包含多个独立的日志 ZIP。解压后可将它们逐个发送到 Discord，以避开发送文件的大小限制。</translation></message>
     <message>
       <source>Log imported successfully</source>
       <translation>日志导入完成</translation>

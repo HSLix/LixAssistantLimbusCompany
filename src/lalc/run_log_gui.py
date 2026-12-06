@@ -618,6 +618,10 @@ class RunLogPage(QWidget):
                 destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
                 if destination:
                     sharing_task(self, lambda: save_log_archive(archives, destination))
+                    QMessageBox.information(
+                        self, tr('Export log'),
+                        tr('Log exported successfully. The ZIP contains separate log ZIP files. Extract it and send the files to Discord one by one to stay under the file size limit.')
+                        if len(archives) > 1 else tr('Log exported successfully.'))
         except InterruptedError:
             pass
         except Exception as error:

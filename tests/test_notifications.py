@@ -134,3 +134,17 @@ def test_run_result_presentation(windows, result, expected):
     _, _, user, _ = windows
     user.notifications.notify_result(result)
     assert user.notifications.cards[0].message == tr(expected)
+
+
+@pytest.mark.parametrize('marker', ['[Errno 28]', 'ENOSPC', 'No space left on device'])
+def test_disk_full_result_has_actionable_notice_and_original_details(windows, marker):
+    from qfluentwidgets import BodyLabel
+    from lalc.i18n import tr
+    _, _, user, _ = windows
+    user.notifications.notify_result({'status': 'interrupted', 'reason': 'ledger_write_failed',
+                                      'failure_message': f'Write failed: {marker}'}, disk='C:')
+    card = user.notifications.cards[0]
+    assert card.message == tr('Disk space is full')
+    assert any(label.text() == tr('Free up space on the drive containing LALC data ({0}), then retry.').format('C:')
+               for label in card.findChildren(BodyLabel))
+    assert marker in card.details

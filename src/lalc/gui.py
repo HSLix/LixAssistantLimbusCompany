@@ -492,7 +492,7 @@ class MainWindow(FluentWindow):
         if state["phase"] == "finished":
             if self.owns_run and not trial:
                 result = state.get("result") or {}
-                self.notifications.notify_result(result)
+                self.notifications.notify_result(result, disk=self.service.data_root.drive)
             self.owns_run = False
             result = state.get("result") or {}
             if result.get("fatal"):
@@ -1791,7 +1791,7 @@ class UserWindow(MainWindow):
             if result.get("fatal"):
                 self.fatal_error(result_diagnostics(result))
             else:
-                self.notifications.notify_result(result)
+                self.notifications.notify_result(result, disk=self.service.data_root.drive)
                 update = state.get("default_update")
                 if update:
                     self.notifications.notify(tr('Repaired version is now the default') if update["status"] == "changed"

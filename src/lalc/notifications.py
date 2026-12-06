@@ -129,8 +129,10 @@ class NotificationList(SimpleCardWidget):
             self.pending.append(card)
         self.refresh()
 
-    def notify_result(self, result):
-        """保留执行结果契约，仅区分完成、失败、手动停止与异常中断的呈现。"""
+    def notify_result(self, result, *, disk=''):
+        """按结果显示通知；磁盘满时提示数据目录所在盘，保留原始诊断。"""
+        details = result_diagnostics(result)
+        summary = ''
         if result.get('status') == 'completed':
             if result.get('all_tasks_succeeded'):
                 message, kind = tr('Execution completed'), 'success'
@@ -138,9 +140,13 @@ class NotificationList(SimpleCardWidget):
                 message, kind = tr('Execution completed with failed tasks'), 'warning'
         elif result.get('reason') == 'user_cancelled':
             message, kind = tr('Execution stopped'), 'stopped'
+        elif any(marker in details for marker in ('[Errno 28]', 'ENOSPC', 'No space left on device')):
+            message, kind = tr('Disk space is full'), 'error'
+            summary = (tr('Free up space on the drive containing LALC data ({0}), then retry.').format(disk)
+                       if disk else tr('Free up space on the drive containing LALC data, then retry.'))
         else:
             message, kind = tr('Execution interrupted'), 'error'
-        self.notify(message, result_diagnostics(result), kind=kind)
+        self.notify(message, details, kind=kind, summary=summary)
 
     def expand(self):
         self.expanded = True

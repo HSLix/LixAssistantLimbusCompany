@@ -344,17 +344,18 @@ def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch, 
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(QDialog, 'exec', accept_options)
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', save)
+    confirmations = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
     page.export_zip()
     assert destination.is_file()
+    assert confirmations[0][2] == 'Log exported successfully.'
     assert order == ['progress', 'save-dialog', 'progress']
     with zipfile.ZipFile(destination) as archive:
         assert json.loads(archive.read('run.json'))['version'] == 3
     monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: ([str(destination)], 'ZIP'))
-    confirmations = []
-    monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
     page.import_zip()
     until(lambda: page.runs.count() == 2)
-    assert len(confirmations) == 1
+    assert len(confirmations) == 2
     assert len(list_logs(tmp_path)) == 2
 
 
@@ -372,8 +373,11 @@ def test_gui_saves_multiple_volumes_together_and_reopens_the_joined_log(log_page
     monkeypatch.setattr(sharing_gui, 'sharing_task', lambda parent, operation: operation())
     destination = tmp_path / 'log-1.zip'
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(destination), 'ZIP'))
-    monkeypatch.setattr(QMessageBox, 'information', lambda *args: None)
+    confirmations = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
     page.export_zip()
+    assert 'separate log ZIP files' in confirmations[0][2]
+    assert 'Discord one by one' in confirmations[0][2]
     assert list(tmp_path.glob('*.zip')) == [destination]
     with zipfile.ZipFile(destination) as archive:
         assert archive.namelist() == ['part-0001.zip', 'part-0002.zip']
