@@ -4,9 +4,11 @@
 """
 
 import io
+import hashlib
 import json
 from pathlib import Path
 import shutil
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -111,6 +113,35 @@ def test_windows_helper_uses_fixed_path_and_cooperative_cancellation(tmp_path, m
             network.optimize_limbus_network(tmp_path, gate)
     else:
         assert network.optimize_limbus_network(tmp_path, gate) == PARTIAL
+    assert not list((tmp_path / "work").iterdir())
+
+
+def test_source_run_extracts_verified_helper_and_cleans_work(tmp_path, monkeypatch):
+    install_page(tmp_path)
+    archive = tmp_path / "helper.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name in (network.HELPER_EXE, "CFST/cfst.exe", "CFST/ip.txt", "licenses/UPSTREAM.txt"):
+            bundle.writestr(name, b"test")
+    monkeypatch.setattr(network, "BABEL_ARCHIVE", archive)
+    monkeypatch.setattr(network, "BABEL_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+    monkeypatch.setattr(network, "sys", SimpleNamespace(platform="win32", executable="python.exe"))
+
+    class Process:
+        def __init__(self, command, *, cwd, stdout, **kwargs):
+            assert Path(command[0]).is_file() and Path(command[0]).parent == cwd
+            assert (cwd / "CFST/cfst.exe").is_file()
+            self.stdin = io.BytesIO()
+            stdout.write(json.dumps(PARTIAL).encode())
+        def __enter__(self): return self
+        def __exit__(self, *args): assert self.stdin.closed
+        def poll(self): return 0
+        def wait(self): return 0
+
+    monkeypatch.setattr(network, "subprocess", SimpleNamespace(Popen=Process, PIPE=-1))
+    assert network.optimize_limbus_network(tmp_path, RunGate()) == PARTIAL
+    assert not list((tmp_path / "work").iterdir())
+    archive.write_bytes(b"tampered")
+    assert network.optimize_limbus_network(tmp_path, RunGate())["reason"] == "helper_unavailable"
     assert not list((tmp_path / "work").iterdir())
 
 

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 from pathlib import Path
 import subprocess
 import sys
 import time
+import zipfile
 from typing import Any
 
 from .file_content import FileContent
-from .page_packages import PageSnapshot, page_entry
+from .page_packages import PageSnapshot, page_entry, _relative
 from .runtime import UserInterruption
 from .work_files import WorkDirectory
 
@@ -21,7 +23,29 @@ PAGE_ID = "limbus.network"
 TASK_ID = "limbus.network"
 HELPER_DIRECTORY = "babel"
 HELPER_EXE = "LALC.BabelHelper.exe"
+BABEL_SHA256 = "b39d671f54e70169b9e9bbbcdec96f6912a8e522300c80d3f75dd4f7e37be524"
+BABEL_ARCHIVE = Path(__file__).resolve().parents[2] / "babel_resources/lalcbabel-win-x64.zip"
 TARGETS = {"download_cdn", "game_api", "notice_api"}
+
+
+def extract_helper(archive: Path, destination: Path, expected_sha256: str) -> None:
+    """校验固定归档及全部路径后解压助手，不接受链接或重复路径。"""
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
+            raise ValueError("LLC_BABEL ZIP 摘要不符。")
+    with zipfile.ZipFile(archive) as bundle:
+        names = set()
+        for item in bundle.infolist():
+            parts = _relative(item.filename.rstrip("/") if item.is_dir() else item.filename)
+            path = "/".join(parts).casefold()
+            if (item.orig_filename != item.filename or path in names
+                    or item.external_attr >> 16 & 0o170000 == 0o120000):
+                raise ValueError(f"Unsafe LLC_BABEL archive path: {item.filename}")
+            names.add(path)
+        required = {HELPER_EXE, "CFST/cfst.exe", "CFST/ip.txt", "licenses/UPSTREAM.txt"}
+        if not required <= {item.filename for item in bundle.infolist() if not item.is_dir()}:
+            raise ValueError("LLC_BABEL ZIP 缺少助手、测速数据或来源记录。")
+        bundle.extractall(destination)
 
 
 def _enabled(data_root: Path) -> bool:
@@ -74,8 +98,8 @@ def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
         return {"status": "failed", "reason": "unsupported_platform", "targets": {}}
 
     helper = Path(sys.executable).absolute().parent / HELPER_DIRECTORY / HELPER_EXE
-    if (not getattr(sys, "frozen", False) or not helper.is_file() or helper.is_symlink()
-            or helper.parent.is_symlink() or helper.parent.is_junction()):
+    if (getattr(sys, "frozen", False) and (not helper.is_file() or helper.is_symlink()
+            or helper.parent.is_symlink() or helper.parent.is_junction())):
         return {"status": "failed", "reason": "helper_unavailable", "targets": {}}
 
     try:
@@ -83,6 +107,13 @@ def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
         root.mkdir(parents=True, exist_ok=True)
         gate.checkpoint()
         with WorkDirectory(dir=root, prefix="limbus-network-") as work:
+            if not getattr(sys, "frozen", False):
+                try:
+                    extract_helper(BABEL_ARCHIVE, Path(work) / HELPER_DIRECTORY, BABEL_SHA256)
+                except (OSError, ValueError, zipfile.BadZipFile):
+                    return {"status": "failed", "reason": "helper_unavailable", "targets": {}}
+                helper = Path(work) / HELPER_DIRECTORY / HELPER_EXE
+                gate.checkpoint()
             output = Path(work) / "result.json"
             errors = Path(work) / "diagnostics.txt"
             with output.open("x+b") as stdout, errors.open("x+b") as stderr, subprocess.Popen(
