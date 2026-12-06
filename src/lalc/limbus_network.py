@@ -5,15 +5,19 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+from contextlib import ExitStack
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 import zipfile
 from typing import Any
 
 from .file_content import FileContent
-from .page_packages import PageSnapshot, page_entry, _relative
+from .page_packages import PageSnapshot, page_entry, real_directory, _relative
+from .process_lock import ProcessLock
 from .runtime import UserInterruption
 from .work_files import WorkDirectory
 
@@ -25,6 +29,7 @@ HELPER_DIRECTORY = "babel"
 HELPER_EXE = "LALC.BabelHelper.exe"
 BABEL_SHA256 = "b39d671f54e70169b9e9bbbcdec96f6912a8e522300c80d3f75dd4f7e37be524"
 BABEL_ARCHIVE = Path(__file__).resolve().parents[2] / "babel_resources/lalcbabel-win-x64.zip"
+SOURCE_WORK = Path(__file__).resolve().parents[2] / "work"
 TARGETS = {"download_cdn", "game_api", "notice_api"}
 
 
@@ -106,13 +111,32 @@ def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
         root = data_root / "work"
         root.mkdir(parents=True, exist_ok=True)
         gate.checkpoint()
-        with WorkDirectory(dir=root, prefix="limbus-network-") as work:
+        with ExitStack() as stack:
+            work = stack.enter_context(WorkDirectory(dir=root, prefix="limbus-network-"))
             if not getattr(sys, "frozen", False):
                 try:
-                    extract_helper(BABEL_ARCHIVE, Path(work) / HELPER_DIRECTORY, BABEL_SHA256)
+                    source_work = real_directory(SOURCE_WORK)
+                    source_work.mkdir(parents=True, exist_ok=True)
+                    stack.enter_context(ProcessLock("limbus-network-helper:" + str(source_work), blocking=True))
+                    destination = real_directory(source_work / HELPER_DIRECTORY)
+                    with WorkDirectory(dir=source_work, prefix="babel-stage-") as stage:
+                        staged = Path(stage) / HELPER_DIRECTORY
+                        extract_helper(BABEL_ARCHIVE, staged, BABEL_SHA256)
+                        gate.checkpoint()
+                        backup = source_work / f"babel-backup-{uuid.uuid4()}"
+                        if destination.exists():
+                            destination.rename(backup)
+                        try:
+                            staged.rename(destination)
+                        except BaseException:
+                            if backup.exists():
+                                backup.rename(destination)
+                            raise
+                        if backup.exists():
+                            shutil.rmtree(backup)
                 except (OSError, ValueError, zipfile.BadZipFile):
                     return {"status": "failed", "reason": "helper_unavailable", "targets": {}}
-                helper = Path(work) / HELPER_DIRECTORY / HELPER_EXE
+                helper = destination / HELPER_EXE
                 gate.checkpoint()
             output = Path(work) / "result.json"
             errors = Path(work) / "diagnostics.txt"

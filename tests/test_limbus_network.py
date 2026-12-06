@@ -116,7 +116,7 @@ def test_windows_helper_uses_fixed_path_and_cooperative_cancellation(tmp_path, m
     assert not list((tmp_path / "work").iterdir())
 
 
-def test_source_run_extracts_verified_helper_and_cleans_work(tmp_path, monkeypatch):
+def test_source_run_replaces_helper_and_preserves_it_on_invalid_archive(tmp_path, monkeypatch):
     install_page(tmp_path)
     archive = tmp_path / "helper.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
@@ -124,6 +124,7 @@ def test_source_run_extracts_verified_helper_and_cleans_work(tmp_path, monkeypat
             bundle.writestr(name, b"test")
     monkeypatch.setattr(network, "BABEL_ARCHIVE", archive)
     monkeypatch.setattr(network, "BABEL_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+    monkeypatch.setattr(network, "SOURCE_WORK", tmp_path / "source-work")
     monkeypatch.setattr(network, "sys", SimpleNamespace(platform="win32", executable="python.exe"))
 
     class Process:
@@ -139,9 +140,15 @@ def test_source_run_extracts_verified_helper_and_cleans_work(tmp_path, monkeypat
 
     monkeypatch.setattr(network, "subprocess", SimpleNamespace(Popen=Process, PIPE=-1))
     assert network.optimize_limbus_network(tmp_path, RunGate()) == PARTIAL
+    helper = network.SOURCE_WORK / network.HELPER_DIRECTORY / network.HELPER_EXE
+    assert helper.read_bytes() == b"test"
+    helper.write_bytes(b"changed")
+    assert network.optimize_limbus_network(tmp_path, RunGate()) == PARTIAL
+    assert helper.read_bytes() == b"test"
     assert not list((tmp_path / "work").iterdir())
     archive.write_bytes(b"tampered")
     assert network.optimize_limbus_network(tmp_path, RunGate())["reason"] == "helper_unavailable"
+    assert helper.read_bytes() == b"test"
     assert not list((tmp_path / "work").iterdir())
 
 
