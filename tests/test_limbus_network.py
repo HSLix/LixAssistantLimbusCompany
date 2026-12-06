@@ -152,14 +152,14 @@ def test_source_run_replaces_helper_and_preserves_it_on_invalid_archive(tmp_path
     assert not list((tmp_path / "work").iterdir())
 
 
-def test_helper_progress_is_reported_at_start_and_every_ten_seconds(tmp_path, monkeypatch):
+def test_helper_progress_is_reported_at_start_and_every_thirty_seconds(tmp_path, monkeypatch):
     install_page(tmp_path)
     app = tmp_path / "application"
     helper = app / network.HELPER_DIRECTORY / network.HELPER_EXE
     helper.parent.mkdir(parents=True)
     helper.touch()
     monkeypatch.setattr(network, "sys", SimpleNamespace(platform="win32", executable=app / "LALC.exe", frozen=True))
-    times = iter((0, 11, 21, 22))
+    times = iter((0, 31, 61, 62))
     monkeypatch.setattr(network, "time", SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _: None))
     logs = []
 
@@ -170,6 +170,8 @@ def test_helper_progress_is_reported_at_start_and_every_ten_seconds(tmp_path, mo
             stdout.write(json.dumps(PARTIAL).encode())
             stderr.write(b'LALC_EVENT {"type":"progress","message":"latency 200/500"}\n')
             stderr.write(b'LALC_EVENT {"type":"debug","message":"DNS details"}\n')
+            stderr.write(b'LALC_EVENT {"type":"warning","message":"service unavailable"}\n')
+            stderr.write('LALC_EVENT {"type":"download_summary","message":"更新 2 个、保留 1 个"}\n'.encode())
             stderr.flush()
 
         def __enter__(self): return self
@@ -182,11 +184,22 @@ def test_helper_progress_is_reported_at_start_and_every_ten_seconds(tmp_path, mo
     assert result == PARTIAL
     info = [message for level, message in logs if level == "info"]
     assert len(info) == 3
-    assert "开始测速" in info[0]
-    assert "latency 200/500" in info[1] and "11 秒" in info[1]
-    assert "latency 200/500" in info[2] and "21 秒" in info[2]
+    assert "候选搜索限时 60 秒" in info[0]
+    assert "latency 200/500" in info[1] and "31 秒" in info[1]
+    assert "latency 200/500" in info[2] and "61 秒" in info[2]
     assert any(level == "debug" and "DNS details" in message for level, message in logs)
+    assert any(level == "warning" and "service unavailable" in message for level, message in logs)
+    assert any("下载节点更新 2 个、保留 1 个" in message for _, message in logs)
     assert any(level == "warning" and "保留原设置" in message for level, message in logs)
+
+
+def test_unchanged_result_distinguishes_no_improvement_from_failure():
+    result = {"status": "unchanged", "reason": None, "targets": {
+        "download_cdn": {"status": "preserved", "reason": "no_better_address"},
+        "game_api": {"status": "preserved", "reason": "no_usable_address"},
+        "notice_api": {"status": "preserved", "reason": "no_usable_address"},
+    }}
+    assert network._helper_result(json.dumps(result)) == result
 
 
 @pytest.mark.parametrize("supports_network", [False, True])

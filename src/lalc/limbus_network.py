@@ -26,7 +26,7 @@ PAGE_ID = "limbus.network"
 TASK_ID = "limbus.network"
 HELPER_DIRECTORY = "babel"
 HELPER_EXE = "LALC.BabelHelper.exe"
-BABEL_SHA256 = "b39d671f54e70169b9e9bbbcdec96f6912a8e522300c80d3f75dd4f7e37be524"
+BABEL_SHA256 = "645af166ada9a568d740e8dfa781f1d07de75ea1be6475376754a092d9a4c859"
 BABEL_ARCHIVE = Path(__file__).resolve().parents[2] / "babel_resources/lalcbabel-win-x64.zip"
 SOURCE_WORK = Path(__file__).resolve().parents[2] / "work"
 TARGETS = {"download_cdn", "game_api", "notice_api"}
@@ -82,10 +82,13 @@ def _helper_result(stdout: str) -> dict[str, Any]:
     for target in targets.values():
         if target in ({"status": "updated"}, {"status": "unchanged"}):
             applied += 1
-        elif target != {"status": "preserved", "reason": "no_usable_address"}:
+        elif target not in ({"status": "preserved", "reason": "no_usable_address"},
+                            {"status": "preserved", "reason": "no_better_address"}):
             raise ValueError("Invalid network helper target state")
-    expected = ("failed" if not applied else "applied" if applied == len(TARGETS) else "partially_applied")
-    if status != expected or reason != ("no_usable_address" if not applied else None):
+    no_better = any(target.get("reason") == "no_better_address" for target in targets.values())
+    expected = ("unchanged" if not applied and no_better else "failed" if not applied
+                else "applied" if applied == len(TARGETS) else "partially_applied")
+    if status != expected or reason != ("no_usable_address" if expected == "failed" else None):
         raise ValueError("Inconsistent network helper status")
     return result
 
@@ -106,9 +109,9 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
             log(message, level=level)
 
     started = time.monotonic()
-    next_progress = started + 10
+    next_progress = started + 30
     progress = "测速中，等待助手报告进度"
-    report("网络优选：开始测速，已用时 0 秒。")
+    report("网络优选：开始查找节点，候选搜索限时 60 秒；找到可用节点后将提前停止。")
 
     helper = Path(sys.executable).absolute().parent / HELPER_DIRECTORY / HELPER_EXE
     if (getattr(sys, "frozen", False) and (not helper.is_file() or helper.is_symlink()
@@ -156,9 +159,10 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
                 assert process.stdin is not None
                 offset = 0
                 pending = b""
+                download_summary = None
 
                 def read_diagnostics():
-                    nonlocal offset, pending, progress
+                    nonlocal offset, pending, progress, download_summary
                     with errors.open("rb") as source:
                         source.seek(offset)
                         chunk = source.read()
@@ -175,6 +179,10 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
                                 event = json.loads(text[len("LALC_EVENT "):])
                                 if event.get("type") == "progress" and isinstance(event.get("message"), str):
                                     progress = event["message"]
+                                elif event.get("type") == "download_summary" and isinstance(event.get("message"), str):
+                                    download_summary = event["message"]
+                                elif event.get("type") in ("info", "warning") and isinstance(event.get("message"), str):
+                                    report("网络优选：" + event["message"], event["type"])
                                 elif event.get("type") == "debug" and isinstance(event.get("message"), str):
                                     report("网络优选：" + event["message"], "debug")
                                 else:
@@ -190,7 +198,7 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
                         now = time.monotonic()
                         if now >= next_progress:
                             report(f"网络优选：{progress}，已用时 {int(now - started)} 秒。")
-                            next_progress = now + 10
+                            next_progress = now + 30
                         time.sleep(0.05)
                 finally:
                     # 关闭 stdin 通知助手取消测速及其子进程，再等待它离开写入边界。
@@ -209,9 +217,11 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
                 result = _helper_result(stdout.read(8192).decode("utf-8"))
                 labels = {"download_cdn": "下载节点", "game_api": "游戏接口", "notice_api": "公告接口"}
                 states = {"updated": "已更新", "unchanged": "未变化", "preserved": "保留原设置"}
-                details = "，".join(f"{labels[key]}{states[value['status']]}" for key, value in result["targets"].items())
+                details = "，".join(
+                    f"{labels[key]}{download_summary if key == 'download_cdn' and download_summary else states[value['status']]}"
+                    for key, value in result["targets"].items())
                 report(f"网络优选：{details or result['reason']}，已用时 {int(time.monotonic() - started)} 秒。",
-                       "info" if result["status"] == "applied" else "warning")
+                       "info" if result["status"] in ("applied", "unchanged") else "warning")
                 return result
     except (OSError, ValueError):
         return {"status": "failed", "reason": "helper_failed", "targets": {}}
