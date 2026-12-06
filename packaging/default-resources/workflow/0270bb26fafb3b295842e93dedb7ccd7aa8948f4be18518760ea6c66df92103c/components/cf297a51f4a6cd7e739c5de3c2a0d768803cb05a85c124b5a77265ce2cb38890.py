@@ -1,4 +1,9 @@
-"""镜牢主题包选择页：把指定主题包卡片向下拉一次完成选择，落点由上层重新观察。"""
+"""镜牢主题包选择页：把指定主题包卡片向下拉一次完成选择，落点由上层重新观察。
+
+按开发者要求不再检测主题包名字：本步只做页面判断与一次下拉，卡片标题行的 OCR 与
+「当前可选主题包」日志已删除。主题包名字只在上层收录时由 step.mirror_theme_pack_collect
+读详情弹窗标题得到，并决定素材目录名与偏好匹配。
+"""
 import re
 
 from lalc import RunContext, step
@@ -8,8 +13,6 @@ PATH_ASSET = "mirror/train_head"
 HEADER_REGION = {"x": 470, "y": 92, "width": 340, "height": 56}
 # 中文界面标题是「选择3层主题卡包」（Run 726 现场文字中心 (640,118)）
 HEADER_KEYWORD_ZH = "主题卡包"
-# 三个主题包卡片下方的标题行，仅用于日志说明当前可选的是哪些主题包
-TITLE_REGION = {"x": 340, "y": 430, "width": 620, "height": 60}
 # 下拉卡片的持续时间与下拉后的固定等待
 DRAG_SECONDS = 1.0
 AFTER_DRAG_SECONDS = 1.0
@@ -29,15 +32,6 @@ def _region_texts(ctx: RunContext, region: dict[str, int]) -> str:
     items = result.get("items") or []
     joined = " ".join(str(item.get("text", "")) for item in items if item.get("text"))
     return _norm(joined)
-
-
-def _pack_titles(ctx: RunContext) -> str:
-    """对当前帧主题包标题行做 OCR，返回原始文本，仅用于日志。"""
-    result = ctx.action("observe.ocr", region=TITLE_REGION) or {}
-    items = result.get("items") or []
-    return " / ".join(
-        str(item.get("text", "")).strip() for item in items if str(item.get("text", "")).strip()
-    )
 
 
 def _theme_page(ctx: RunContext) -> bool:
@@ -74,8 +68,6 @@ def execute(
         ctx.log("当前不是镜牢主题包选择页，不执行主题包下拉", level="warning", screenshot=True)
         return
 
-    titles = _pack_titles(ctx)
-    ctx.log(f"当前可选主题包：{titles}；本次下拉卡片主体中心 ({pack_x}, {pack_y})")
     ctx.log(f"在主题包卡片主体 ({pack_x}, {pack_y}) 按住向下拉 {pull_pixels}px")
     ctx.action(
         "control.drag",

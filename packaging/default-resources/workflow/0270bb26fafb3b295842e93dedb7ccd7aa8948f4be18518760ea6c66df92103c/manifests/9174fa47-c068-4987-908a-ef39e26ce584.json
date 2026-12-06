@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "镜牢主题包识别改为逐张卡片的小窗口整组匹配：用详情图标（mirror/theme_pack_detail）命中位置划分卡片窗口，以详情图标下方 150x240 封面为基准四周各放宽 PACK_WINDOW_PAD=12 像素，改用 observe.match_asset_group_in_regions 在同一帧逐窗匹配 mirror/theme_pack（阈值仍为 0.95），多窗口结果按中心去重合并；窗口夹到客户区后放不下封面模板时退回一次整屏整组匹配。逐窗未命中即按本页没有已收录主题包处理（进入收录），不再补整屏匹配。匹配阈值、偏好、收录与选择逻辑均未改。",
+  "AdditionalMessage": "按开发者要求删除 step.mirror_theme_pack_select 中的主题包名字检测：移除卡片标题行 OCR（TITLE_REGION 与 _pack_titles）及「当前可选主题包：…」日志，下拉前只保留一行卡片主体坐标/下拉距离日志；页面判断（页头 SELECT FLOOR/THEME PACK 或中文「主题卡包」）与下拉动作、等待不变。主题包名字仍由 step.mirror_theme_pack_collect 读详情弹窗标题决定素材目录名与偏好匹配。",
   "components": {
     "plan": {
       "component_id": "sha256:ba55ff5d712b484ad7f701b22dbb008eeebfa0068f5247b42181ee1eba8418b4"
@@ -236,7 +236,7 @@
       "component_id": "sha256:7f89c7801e2d4549605b87207669c14fc69468bea70d5c87387317436a6006b3"
     },
     "step.mirror_theme_pack_select": {
-      "component_id": "sha256:82ac0a598a3b61347c70e0fc00468c7e851e8d2e5ccde48179d577a710447f31"
+      "component_id": "sha256:cf297a51f4a6cd7e739c5de3c2a0d768803cb05a85c124b5a77265ce2cb38890"
     },
     "step.mirror_victory_confirm": {
       "component_id": "sha256:828e75eb3d2316c21bbc9d4d2c923c8ad3a169a73521ecfdc6becdc310a9a738"
@@ -386,8 +386,8 @@
       "component_id": "sha256:4bfee354430ab4c8d744a1c8153d2e0527f8cb32f6150d9a18ec6a05f1439474"
     }
   },
-  "manifest_id": "7a5b0abe-bd1c-413b-ae7b-4a3fa42007f6",
-  "published_at": "2026-12-06T07:46:14.784623+00:00",
+  "manifest_id": "9174fa47-c068-4987-908a-ef39e26ce584",
+  "published_at": "2026-12-06T07:52:19.677228+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"
