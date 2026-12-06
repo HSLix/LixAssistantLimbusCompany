@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "按开发者要求删除 step.mirror_theme_pack_select 中的主题包名字检测：移除卡片标题行 OCR（TITLE_REGION 与 _pack_titles）及「当前可选主题包：…」日志，下拉前只保留一行卡片主体坐标/下拉距离日志；页面判断（页头 SELECT FLOOR/THEME PACK 或中文「主题卡包」）与下拉动作、等待不变。主题包名字仍由 step.mirror_theme_pack_collect 读详情弹窗标题决定素材目录名与偏好匹配。",
+  "AdditionalMessage": "recovery.title_to_main：Server Error 互斥分支的日志改为不断言标题界面的写法（「检测到弹窗文案，本规则不参与（Server Error 弹窗交给 recovery.popup_server_error 处理）」），并补充 Run 935 现场说明；detect 判定逻辑与返回值不变。",
   "components": {
     "plan": {
       "component_id": "sha256:ba55ff5d712b484ad7f701b22dbb008eeebfa0068f5247b42181ee1eba8418b4"
@@ -314,7 +314,7 @@
       "component_id": "sha256:91da8174338944cfee45c7c01d93e6be57caf916c1df73f50304c2a9b60e2ff6"
     },
     "step.wait_normal_transition": {
-      "component_id": "sha256:d5860b93906a4ee328a96172e150ee9e6ed3ec735cbd9dd36e8bb8de0a413473"
+      "component_id": "sha256:f77a6027daea2dc9d14ffc25264defc025e99947f15baece956330982f438181"
     },
     "sub_workflow.battle_till_end": {
       "component_id": "sha256:bbd91163b5c73b4b48e0f622b5b07ff34f5e49ebe8d7a644f083d6ef7c4c9514"
@@ -386,8 +386,8 @@
       "component_id": "sha256:4bfee354430ab4c8d744a1c8153d2e0527f8cb32f6150d9a18ec6a05f1439474"
     }
   },
-  "manifest_id": "9174fa47-c068-4987-908a-ef39e26ce584",
-  "published_at": "2026-12-06T07:52:19.677228+00:00",
+  "manifest_id": "2ed63e0b-3585-452f-b25c-3178790aec08",
+  "published_at": "2026-12-06T10:16:58.173303+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"
@@ -429,7 +429,7 @@
       "component_id": "sha256:f17724a3210c61c15e2a5ed520b2616e8069c000a87390f600d27b75a50df405"
     },
     "recovery.title_to_main": {
-      "component_id": "sha256:f56d8da0257997acb35875cae2d729ebacba5ca5c85f1d9159f5524ddf5aeb6a"
+      "component_id": "sha256:ce33e6eefb7e691de96b7e9a542420c0dbdc6f1fd9e7c7b58e8b8532b772e211"
     }
   },
   "schema_version": 2

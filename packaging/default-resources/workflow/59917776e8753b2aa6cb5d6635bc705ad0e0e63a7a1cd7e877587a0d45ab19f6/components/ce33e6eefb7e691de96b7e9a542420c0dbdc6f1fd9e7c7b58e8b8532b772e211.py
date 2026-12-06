@@ -181,10 +181,11 @@ def detect(ctx: RunContext) -> bool:
     if LOGIN_ERROR_KEYWORD in text:
         ctx.log(f"Steam 登录失败弹窗仍在{STATE_NAME}上，不属于本规则职责")
         return False
+    # Run 935 现场（镜牢 Encounter Reward 选卡页 + Server Error 弹窗）：本分支在判定标题是否可见
+    # 之前执行，文案不能断言弹窗「在游戏标题界面上」，只说明检测到弹窗文案、本规则不参与。
     if any(keyword in text for keyword in SERVER_ERROR_KEYWORDS):
         ctx.log(
-            f"Server Error 弹窗仍在{STATE_NAME}上，不属于本规则职责，"
-            "交给 recovery.popup_server_error 处理"
+            "检测到弹窗文案，本规则不参与（Server Error 弹窗交给 recovery.popup_server_error 处理）"
         )
         return False
     if any(keyword in text for keyword in CANNOT_OPERATE_KEYWORDS):

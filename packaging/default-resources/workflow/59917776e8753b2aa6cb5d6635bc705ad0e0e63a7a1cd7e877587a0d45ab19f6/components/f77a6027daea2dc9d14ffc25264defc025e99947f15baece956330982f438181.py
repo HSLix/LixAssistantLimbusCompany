@@ -1,8 +1,9 @@
 """对已分派的正常加载执行有界复查等待，不输入游戏，也不返回完成标记。
 
 等待期间就地处理盖在加载页上的 Could Not Load Notice 弹窗：识别到文案就立即点 Confirm，
-再重新截图复查；Server Error（英文 server error / 中文 服务器发生错误）与网络连接不稳定弹窗
-（英文 Unstable Network Connection.）仍抛错交恢复规则，本步不点重试也不点确认。
+再重新截图复查；Server Error（英文 server error / 中文 服务器发生错误）、网络连接不稳定弹窗
+（英文 Unstable Network Connection.）与 Cannot operate the game（中文 游戏无法运行。即将关闭游戏。）
+仍抛错交恢复规则，本步不点重试也不点确认。
 """
 import time
 
@@ -50,6 +51,15 @@ UNSTABLE_NETWORK_KEYWORDS = (
     "networkconnectionisunstable",
     "checkyournetworkstatus",
 )
+# Cannot operate the game. Shutting down now. 弹窗：游戏随即自行关闭，按 Enter／点击都不恢复。
+# Run 927 现场（1280x720 英文客户端，08:17:35 起）：「Cannot operate the game.」中心 (638,324)、
+# 「Shutting down now.」(640,350)，同一帧仍是商店底图，所以按整屏关键词匹配、不依赖固定区域。
+# 中文界面同一弹窗是「游戏无法运行。即将关闭游戏。」（与 recovery.popup_cannot_operate 的兑底一致）。
+# 通用等待若不拦下它，弹窗文字会被商店步骤当成商品名继续买，恢复规则又因为没有失败而不介入，
+# 只能一路空转到用户取消（Run 927 从 08:17:35 到 08:18:35）。
+# 因此与 Server Error、网络连接不稳定一样在检测阶段抛错，交 recovery.popup_cannot_operate
+# （先尝试网络优化，再重启客户端）处理；关键词是那条规则 POPUP_KEYWORDS 的归一化子集。
+CANNOT_OPERATE_KEYWORDS = ("cannotoperate", "游戏无法运行", "即将关闭游戏")
 # 正常加载的三处提示区域与关键词；区域与关键词保持不变，
 # 只是把原来的四次局部 OCR 合并为一次全屏 OCR，再按区域筛选内容
 LOADING_BOXES = (
@@ -157,7 +167,7 @@ def condition(
 ) -> str | None:
     """
     一次全屏 OCR 覆盖原文四处局部识别，按区域与关键词先查错误弹窗，再查 Notice，最后查正常加载。
-    弹窗文案（Server Error／网络连接不稳定）直接抛错交恢复规则，本步不点击；
+    弹窗文案（Server Error／网络连接不稳定／Cannot operate the game）直接抛错交恢复规则，本步不点击；
     Could Not Load Notice 也算通用等待分支：由 step.wait_normal_transition 识别到就立即点 Confirm 再复查，
     本步只负责把它从业务／未知分支里拉出来，不在检测阶段点击。
     """
@@ -176,6 +186,15 @@ def condition(
             f"抛错交恢复规则 recovery.popup_unstable_network 处理"
         )
         raise ExecutionFailure("unstable_network_popup", "检测到网络连接不稳定弹窗")
+    # Cannot operate the game 出现后游戏会自行关闭，本步与上层都不该继续读这一帧的业务文字，
+    # 命中就抛错交 recovery.popup_cannot_operate（网络优化 + 重启客户端），不在弹窗上按 Enter／确认空转
+    cannot_hits = [keyword for keyword in CANNOT_OPERATE_KEYWORDS if keyword in screen_text]
+    if cannot_hits:
+        ctx.log(
+            f"检测到 Cannot operate 弹窗（命中 {cannot_hits}），本步不输入，"
+            f"抛错交恢复规则 recovery.popup_cannot_operate 处理"
+        )
+        raise ExecutionFailure("cannot_operate_popup", "检测到 Cannot operate 弹窗")
     if NOTICE_KEYWORD in screen_text:
         return "notice"
     # 下载中画面归 recovery.downloading：它同样带 NOW LOADING...，必须在正常加载判定之前拦下，
@@ -245,7 +264,7 @@ def execute(ctx: RunContext) -> None:
     - 仍在加载且剩余预算够一次整秒等待时 observe.wait 一秒后继续复查；
     - 提示消失、预算到期或剩余不足一次整秒等待都正常返回，不抛失败，
       由上层重新截图分派（等待是否结束不由本步的返回值证明）；
-    - 等待期间识别到 Server Error 或网络连接不稳定弹窗立即抛错交恢复规则，不继续等待；
+    - 等待期间识别到 Server Error、网络连接不稳定或 Cannot operate the game 弹窗立即抛错交恢复规则，不继续等待；
       同一次调用内 Notice 已处理 MAX_NOTICE_CLICKS 次仍未消失时记 error 交回上层。
     """
     started = time.monotonic()
