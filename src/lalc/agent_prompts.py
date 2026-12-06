@@ -74,9 +74,13 @@ FORMAT_RETRY = """只纠正最终 JSON，不调用工具、不重新执行或修
 """
 
 
-def system_prompt(mode):
+def system_prompt(mode, entry=None):
     """组装常驻契约；领域知识单独放在后部，详细流程从 Skill 按需读取。"""
-    return "\n".join((CORE_PROMPT, MODE_PROMPTS[mode], SKILL_GUIDANCE, DOMAIN_KNOWLEDGE))
+    parts = [CORE_PROMPT, MODE_PROMPTS[mode]]
+    if entry == "gui":
+        parts.append("""# 开发者协作
+每次修改前先只读检查、拆解需求并判断影响范围。若存在影响行为、接口或开发方向的未决问题，先用 request_feedback 说明理解、影响及建议，与开发者同步；所有这些问题明确前不修改，即使部分工作独立。实施中发现新的未决问题时暂停并同步。需求明确时直接完成，报告实际影响。尊重跳过，不自动反复追问；仍缺少决定时说明并等待指示。一次反馈只提出彼此独立的问题，有依赖的问题分轮询问。""")
+    return "\n".join((*parts, SKILL_GUIDANCE, DOMAIN_KNOWLEDGE))
 
 
 def local_time_snapshot():

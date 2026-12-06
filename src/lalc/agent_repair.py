@@ -312,7 +312,7 @@ class RepairConversation:
                                      runtime_feedback_enabled=options["runtime_feedback_enabled"],
                                      knowledge_enabled=options["knowledge_enabled"],
                                      manifest_reference_enabled=options["manifest_reference_enabled"])
-        self.system_prompt = system_prompt(self.mode)
+        self.system_prompt = system_prompt(self.mode, self.entry)
         if entry == "runtime":
             from .agent_prompts import RUNTIME_GUIDANCE
             self.system_prompt += "\n" + RUNTIME_GUIDANCE
@@ -422,7 +422,7 @@ class RepairConversation:
                 skills_root, diagnostics = await skill_resources.enter_async_context(skill_snapshot(self.host.service.data_root))
                 for diagnostic in diagnostics:
                     self.log.record({"type": "skill_warning", "message": f"{diagnostic['path']}: {diagnostic['message']}"})
-                self.system_prompt = system_prompt(self.mode)
+                self.system_prompt = system_prompt(self.mode, self.entry)
                 if self.entry == "runtime":
                     from .agent_prompts import RUNTIME_GUIDANCE
                     self.system_prompt += "\n" + RUNTIME_GUIDANCE

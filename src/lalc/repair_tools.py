@@ -274,17 +274,27 @@ class RepairTools:
         finally:
             request.close()
 
-    def request_feedback(self, message):
+    def request_feedback(self, message=None, questions=None):
         """等待 GUI 的真实答复；线程取消先作废请求再完成工具收尾。"""
-        return self._feedback(message)
+        return self._feedback(message, questions=questions)
 
-    def _feedback(self, message, *, pictures=()):
+    def _feedback(self, message, *, pictures=(), questions=None):
         from .human_feedback import FeedbackRequest
-        if not isinstance(message, str) or not message.strip():
+        if questions is not None:
+            if message is not None or not isinstance(questions, list) or not questions:
+                raise ValueError("请提供消息或非空问题列表。")
+            for question in questions:
+                if not isinstance(question, dict) or set(question) - {"message", "options"} or not isinstance(question.get("message"), str) or not question["message"].strip():
+                    raise ValueError("反馈问题内容不能为空。")
+                options = question.get("options", [])
+                if not isinstance(options, list) or any(not isinstance(o, dict) or set(o) - {"label", "description", "recommended"} or not isinstance(o.get("label"), str) or not o["label"].strip() or ("description" in o and not isinstance(o["description"], str)) or ("recommended" in o and not isinstance(o["recommended"], bool)) for o in options):
+                    raise ValueError("反馈选项无效。")
+            message = questions[0]["message"]
+        elif not isinstance(message, str) or not message.strip():
             raise ValueError("人工反馈请求内容不能为空。")
         if self.on_feedback is None:
             raise ValueError("当前入口未连接人工反馈界面。")
-        request = FeedbackRequest(message, (self.log.identity, self.log.group, self.sequence), pictures=pictures)
+        request = FeedbackRequest(message, (self.log.identity, self.log.group, self.sequence), pictures=pictures, questions=questions)
         try:
             self.on_feedback(request)
             while not request.done.wait(.05):
@@ -392,7 +402,7 @@ class RepairTools:
             "只删除该文件，不自动修改 Manifest、调用方或已发布版本。\n"
             f"如仍确认删除，请输入以下完整文字并提交：\n{confirmation}")
         feedback = result["details"]
-        if feedback["status"] != "confirmed" or feedback["text"].strip() != confirmation:
+        if feedback["status"] != "confirmed" or feedback.get("text", "").strip() != confirmation:
             return self.text({"deleted": False, "filename": filename, "feedback": feedback})
         self.checkpoint()
         if candidate_files(self.host.candidate) != before:
@@ -864,7 +874,7 @@ class RepairTools:
                 f"请求归档素材：{logical_name}\nSHA：{sha}\n理由：{reason}\n"
                 "归档后将立即退出共享库匹配，影响所有 Session。保留原图及标签供恢复。\n"
                 f"允许归档请输入以下完整文字并提交；否则跳过：\n{confirmation}")["details"]
-            if feedback["status"] != "confirmed" or feedback["text"].strip() != confirmation:
+            if feedback["status"] != "confirmed" or feedback.get("text", "").strip() != confirmation:
                 return self.text({"removed": False, "logical_name": logical_name, "sha256": sha, "feedback": feedback})
         self.checkpoint()
         _, _, path = self.capture()
@@ -891,7 +901,7 @@ class RepairTools:
             json.dumps(summary, ensure_ascii=False, indent=2) + f"\n旧素材路径将退役。请输入：{confirmation}",
             pictures=pictures,
         )["details"]
-        if feedback["status"] != "confirmed" or feedback["text"].strip() != confirmation:
+        if feedback["status"] != "confirmed" or feedback.get("text", "").strip() != confirmation:
             return self.text({"merged": False})
         self.checkpoint()
         if plan != gift_merge_plan(self.library, source, target, keep_names, preference):

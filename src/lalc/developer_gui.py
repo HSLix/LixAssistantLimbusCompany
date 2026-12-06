@@ -14,7 +14,7 @@ from PySide6.QtGui import QImage, QPainter, QPixmap, QPen, QFontDatabase, QTextC
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QFileDialog, QListWidgetItem, QAbstractItemView, QSizePolicy, QStyle,
-    QMessageBox, QDialog, QDialogButtonBox, QLabel as NativeLabel,
+    QMessageBox, QDialog, QDialogButtonBox, QLabel as NativeLabel, QScrollArea,
 )
 
 from qfluentwidgets import (
@@ -22,7 +22,7 @@ from qfluentwidgets import (
     PlainTextEdit as QPlainTextEdit, SpinBox as QSpinBox, ComboBox as QComboBox,
     CheckBox as QCheckBox, ListWidget as QListWidget, SegmentedWidget,
     TransparentToolButton, PrimaryToolButton, FluentIcon, RoundMenu, Action, TextBrowser,
-    CaptionLabel, IconWidget, CustomStyleSheet, themeColor, qconfig,
+    CaptionLabel, StrongBodyLabel, PrimaryPushButton, ProgressBar, IconWidget, CustomStyleSheet, themeColor, qconfig,
 )
 
 from .run_logs import LIVE_LOG_LIMIT, ai_repair_message
@@ -126,64 +126,134 @@ class Operation(QThread):
 
 
 class FeedbackDialog(QDialog):
-    """非模态人工反馈；窗口关闭只跳过，取消按钮结束发起轮次。"""
+    """逐题收集反馈；关闭窗口取消请求，不取消发起轮次。"""
 
     def __init__(self, request, window):
         super().__init__(window)
-        self.request = request
-        self.setWindowTitle(tr('Waiting for feedback'))
+        self.request, self.window = request, window
+        self.index = 0
+        self.answers = [""] * len(request.questions)
+        self.selections = [False] * len(request.questions)
+        self.setWindowTitle(tr('Developer feedback'))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.resize(640, 420)
+        self.resize(680, 620)
         layout = QVBoxLayout(self)
-        content = QPlainTextEdit()
-        content.setAccessibleName(tr('Agent request'))
-        content.setReadOnly(True)
-        content.setPlainText(request.message)
-        if getattr(request, "pictures", ()):
+        self.progress = QLabel()
+        layout.addWidget(self.progress)
+        self.progress_bar = ProgressBar()
+        self.progress_bar.setRange(0, len(request.questions))
+        layout.addWidget(self.progress_bar)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        body = QWidget()
+        self.body = QVBoxLayout(body)
+        self.question = StrongBodyLabel()
+        self.question.setAccessibleName(tr('Agent request'))
+        self.question.setTextFormat(Qt.TextFormat.PlainText)
+        self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.question.setWordWrap(True)
+        self.body.addWidget(self.question)
+        if request.pictures:
             pictures = QHBoxLayout()
             for name, data in request.pictures:
                 preview = NativeLabel()
                 preview.setAccessibleName(name)
                 preview.setToolTip(name)
-                preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 pixmap = QPixmap()
                 if pixmap.loadFromData(data):
                     preview.setPixmap(pixmap.scaled(144, 144, Qt.AspectRatioMode.KeepAspectRatio,
                                                     Qt.TransformationMode.SmoothTransformation))
                 pictures.addWidget(preview)
-            layout.addLayout(pictures)
-        layout.addWidget(content)
-        notice = QLabel(tr('Feedback does not verify game state or approve installation. Empty confirmation is allowed.'))
-        notice.setWordWrap(True)
-        layout.addWidget(notice)
+            self.body.addLayout(pictures)
+        self.options = QVBoxLayout()
+        self.body.addLayout(self.options)
+        self.body.addWidget(QLabel(tr('Or enter your own answer')))
         self.reply = QPlainTextEdit()
-        self.reply.setAccessibleName(tr('Your feedback (optional)'))
-        self.reply.setPlaceholderText(tr('Your feedback (optional)'))
-        layout.addWidget(self.reply)
+        self.reply.setAccessibleName(tr('Your answer'))
+        self.reply.setPlaceholderText(tr('Enter your answer…'))
+        self.reply.setMaximumHeight(120)
+        self.body.addWidget(self.reply)
+        self.body.addStretch()
+        scroll.setWidget(body)
+        layout.addWidget(scroll)
         controls = QHBoxLayout()
-        self.confirm = button(tr('Confirm'), lambda: self.respond('confirmed'), controls)
-        self.skip = button(tr('Skip'), self.reject, controls)
+        self.back = button(tr('Previous question'), self.previous, controls)
         self.cancel = button(tr('Cancel round'), self.cancel_round, controls)
+        self.skip = button(tr('Skip'), self.skip_question, controls)
+        self.confirm = PrimaryPushButton(tr('Next question'))
+        self.confirm.clicked.connect(self.next_text)
+        controls.addWidget(self.confirm)
         layout.addLayout(controls)
-        self.window = window
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.expire)
         self.timer.start(50)
+        self.show_question()
 
-    def respond(self, status):
-        self.request.finish(status, self.reply.toPlainText())
-        self.close()
+    def show_question(self):
+        """恢复当前题目的答案并重建选项。"""
+        q = self.request.questions[self.index]
+        self.progress.setText(tr('Question {0} / {1}').format(self.index + 1, len(self.answers)))
+        self.progress_bar.setValue(self.index + 1)
+        self.question.setText(q['message'])
+        self.reply.setPlainText("" if self.selections[self.index] else self.answers[self.index])
+        while self.options.count():
+            item = self.options.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for option in q.get('options', []):
+            label = option['label']
+            title = label + ('  ·  ' + tr('Recommended') if option.get('recommended') else '')
+            if self.selections[self.index] and self.answers[self.index] == label:
+                title = '✓  ' + title
+            card = QWidget()
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(0, 0, 0, 0)
+            choice = QPushButton(title)
+            choice.setMinimumHeight(44)
+            choice.clicked.connect(lambda checked=False, value=label: self.advance(value, selected=True))
+            card_layout.addWidget(choice)
+            if option.get('description'):
+                detail = CaptionLabel(option['description'])
+                detail.setWordWrap(True)
+                card_layout.addWidget(detail)
+            self.options.addWidget(card)
+        self.back.setEnabled(self.index > 0)
+        self.confirm.setText(tr('Submit') if self.index == len(self.answers) - 1 else tr('Next question'))
+
+    def advance(self, answer, *, selected=False):
+        self.answers[self.index] = answer
+        self.selections[self.index] = selected
+        if self.index == len(self.answers) - 1:
+            self.request.submit(self.answers.copy())
+            self.close()
+        else:
+            self.index += 1
+            self.show_question()
+
+    def next_text(self):
+        self.advance(self.reply.toPlainText().strip())
+
+    def skip_question(self):
+        self.advance('')
+
+    def previous(self):
+        if not self.selections[self.index] or self.reply.toPlainText().strip():
+            self.answers[self.index] = self.reply.toPlainText().strip()
+            self.selections[self.index] = False
+        self.index -= 1
+        self.show_question()
 
     def reject(self):
-        self.request.finish('skipped')
+        self.request.cancel()
         super().reject()
 
     def closeEvent(self, event):
-        self.request.finish('skipped')
+        self.request.cancel()
         super().closeEvent(event)
 
     def cancel_round(self):
-        """先请求轮次取消再作废反馈，不把取消记成 Skip。"""
+        """由宿主中断轮次时作废请求。"""
         if not self.request.done.is_set():
             self.window.cancel_operation()
             self.request.close()

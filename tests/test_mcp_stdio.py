@@ -58,14 +58,9 @@ def test_stdio_reuses_gui_and_restores_only_the_selected_transport(gui):
                 result = await client.call_tool("mcp_acquire")
                 assert not result.is_error and remote.owner
                 token = result.structured_content["control_token"]
-                response = await client.call_tool("request_feedback", {
-                    "message": "confirm via GUI", "control_token": token, "operation_id": str(uuid4()),
-                })
-                assert not response.is_error
-                while not page.dialogs:
-                    await asyncio.sleep(.01)
-                assert remote.pending_request is not None
-                assert page.dialogs[0].isVisible()
+                names = {tool.name for tool in (await client.list_tools()).tools}
+                assert "request_feedback" not in names
+                assert "delete_component" in names
 
     async def pump():
         task = asyncio.create_task(exchange())

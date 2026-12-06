@@ -2,6 +2,16 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en_US">
   <context>
     <name>LALC</name>
+    <message><source>Previous question</source><translation>上一题</translation></message>
+    <message><source>Next question</source><translation>下一题</translation></message>
+    <message><source>Submit</source><translation>提交</translation></message>
+    <message><source>Developer feedback</source><translation>开发者反馈</translation></message>
+    <message><source>Question {0} / {1}</source><translation>问题 {0} / {1}</translation></message>
+    <message><source>Or enter your own answer</source><translation>或输入你自己的答案</translation></message>
+    <message><source>Your answer</source><translation>你的答案</translation></message>
+    <message><source>Enter your answer…</source><translation>输入答案…</translation></message>
+    <message><source>Recommended</source><translation>推荐</translation></message>
+
     <message><source>Back to this question</source><translation>回到本轮提问</translation></message>
     <message><source>Back to bottom</source><translation>返回底部</translation></message>
     <message>

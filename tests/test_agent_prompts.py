@@ -61,3 +61,10 @@ def test_user_text_preserves_embedded_tags_and_legacy_attachment_marker():
     assert prompts.user_message_text(wrapped) == original
     assert prompts.user_message_text("本轮允许编辑的已有文件：[]\n用户消息：旧消息\n\nManifest reference attachments (context only): []") == "旧消息"
     assert prompts.user_message_text(original) == original
+
+
+@pytest.mark.parametrize("mode", ["Construct", "Repair"])
+def test_developer_collaboration_guidance_only_applies_to_gui(mode):
+    assert "所有这些问题明确前不修改" in prompts.system_prompt(mode, "gui")
+    assert "所有这些问题明确前不修改" not in prompts.system_prompt(mode, "runtime")
+    assert "所有这些问题明确前不修改" not in prompts.system_prompt(mode, "cli")

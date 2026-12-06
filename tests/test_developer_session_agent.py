@@ -325,8 +325,8 @@ def test_feedback_batch_waits_before_trial_and_cancel_reaps(conversation, monkey
     assert results and (results[-1]['isError'] if cancel else results[-1]['details']['status'] == 'confirmed')
 
 
-def test_actual_gui_feedback_signal_and_empty_confirmation(conversation, gui):
-    """真实 GUI 发送链路经 pi 请求反馈，点击空确认后完成同轮。"""
+def test_actual_gui_feedback_signal_and_empty_skip(conversation, gui):
+    """真实 GUI 发送链路经 pi 请求反馈，空答案按跳过返回。"""
     from PySide6.QtCore import QTimer
     from lalc.agent_settings import save_settings
     from test_developer_gui import wait_jobs
@@ -350,7 +350,7 @@ def test_actual_gui_feedback_signal_and_empty_confirmation(conversation, gui):
         wait_jobs(app, window)
     finally:
         timer.stop()
-    assert len(seen) == 1 and seen[0].result == {'status': 'confirmed', 'text': ''}
+    assert len(seen) == 1 and seen[0].result == {'status': 'skipped', 'text': ''}
     chat = window.repair_page.host.conversation
     assert read_json(chat.log.root / 'result.json')['status'] == 'completed'
     assert 'feedback received' in window.repair_page.chat.toPlainText()
@@ -687,3 +687,16 @@ def test_page_availability_tool_roundtrip(conversation, enabled):
     assert len(seen) == 1 and seen[0].result['reload_required']
     assert PageAvailability(drafts.installed.parent).enabled('sample.py') is enabled
     assert chat.tools.on_page_preview is None
+
+
+def test_structured_feedback_via_pi(conversation):
+    """多题参数及答案通过真实 pi 和 HTTP 替身返回同一轮。"""
+    original, options, state = conversation
+    session = DeveloperSession.create(original.host.service, original.host.manager.default_manifest_id(), mode='Repair', entry='gui')
+    chat = session.conversation()
+    questions = [{'message': 'Choose', 'options': [{'label': 'A', 'description': 'reason', 'recommended': True}]}, {'message': 'Explain'}]
+    script(state, [tool('request_feedback', {'questions': questions}), answer('received')])
+    result = asyncio.run(chat.run('feedback', options, on_feedback=lambda request: request.submit(['A', 'custom'])))
+    assert result['status'] == 'completed', result
+    returned = [item for item in chat.history if item.get('toolName') == 'request_feedback']
+    assert returned[-1]['details'] == {'status': 'submitted', 'answers': ['A', 'custom']}

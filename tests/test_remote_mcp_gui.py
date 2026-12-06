@@ -119,13 +119,14 @@ def test_remote_feedback_uses_local_dialog_and_returns_actual_answer(gui):
     remote, token = setup_remote(window)
     try:
         identity = str(uuid.uuid4())
-        remote.invoke("request_feedback", {"message": "Local confirmation"}, token, identity)
+        (remote.host.candidate / "remove_me.py").write_text("pass\n")
+        remote.invoke("delete_component", {"filename": "remove_me.py", "impact": "test"}, token, identity)
         pump(app, lambda: bool(window.remote_mcp_page.dialogs))
         dialog = window.remote_mcp_page.dialogs[0]
-        dialog.reply.setPlainText("confirmed locally")
-        dialog.respond("confirmed")
+        dialog.reply.setPlainText("确认删除 remove_me.py")
+        dialog.confirm.click()
         op = wait_operation(remote, identity)
-        assert op["result"]["details"] == {"status": "confirmed", "text": "confirmed locally"}
+        assert op["result"]["details"]["deleted"] is True
     finally:
         remote.close()
 

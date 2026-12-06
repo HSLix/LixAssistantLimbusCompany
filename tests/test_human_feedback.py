@@ -99,19 +99,18 @@ def start_wait(gui):
     return request, window.repair_page.feedback_dialog
 
 
-@pytest.mark.parametrize('action,text,status', [('confirm', '', 'confirmed'), ('confirm', 'done', 'confirmed'),
-                                              ('skip', 'ignored', 'skipped'), ('close', '', 'skipped'),
-                                              ('escape', '', 'skipped')])
+@pytest.mark.parametrize('action,text,status', [('confirm', '', 'skipped'), ('confirm', 'done', 'confirmed'),
+                                              ('skip', 'ignored', 'skipped'), ('close', '', 'cancelled'),
+                                              ('escape', '', 'cancelled')])
 def test_nonmodal_feedback_controls(gui, action, text, status):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QPlainTextEdit
     app, window = gui
     request, dialog = start_wait(gui)
     assert dialog.windowModality() == Qt.WindowModality.NonModal
     assert not dialog.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
     assert app.activeModalWidget() is None
-    assert request.message in [field.toPlainText() for field in dialog.findChildren(QPlainTextEdit)]
+    assert dialog.question.text() == request.message
     assert not window.repair_page.new_button.isEnabled()
     assert not window.capture_page.capture_button.isEnabled()
     dialog.reply.setPlainText(text)
@@ -122,7 +121,8 @@ def test_nonmodal_feedback_controls(gui, action, text, status):
     else:
         getattr(dialog, action).click()
     wait_jobs(app, window)
-    assert request.result == {'status': status, 'text': text if status == 'confirmed' else ''}
+    expected = {'status': status} if status == 'cancelled' else {'status': status, 'text': text if status == 'confirmed' else ''}
+    assert request.result == expected
     assert window.service.state['activity'] is None
 
 
@@ -175,3 +175,35 @@ def test_late_cancel_from_completed_dialog_does_not_cancel_next_work(gui, monkey
     monkeypatch.setattr(window, 'cancel_operation', lambda: pytest.fail('旧窗口不得取消后续工作'))
     dialog.cancel_round()
     assert request.result == {'status': 'confirmed', 'text': ''}
+
+
+def test_multiple_questions_navigation_and_answers(gui):
+    app, window = gui
+    questions = [{'message': 'First', 'options': [{'label': 'A', 'description': 'detail', 'recommended': True}, {'label': 'B', 'description': 'other'}]},
+                 {'message': 'Second'}, {'message': 'Third'}]
+    request = FeedbackRequest('First', ('test', 1, 1), questions=questions)
+    from lalc.developer_gui import FeedbackDialog
+    dialog = FeedbackDialog(request, window)
+    dialog.show()
+    choices = [dialog.options.itemAt(i).widget() for i in range(dialog.options.count())]
+    assert 'detail' in choices[0].layout().itemAt(1).widget().text()
+    assert 'other' in choices[1].layout().itemAt(1).widget().text()
+    choices[0].layout().itemAt(0).widget().click()
+    assert dialog.index == 1
+    dialog.reply.setPlainText('custom')
+    dialog.confirm.click()
+    dialog.back.click()
+    assert dialog.reply.toPlainText() == 'custom'
+    dialog.confirm.click()
+    dialog.skip.click()
+    assert request.result == {'status': 'submitted', 'answers': ['A', 'custom', '']}
+    app.processEvents()
+
+
+def test_structured_feedback_validation_and_result(tmp_path):
+    tools = RepairTools(tmp_path, RepairLog(tmp_path), allowed=allowed_tools('Repair', 'gui'))
+    tools.on_feedback = lambda request: request.submit(['yes', ''])
+    questions = [{'message': 'First', 'options': [{'label': 'yes', 'description': 'why', 'recommended': True}]}, {'message': 'Second'}]
+    assert read_json(tools.call('request_feedback', {'questions': questions}))['details'] == {'status': 'submitted', 'answers': ['yes', '']}
+    for invalid in ([], [{'message': ''}], [{'message': 'Q', 'options': [{'label': 'A', 'recommended': 'yes'}]}]):
+        assert read_json(tools.call('request_feedback', {'questions': invalid}))['isError']

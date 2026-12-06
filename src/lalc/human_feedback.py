@@ -6,8 +6,10 @@ import threading
 class FeedbackRequest:
     """绑定发起会话与轮次；取消不转换成 Confirm 或 Skip。"""
 
-    def __init__(self, message, identity, *, pictures=()):
+    def __init__(self, message, identity, *, pictures=(), questions=None):
         self.message = message
+        self.questions = questions or [{"message": message, "options": []}]
+        self.legacy = questions is None
         self.identity = identity
         self.pictures = pictures
         self._lock = threading.Lock()
@@ -22,6 +24,26 @@ class FeedbackRequest:
             if self.done.is_set():
                 return False
             self.result = {"status": status, "text": text if status == "confirmed" else ""}
+            self.done.set()
+            return True
+
+    def submit(self, answers):
+        """按题目顺序提交答案；旧调用保留原结果结构。"""
+        if self.legacy:
+            return self.finish("confirmed" if answers[0] else "skipped", answers[0])
+        with self._lock:
+            if self.done.is_set():
+                return False
+            self.result = {"status": "submitted", "answers": answers}
+            self.done.set()
+            return True
+
+    def cancel(self):
+        """关闭反馈仅取消本次请求，不取消整个 Agent 轮次。"""
+        with self._lock:
+            if self.done.is_set():
+                return False
+            self.result = {"status": "cancelled"}
             self.done.set()
             return True
 

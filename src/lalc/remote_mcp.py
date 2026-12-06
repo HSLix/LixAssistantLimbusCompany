@@ -29,7 +29,7 @@ MCP_TOOLS = (
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
     "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid", "knowledge_git",
-    "request_feedback", "page_list", "page_read", "page_create", "page_update", "page_resource",
+    "page_list", "page_read", "page_create", "page_update", "page_resource",
     "page_preview", "page_set_enabled",
 )
 READ_TOOLS = frozenset(("read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
@@ -466,7 +466,7 @@ class RemoteWorkbench:
     def _tools(self, identity, cancelled, op=None):
         from .agent_repair import RepairLog
         log = RepairLog(self.service.data_root, path=self.root / "evidence" / identity)
-        tools = RepairTools(self.service.data_root, log, host=self.host, allowed=self.allowed)
+        tools = RepairTools(self.service.data_root, log, host=self.host, allowed=self.allowed | {"request_feedback"})
         tools.cancelled = cancelled
         tools.previews = self.previews
         if op is not None:
