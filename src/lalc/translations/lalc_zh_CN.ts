@@ -2,6 +2,8 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en_US">
   <context>
     <name>LALC</name>
+    <message><source>Back to this question</source><translation>回到本轮提问</translation></message>
+    <message><source>Back to bottom</source><translation>返回底部</translation></message>
     <message>
       <source>Change details</source>
       <translation>变更详情</translation>

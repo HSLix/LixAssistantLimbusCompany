@@ -1402,7 +1402,7 @@ class RepairPage(QWidget):
         first = not self.raw_pending
         self.raw_pending = text
         activity = self.chat.activity()
-        activity['pending'] = text
+        activity['pending'] = ('thinking', text) if content and all(part.get('type') == 'thinking' for part in content) else text
         if first:
             self.chat.render()
         elif activity['expanded'] and not self.raw_timer.isActive():

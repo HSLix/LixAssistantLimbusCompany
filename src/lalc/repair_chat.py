@@ -50,6 +50,14 @@ def process_text_parts(content):
             yield value
 
 
+def markdown_body(text):
+    """以禁用原始 HTML 的 Markdown 呈现模型内容。"""
+    document = QTextDocument()
+    document.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+                         | QTextDocument.MarkdownFeature.MarkdownNoHTML)
+    return document.toHtml().split('<body', 1)[1].split('>', 1)[1].rsplit('</body>', 1)[0]
+
+
 def working_duration(seconds):
     """工作时长只按秒、分秒或时分显示，不引入更大的时间单位。"""
     seconds = max(0, int(seconds))
@@ -126,6 +134,8 @@ class RepairChat(QTextBrowser):
         self.attachment_positions = {}
         self.message_actions = {}
         self.action_positions = {}
+        self.round_positions = {}
+        self.question_positions = {}
         self.edit_enabled = True
         self.round_times = {}
         self.tools = {}
@@ -142,7 +152,70 @@ class RepairChat(QTextBrowser):
         self.verticalScrollBar().valueChanged.connect(self._scroll_changed)
         self.verticalScrollBar().rangeChanged.connect(self._scroll_range_changed)
         self.verticalScrollBar().valueChanged.connect(self.position_inline_widgets)
+        self.up_button = self._navigation_button(FluentIcon.UP, tr('Back to this question'))
+        self.down_button = self._navigation_button(FluentIcon.DOWN, tr('Back to bottom'))
+        self.up_button.clicked.connect(self.go_to_question)
+        self.down_button.clicked.connect(self.go_to_bottom)
+        self.verticalScrollBar().valueChanged.connect(self.update_navigation)
+        self.verticalScrollBar().rangeChanged.connect(self.update_navigation)
         qconfig.themeChangedFinished.connect(self.refresh_theme)
+
+    def _navigation_button(self, icon, label):
+        button = TransparentToolButton(icon, self.viewport())
+        button.setFixedSize(36, 36)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        setCustomStyleSheet(button, 'TransparentToolButton { background: white; border: 1px solid #c5c9ce; border-radius: 18px; }',
+                            'TransparentToolButton { background: #30343b; border: 1px solid #717a85; border-radius: 18px; }')
+        button.hide()
+        return button
+
+    def update_navigation(self, *_):
+        """按视口顶部所在轮次显示跳转入口，并悬浮在记录底部。"""
+        if self._rendering or self.batch_render:
+            return
+        position = self.cursorForPosition(self.viewport().rect().topLeft()).position()
+        rounds = [(pos, number) for number, pos in self.round_positions.items() if pos <= position]
+        number = max(rounds)[1] if rounds else None
+        question = self.question_positions.get(number)
+        cursor = QTextCursor(self.document())
+        if question is not None:
+            cursor.setPosition(question)
+        show_up = question is not None and self.cursorRect(cursor).top() < 0
+        bar = self.verticalScrollBar()
+        show_down = bar.value() < bar.maximum() - 2
+        if (not show_up and self.up_button.hasFocus()) or (not show_down and self.down_button.hasFocus()):
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.up_button.setVisible(show_up)
+        self.down_button.setVisible(show_down)
+        buttons = [button for button in (self.up_button, self.down_button) if not button.isHidden()]
+        x = (self.viewport().width() - len(buttons) * 36 - max(0, len(buttons) - 1) * 8) // 2
+        for button in buttons:
+            button.move(x, max(0, self.viewport().height() - 44))
+            button.raise_()
+            x += 44
+
+    def go_to_bottom(self):
+        """回到底部并在后续延迟排版时继续跟随。"""
+        self._rendering = True
+        self.document().documentLayout().documentSize()
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self._rendering = False
+        self._following = True
+        bar.setValue(bar.maximum())
+        self.update_navigation()
+
+    def go_to_question(self):
+        """回到视口顶部所在轮次的用户提问。"""
+        position = self.cursorForPosition(self.viewport().rect().topLeft()).position()
+        rounds = [(pos, number) for number, pos in self.round_positions.items() if pos <= position]
+        if rounds:
+            question = self.question_positions.get(max(rounds)[1])
+            if question is not None:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(question)
+                self.verticalScrollBar().setValue(self.verticalScrollBar().value() + self.cursorRect(cursor).top())
 
     def refresh_theme(self):
         """按新主题重绘已显示的对话，并沿用当前滚动状态。"""
@@ -187,6 +260,8 @@ class RepairChat(QTextBrowser):
         self.attachment_positions.clear()
         self.message_actions.clear()
         self.action_positions.clear()
+        self.round_positions.clear()
+        self.question_positions.clear()
         self.round_times.clear()
         self.entries.clear()
         self.tools.clear()
@@ -218,7 +293,9 @@ class RepairChat(QTextBrowser):
         text = raw_output_text(content)
         if text:
             activity['messages'].append(text)
-        activity['timeline'].extend(process_text_parts(content))
+        for part in content:
+            activity['timeline'].extend((('thinking', text) if part.get('type') == 'thinking' else text)
+                                        for text in process_text_parts([part]))
         activity['pending'] = ''
         self.render()
 
@@ -232,7 +309,7 @@ class RepairChat(QTextBrowser):
             self.render()
 
     def activity_html(self, number):
-        """真实状态作折叠标题；模型内容按纯文字转义。"""
+        """真实状态作折叠标题；模型内容按 Markdown 呈现。"""
         activity = self.activity(number)
         has_content = bool(activity['timeline'] or activity['pending'])
         duration = activity.get('duration_seconds')
@@ -258,8 +335,12 @@ class RepairChat(QTextBrowser):
                 nodes.append(activity['pending'])
             body += '<table width="100%" cellspacing="0" cellpadding="6">'
             for node in nodes:
-                content = (self.tool_html(node) if isinstance(node, dict) else
-                           '<pre style="white-space: pre-wrap">' + escape(node) + '</pre>')
+                if isinstance(node, dict):
+                    content = self.tool_html(node)
+                elif isinstance(node, tuple):
+                    content = markdown_body(node[1])
+                else:
+                    content = '<pre style="white-space: pre-wrap">' + escape(node) + '</pre>'
                 body += (f'<tr><td width="18" valign="top" style="border-left:1px solid {line};color:{text}">•</td>'
                          '<td>' + content + '</td></tr>')
             body += '</table>'
@@ -309,6 +390,8 @@ class RepairChat(QTextBrowser):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, 'up_button'):
+            self.update_navigation()
         if hasattr(self, 'attachment_trays') and self.attachment_trays and not self._rendering:
             self.render(follow=False)
 
@@ -454,6 +537,7 @@ class RepairChat(QTextBrowser):
             number, role = entry["round"], entry["role"]
             if number and number != previous_round:
                 heading = tr('<hr><p><b>Round {0}</b></p>').format(number)
+                heading = heading.replace('<b>', f'<b><a name="round-{number}">', 1).replace('</b>', '</a></b>', 1)
                 if number in self.round_times:
                     stamp = self.round_times[number].astimezone()
                     tooltip = escape(stamp.strftime('%Y-%m-%d %H:%M:%S %Z'))
@@ -467,12 +551,11 @@ class RepairChat(QTextBrowser):
                 continue
             shown_role = {"你": tr("You"), "系统": tr("System")}.get(role, role)
             heading = escape(shown_role) + (tr(' · Round {0}').format(number) if number else "")
+            if role == '你' and number:
+                heading = f'<a name="question-{number}">{heading}</a>'
             background = backgrounds.get(role, "#443722" if dark else "#fff6dd")
             if role == "Agent":
-                document = QTextDocument()
-                document.setMarkdown(entry["text"], QTextDocument.MarkdownFeature.MarkdownDialectGitHub
-                                     | QTextDocument.MarkdownFeature.MarkdownNoHTML)
-                body = document.toHtml().split("<body", 1)[1].split(">", 1)[1].rsplit("</body>", 1)[0]
+                body = markdown_body(entry['text'])
                 if dark:
                     body = body.replace('<span style=" color:#0000ff;">', f'<span style=" color:{DARK_ACCENT};">')
             else:
@@ -514,11 +597,14 @@ class RepairChat(QTextBrowser):
         finally:
             self._rendering = False
             viewport.setUpdatesEnabled(updates_enabled)
+        self.update_navigation()
 
     def _replace_chat_html(self, html, position, follow):
         """定位附件与操作按钮，再恢复阅读位置和视口重绘。"""
         self.attachment_positions.clear()
         self.action_positions.clear()
+        self.round_positions.clear()
+        self.question_positions.clear()
         self.setHtml(html)
         blank = QImage(1, 1, QImage.Format.Format_ARGB32)
         blank.fill(Qt.GlobalColor.transparent)
@@ -536,6 +622,11 @@ class RepairChat(QTextBrowser):
             iterator = block.begin()
             while not iterator.atEnd():
                 fragment = iterator.fragment()
+                for name in fragment.charFormat().anchorNames():
+                    prefix, _, number = name.partition('-')
+                    if number.isdecimal() and prefix in ('round', 'question'):
+                        positions = self.round_positions if prefix == 'round' else self.question_positions
+                        positions[int(number)] = fragment.position()
                 if fragment.charFormat().isImageFormat():
                     name = fragment.charFormat().toImageFormat().name()
                     if name in placeholders:

@@ -306,6 +306,42 @@ def test_history_scroll_position_is_kept_and_bottom_can_follow(gui):
     assert bar.value() == bar.maximum()
 
 
+def test_navigation_and_thinking_markdown(gui):
+    """完整思考按 Markdown 显示，导航按视口轮次跳转并恢复贴底。"""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtTest import QTest
+    from lalc.repair_chat import RepairChat
+
+    app, _ = gui
+    chat = RepairChat()
+    chat.resize(500, 250)
+    chat.show()
+    for number in (1, 2):
+        chat.add_message('你', f'Question {number}', number)
+        chat.remember_message(number, [{'type': 'thinking', 'thinking': '# Heading\n\n- Item\n\n' + 'long text\n\n' * 80}])
+        chat.open_link(QUrl(f'raw:{number}'))
+    app.processEvents()
+    assert set(chat.round_positions) == {1, 2}
+    assert set(chat.question_positions) == {1, 2}
+    assert '# Heading' not in chat.toPlainText()
+    assert 'Heading' in chat.toPlainText() and 'Item' in chat.toPlainText()
+    bar = chat.verticalScrollBar()
+    QTest.qWait(200)
+    chat.go_to_bottom()
+    QTest.qWait(200)
+    assert not chat.up_button.isHidden() and chat.down_button.isHidden(), (bar.value(), bar.maximum(), chat._following)
+    chat.up_button.click()
+    app.processEvents()
+    assert chat.up_button.isHidden() and not chat.down_button.isHidden()
+    chat.down_button.click()
+    app.processEvents()
+    assert bar.value() == bar.maximum() and chat.down_button.isHidden()
+    chat.add_message('Agent', 'new content\n' * 30, 2)
+    app.processEvents()
+    assert bar.value() == bar.maximum()
+    chat.close()
+
+
 @pytest.mark.parametrize("at_bottom", [True, False])
 @pytest.mark.parametrize("resize", [True, False])
 @pytest.mark.parametrize("expanded", [True, False])
