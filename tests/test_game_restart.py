@@ -44,7 +44,6 @@ class RestartWindow(FakeWindow):
         self.executable = executable
         self.processes = {7: FakeProcess(7, executable)}
         self.windows = {42: 7}
-        self.normal_close = True
         self.creates_window = True
         self.launch_error = False
         self.launch_exit_code = None
@@ -71,10 +70,7 @@ class RestartWindow(FakeWindow):
         super().focus(hwnd, **kwargs)
 
     def request_close(self, hwnd, pid):
-        assert self.windows[hwnd] == pid
         self.closes += 1
-        if self.normal_close:
-            self.processes[pid].dead = True
 
     def start_game(self, executable):
         assert executable == self.executable
@@ -111,22 +107,19 @@ def environment(tmp_path, monkeypatch):
     inputs = InputSession(window, platform.backend, RunGate(), emit)
     monkeypatch.setattr(InputSession, "QUIET_SECONDS", 0)
     monkeypatch.setattr(InputSession, "ACTIVITY_SECONDS", 0)
-    monkeypatch.setattr(game_restart, "CLOSE_SECONDS", 0.01)
     monkeypatch.setattr(game_restart, "TERMINATE_SECONDS", 0.01)
     monkeypatch.setattr(game_restart, "POLL_SECONDS", 0.001)
     yield SimpleNamespace(root=data, platform=platform, inputs=inputs, events=events)
     inputs.close()
 
 
-@pytest.mark.parametrize("graceful", [True, False])
-def test_restart_closes_only_original_then_binds_and_discards_old_image(environment, graceful):
+def test_restart_closes_only_original_then_binds_and_discards_old_image(environment):
     env = environment
-    env.platform.normal_close = graceful
     env.inputs.window.capture()
     old = env.inputs.process
     restart_game(env.root, env.inputs)
     assert old.dead and old.closed
-    assert env.platform.closes == env.platform.launches == 1
+    assert env.platform.closes == 0 and env.platform.launches == 1
     assert env.inputs.window.hwnd == 43 and env.inputs.window.process_id == 8
     assert env.inputs.process.pid == 8
     assert env.inputs.window.image is env.inputs.window.size is env.inputs.window.captured_at is None
@@ -134,11 +127,11 @@ def test_restart_closes_only_original_then_binds_and_discards_old_image(environm
     env.inputs.window.capture()
     assert env.inputs.window.observation == 2
     messages = [e["message"] for e in env.events if e["event"] == "component_log"]
-    assert any("等待原游戏进程退出" in m for m in messages)
+    assert any("等待强制终止完成" in m for m in messages)
     assert any("启动游戏应用" in m for m in messages)
     assert any("正在置前并重新绑定" in m for m in messages)
     assert any("重启完成" in m for m in messages)
-    assert any("强制终止原游戏" in m for m in messages) is (not graceful)
+    assert any("强制终止原游戏" in m for m in messages)
 
 
 @pytest.mark.parametrize("delay", [179, 181])
@@ -201,7 +194,6 @@ def test_restart_failure_is_terminal_and_logged(environment, problem, monkeypatc
     monkeypatch.setattr(game_restart, "START_SECONDS", 0.02)
     env = environment
     if problem == "terminate_timeout":
-        env.platform.normal_close = False
         monkeypatch.setattr(env.inputs.process, "terminate", lambda: None)
     elif problem == "no_window":
         env.platform.creates_window = False

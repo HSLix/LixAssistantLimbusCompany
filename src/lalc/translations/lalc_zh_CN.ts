@@ -2956,5 +2956,19 @@ Last used: {1}</source><translation>来源 Manifest：{0}
     <message><source>Support plan</source><translation>支持计划</translation></message>
     <message><source>MirrorChyan shares part of its revenue with LALC developers. This share supports the built-in Agent in maintaining workflows.</source><translation>Mirror 酱会将部分收益分给 LALC 开发者。这笔分成将用于支持内置 Agent 维护工作流。</translation></message>
     <message><source>The results are published in official resource packages that every LALC user can get for free from the Dashboard.</source><translation>维护成果随官方资源包发布，所有 LALC 用户都可以在首页免费获取。</translation></message>
+    <message><source>Latest resource package: {0}
+GitHub unavailable; set a MirrorChyan CDK to download.</source><translation>最新资源包：{0}
+GitHub 暂不可用；配置 Mirror 酱 CDK 后可下载。</translation></message>
+    <message><source>Latest resource package: {0}
+GitHub has no matching download; set a MirrorChyan CDK.</source><translation>最新资源包：{0}
+GitHub 暂无可用下载；配置 Mirror 酱 CDK 后可下载。</translation></message>
+    <message><source>Latest framework version: {0}. GitHub unavailable; set a MirrorChyan CDK to download.</source><translation>最新框架版本：{0}。GitHub 暂无可用下载；配置 Mirror 酱 CDK 后可下载。</translation></message>
+    <message><source>Latest resource package: {0}
+Download temporarily unavailable.</source><translation>最新资源包：{0}
+暂时无法下载，请稍后重试。</translation></message>
+    <message><source>The resource version changed. Check for updates again.</source><translation>资源包版本已变化，请重新检查更新。</translation></message>
+    <message><source>Could not download or verify the resource package. Check your CDK or try again later.</source><translation>无法下载或校验资源包。请检查 CDK，或稍后重试。</translation></message>
+    <message><source>Could not download or verify the update. Check your CDK or try again later.</source><translation>无法下载或校验更新。请检查 CDK，或稍后重试。</translation></message>
+    <message><source>The framework version changed. Check for updates again.</source><translation>框架版本已变化，请重新检查更新。</translation></message>
 </context>
 </TS>

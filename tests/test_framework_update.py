@@ -31,14 +31,14 @@ def test_packaged_beta_has_a_display_version_but_no_stable_update_version(tmp_pa
 def test_old_release_is_an_announcement_but_not_a_package(monkeypatch):
     monkeypatch.setattr(update, "_json", lambda _: {"tag_name": "v5.0.0", "body": "legacy news"})
     assert update.check_releases("with-agent", {}) == update.ReleaseStatus("legacy news", None, None,
-                                                                          github_version=(5, 0, 0), resources_checked=True)
+                                                                          github_version=(5, 0, 0), resources_checked=True, resource_github_checked=True)
 
 
 def test_bad_download_metadata_does_not_hide_release_body(monkeypatch):
     monkeypatch.setattr(update, "_json", lambda _: {"tag_name": "v6.0.1", "body": "## Latest GitHub notes", "assets": [
         None, {"name": "LALC-6.0.1-windows-x64-with-agent.zip", "digest": 8}]})
     assert update.check_releases("with-agent", {}) == update.ReleaseStatus("## Latest GitHub notes", None, None,
-                                                                          github_version=(6, 0, 1), resources_checked=True)
+                                                                          github_version=(6, 0, 1), resources_checked=True, resource_github_checked=True)
 
 
 def test_resource_appended_to_current_release_is_independent_of_framework(monkeypatch):
@@ -47,7 +47,7 @@ def test_resource_appended_to_current_release_is_independent_of_framework(monkey
                 "size": 42, "created_at": date, **fields}
 
     date = "2026-11-23T14:30:00Z"
-    name = "lalc-sharing-20261122-143000-000.zip"
+    name = "default-resources-20261122T143000Z.zip"
     release = {"tag_name": "v6.0.0", "assets": [
         asset(name, date),
         asset("default-resources.zip", "2026-11-22T14:30:00Z"),
@@ -58,13 +58,13 @@ def test_resource_appended_to_current_release_is_independent_of_framework(monkey
     status = update.check_releases("with-agent", {})
     assert status.github.version == (6, 0, 0)
     assert status.resource == update.ResourceRelease(name, f"{update.REPOSITORY_URL}/releases/download/v6.0.0/{name}",
-                                                    "3" * 64, 42, datetime.fromisoformat(date))
+                                                    "3" * 64, 42, datetime.fromisoformat(date), datetime.fromisoformat("2026-11-22T14:30:00Z"))
     release["prerelease"] = True
     status = update.check_releases("with-agent", {})
     assert status.github is None and status.resource is None
 
 
-def test_resource_download_verifies_size_and_digest(tmp_path, monkeypatch):
+def test_resource_download_verifies_digest_without_requiring_size(tmp_path, monkeypatch):
     class Response(io.BytesIO):
         def geturl(self):
             return "https://example.test/package"
@@ -72,7 +72,7 @@ def test_resource_download_verifies_size_and_digest(tmp_path, monkeypatch):
     payload = b"resource archive"
     monkeypatch.setattr(update, "urlopen", lambda *args, **kwargs: Response(payload))
     resource = update.ResourceRelease("default-resources.zip", "https://example.test/package",
-                                      hashlib.sha256(payload).hexdigest(), len(payload), datetime.now(timezone.utc))
+                                      hashlib.sha256(payload).hexdigest(), len(payload) + 1, datetime.now(timezone.utc))
     update.download_resource(resource, tmp_path / resource.name)
     assert (tmp_path / resource.name).read_bytes() == payload
     bad = update.ResourceRelease(resource.name, resource.url, "0" * 64, resource.size, resource.uploaded)
@@ -84,7 +84,7 @@ def test_resource_download_verifies_size_and_digest(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("scenario", "providers"), [
     ("match", ["mirror"]),
     ("wrong version", ["github"]),
-    ("wrong digest", ["github"]),
+    ("wrong digest", ["mirror", "github"]),
     ("corrupt download", ["mirror", "github"]),
     ("cancelled", ["mirror"]),
 ])
@@ -144,6 +144,88 @@ def test_versioned_resource_uses_export_time_even_when_upload_order_differs(monk
     assert resource.exported == datetime(2026, 11, 25, 10, 30, 45, tzinfo=timezone.utc)
 
 
+@pytest.mark.parametrize(("github_version", "mirror_version", "expected"), [
+    ("20261125T103045Z", "20261126T103045Z", "20261126T103045Z"),
+    ("20261126T103045Z", "20261125T103045Z", "20261126T103045Z"),
+    (None, "20261125T103045Z", "20261125T103045Z"),
+    ("20261125T103045Z", None, "20261125T103045Z"),
+])
+def test_resource_discovery_chooses_latest_available_channel(monkeypatch, github_version, mirror_version, expected):
+    def api(url):
+        if "/LALC-resources/" in url:
+            return {"code": 0, "data": {"version_name": mirror_version}} if mirror_version else {"code": 8001}
+        if "mirrorchyan" in url:
+            return {"code": 8001}
+        assets = ([{"name": f"default-resources-{github_version}.zip", "created_at": "2026-11-25T11:00:00Z",
+                    "state": "uploaded", "size": 42, "digest": "sha256:" + "3" * 64}] if github_version else [])
+        return {"tag_name": "v6.0.0", "assets": assets}
+
+    monkeypatch.setattr(update, "_json", api)
+    status = update.check_releases("with-agent", {})
+    assert status.resource.exported.strftime(update.RESOURCE_VERSION_FORMAT) == expected
+    assert bool(status.resource.url) == (github_version == expected)
+
+
+def test_mirror_resource_discovery_survives_github_failure(monkeypatch):
+    def offline(*args):
+        raise OSError("offline")
+
+    monkeypatch.setattr(update, "_github", offline)
+    monkeypatch.setattr(update, "_github_page", offline)
+    monkeypatch.setattr(update, "_mirror", lambda config, *args: {"version_name": "20261125T103045Z"}
+                        if config.get("rid") == "LALC-resources" else {})
+    result = update.check_releases("with-agent", {})
+    assert result.resource.exported.strftime(update.RESOURCE_VERSION_FORMAT) == "20261125T103045Z"
+    assert result.resources_checked and not result.resource_github_checked
+
+
+def test_mirror_resource_download_uses_its_own_digest_without_size(tmp_path, monkeypatch):
+    payload = b"mirror content"
+    exported = datetime(2026, 11, 25, 10, 30, 45, tzinfo=timezone.utc)
+    resource = update.ResourceRelease("default-resources-20261125T103045Z.zip", "https://github.test/official",
+                                      "0" * 64, 10, exported, exported)
+    monkeypatch.setattr(update, "_read_cdk", lambda _: "test-cdk")
+    monkeypatch.setattr(update, "_mirror", lambda *args: {"version_name": "20261125T103045Z", "update_type": "full",
+                        "url": "https://mirror.test/official", "sha256": hashlib.sha256(payload).hexdigest()})
+
+    class Response(io.BytesIO):
+        def geturl(self):
+            return "https://mirror.test/official"
+
+    monkeypatch.setattr(update, "urlopen", lambda *args, **kwargs: Response(payload))
+    destination = tmp_path / resource.name
+    update.download_resource(resource, destination, root=tmp_path)
+    assert destination.read_bytes() == payload
+
+
+def test_mirror_only_resource_version_change_requires_recheck(tmp_path, monkeypatch):
+    exported = datetime(2026, 11, 25, 10, 30, 45, tzinfo=timezone.utc)
+    resource = update.ResourceRelease("default-resources-20261125T103045Z.zip", "", "", 0, exported, exported)
+    monkeypatch.setattr(update, "_read_cdk", lambda _: "test-cdk")
+    monkeypatch.setattr(update, "_mirror", lambda *args: {"version_name": "20261126T103045Z"})
+    with pytest.raises(update.UpdateVersionChanged):
+        update.download_resource(resource, tmp_path / resource.name, root=tmp_path)
+
+
+def test_viewed_resources_use_versions_without_migrating_hashes(tmp_path):
+    from lalc.default_resources import record_viewed_resource, viewed_resource_packages
+
+    exported = datetime(2026, 11, 25, 10, 30, 45, tzinfo=timezone.utc)
+    resource = update.ResourceRelease("default-resources-20261125T103045Z.zip", "", "a" * 64, 0, exported, exported)
+    (tmp_path / "viewed-resource-packages.json").write_text(json.dumps({resource.sha256: exported.isoformat()}))
+    assert viewed_resource_packages(tmp_path) == {}
+    record_viewed_resource(tmp_path, resource)
+    assert list(viewed_resource_packages(tmp_path)) == ["20261125T103045Z"]
+
+
+def test_framework_version_change_requires_recheck_without_github(tmp_path, monkeypatch):
+    monkeypatch.setattr(update, "_read_cdk", lambda _: "test-cdk")
+    monkeypatch.setattr(update, "_mirror", lambda *args: {"version_name": "6.0.2"})
+    status = update.ReleaseStatus("news", None, (6, 0, 1))
+    with pytest.raises(update.UpdateVersionChanged):
+        update.prepare_update(tmp_path, status, (6, 0, 1), "with-agent", {})
+
+
 def test_api_rate_limit_reads_only_latest_release_body(monkeypatch, caplog):
     expected = '<h2>Release changes</h2>\n<div><p>Nested notes</p></div>\n<p>More changes</p>'
 
@@ -186,6 +268,8 @@ def test_release_channels_are_independent_and_use_exact_package(monkeypatch):
 @pytest.mark.parametrize(("variant", "rid"), [("with-agent", "LALC"), ("without-agent", "LALC-no-agent")])
 def test_release_checks_use_the_matching_official_rid(monkeypatch, variant, rid):
     def api(url):
+        if "/LALC-resources/" in url:
+            return {"code": 8001}
         if url.startswith("https://mirrorchyan.com/"):
             assert url == f"https://mirrorchyan.com/api/resources/{rid}/latest?user_agent=LALC&channel=stable"
             return {"code": 0, "data": {"version_name": "v6.0.1"}}

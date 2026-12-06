@@ -1151,8 +1151,8 @@ class UserWindow(MainWindow):
         mirror = result.mirror
         newest = max(filter(None, (github, mirror)), default=None)
         current = version_number(self.framework_build['version'])
-        installable = max(filter(None, (github_package, mirror if self.mirror_cdk_saved else None)), default=None)
-        self.framework_target = installable if installable and current and installable > current else None
+        available = newest and (github_package == newest or mirror == newest and self.mirror_cdk_saved)
+        self.framework_target = newest if available and current and newest > current else None
         self.framework_update_badge.setVisible(bool(newest and current and newest > current
                                                     and '-beta.' not in self.framework_build['version']))
         self.update_button.setEnabled(bool(self.framework_target) and self.can_install_update)
@@ -1165,6 +1165,8 @@ class UserWindow(MainWindow):
             latest = '.'.join(map(str, newest))
             if self.framework_target == newest:
                 self.framework_status.setText(tr('Latest framework version: {0}').format(latest))
+            elif mirror == newest and not self.mirror_cdk_saved:
+                self.framework_status.setText(tr('Latest framework version: {0}. GitHub unavailable; set a MirrorChyan CDK to download.').format(latest))
             else:
                 self.framework_status.setText(tr('Latest published version: {0}. A verified download is unavailable.').format(latest))
         elif newest and current and newest < current:
@@ -1178,6 +1180,7 @@ class UserWindow(MainWindow):
     def render_resource_update(self):
         """独立显示正式资源包；已查看的附件不再提示有更新。"""
         from .default_resources import viewed_resource_packages
+        from .resource_version import RESOURCE_VERSION_FORMAT
         result = self.release_status
         resource = result.resource if result is not None else None
         self.resource_button.hide()
@@ -1193,14 +1196,24 @@ class UserWindow(MainWindow):
             self.resource_status.setText(message)
             return
         date = (resource.exported or resource.uploaded).astimezone().strftime('%Y-%m-%d %H:%M:%S')
-        viewed = resource.sha256 in viewed_resource_packages(self.service.data_root)
+        viewed = resource.exported.strftime(RESOURCE_VERSION_FORMAT) in viewed_resource_packages(self.service.data_root)
         self.resource_status.setText(tr('Latest resource package: {0}\nAlready viewed.').format(date) if viewed
                                      else tr('Latest resource package: {0}\nA new package is available to import.').format(date))
         self.resource_button.setVisible(not viewed)
         self.resource_preview_again.setVisible(viewed)
         self.resource_update_badge.setVisible(not viewed)
-        self.resource_button.setEnabled(True)
-        self.resource_preview_again.setEnabled(True)
+        available = bool(resource.url and resource.sha256 or
+                         result.resource_mirror == resource.exported and self.mirror_cdk_saved)
+        self.resource_button.setEnabled(available)
+        self.resource_preview_again.setEnabled(available)
+        if not available:
+            if result.resource_mirror == resource.exported and not self.mirror_cdk_saved:
+                message = (tr('Latest resource package: {0}\nGitHub has no matching download; set a MirrorChyan CDK.')
+                           if result.resource_github_checked else
+                           tr('Latest resource package: {0}\nGitHub unavailable; set a MirrorChyan CDK to download.'))
+            else:
+                message = tr('Latest resource package: {0}\nDownload temporarily unavailable.')
+            self.resource_status.setText(message.format(date))
 
     def open_resource_update(self):
         """下载校验后走普通分享导入，关闭预览不写入任何资源。"""
@@ -1212,7 +1225,7 @@ class UserWindow(MainWindow):
 
     def update_framework(self):
         """点击更新后才下载，文件就绪后单独确认重启。"""
-        from .framework_update import hand_off_update, prepare_update
+        from .framework_update import UpdateVersionChanged, hand_off_update, prepare_update
         if self.update_workspace is not None:
             workspace = self.update_workspace
             self.coordinator.request_reload(lambda windows: hand_off_update(workspace, windows))
@@ -1230,6 +1243,8 @@ class UserWindow(MainWindow):
                 workspace = prepare_update(self.service.data_root, self.release_status, self.framework_target,
                                            self.framework_variant, self.framework_build.get('mirror', {}),
                                            lambda: self.closing, self.framework_download_progress.emit)
+            except UpdateVersionChanged:
+                return 'version_changed'
             except OSError:
                 return None
             if self.closing and workspace:
@@ -1239,12 +1254,19 @@ class UserWindow(MainWindow):
 
         def ready(workspace):
             self.framework_progress.hide()
+            if workspace == 'version_changed':
+                self.check_update_button.setEnabled(True)
+                self.framework_status.setText(tr('The framework version changed. Check for updates again.'))
+                return
             self.update_workspace = workspace
             if workspace:
                 self.show_prepared_update()
             else:
                 self.check_update_button.setEnabled(True)
-                self.framework_status.setText(tr('Could not download or verify the update. Try checking for updates again.'))
+                message = (tr('Could not download or verify the update. Check your CDK or try again later.')
+                           if self.release_status.mirror == self.framework_target and self.mirror_cdk_saved else
+                           tr('Could not download or verify the update. Try checking for updates again.'))
+                self.framework_status.setText(message)
             self.update_button.setEnabled(bool(workspace))
 
         self.launch(prepare, ready)

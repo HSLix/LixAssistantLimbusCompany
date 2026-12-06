@@ -307,8 +307,6 @@ class WindowsWindowPlatform:
                                   wintypes.UINT, wintypes.UINT]
         u.PeekMessageW.restype = wintypes.BOOL
         k.GetCurrentThreadId.restype = wintypes.DWORD
-        u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        u.PostMessageW.restype = wintypes.BOOL
         u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         u.ClientToScreen.restype = wintypes.BOOL
         u.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
@@ -479,14 +477,6 @@ class WindowsWindowPlatform:
     def open_game_process(self, pid: int) -> WindowsGameProcess:
         """在输入会话生命周期内保留目标进程身份与退出信号。"""
         return WindowsGameProcess(self, pid)
-
-    def request_close(self, hwnd: int, pid: int) -> None:
-        """复核窗口仍属于原进程，再异步发送正常关闭请求。"""
-        info = self.window_info(hwnd)
-        if not info["valid"] or info["process_id"] != pid:
-            raise WindowError("Target Window changed before close.")
-        if not self.user32.PostMessageW(hwnd, 0x0010, 0, 0):
-            raise ctypes.WinError(ctypes.get_last_error())
 
     @staticmethod
     def start_game(executable: Path):

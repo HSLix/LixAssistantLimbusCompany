@@ -27,20 +27,23 @@ MIRROR_DEFAULT_GROUPS = {
 
 
 def viewed_resource_packages(root):
-    """读取本机已打开导入预览的官方包摘要。"""
+    """读取本机已打开导入预览的官方包版本。"""
     try:
-        value = json.loads((root / "viewed-resource-packages.json").read_text(encoding="utf-8"))
+        value = json.loads((root / "viewed-resource-versions.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
 
 
 def record_viewed_resource(root, resource):
-    """同一份内容即使重新上传，也只提示一次。由分享活动互斥保护。"""
+    """同一版本只提示一次，由分享活动互斥保护。"""
+    from .resource_version import RESOURCE_VERSION_FORMAT
+
+    version = resource.exported.strftime(RESOURCE_VERSION_FORMAT)
     viewed = viewed_resource_packages(root)
-    if resource.sha256 not in viewed:
-        viewed[resource.sha256] = resource.uploaded.isoformat()
-        atomic_write_json(root / "viewed-resource-packages.json", viewed)
+    if version not in viewed:
+        viewed[version] = resource.uploaded.isoformat()
+        atomic_write_json(root / "viewed-resource-versions.json", viewed)
 
 
 def bundled_default_resources():

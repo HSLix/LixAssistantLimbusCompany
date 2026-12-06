@@ -1534,22 +1534,24 @@ def open_sharing(window, *, exporting, resource=None):
         root = window.service.data_root
         try:
             if resource is not None:
-                from .default_resources import DEFAULT_RESOURCE_NAME, RESOURCE_KINDS, check_default_package
-                from .framework_update import download_resource
+                from .default_resources import check_default_package
+                from .framework_update import UpdateVersionChanged, download_resource
                 from .work_files import WorkDirectory
                 work = root / "work"
                 work.mkdir(parents=True, exist_ok=True)
                 filename = Path(cleanup.enter_context(WorkDirectory(dir=work, prefix="resource-update-"))) / resource.name
-                sharing_task(window, lambda: download_resource(resource, filename, root=root), title="Downloading resource package…")
+                try:
+                    sharing_task(window, lambda: download_resource(resource, filename, root=root), title="Downloading resource package…")
+                except UpdateVersionChanged:
+                    raise ValueError(tr("The resource version changed. Check for updates again.")) from None
+                except ValueError:
+                    raise ValueError(tr("Could not download or verify the resource package. Check your CDK or try again later.")) from None
             package = sharing_task(window, lambda: SharingPackage(filename, root), title="Import sharing package")
         except InterruptedError:
             return
         cleanup.callback(package.close)
         if resource is not None:
-            if resource.exported is not None or resource.name == DEFAULT_RESOURCE_NAME:
-                check_default_package(package)
-            elif any(obj["kind"] not in RESOURCE_KINDS for obj in package.objects):
-                raise ValueError(tr("The official resource package contains unsupported items."))
+            check_default_package(package)
         ImportDialog(window, package).exec()
         if resource is not None:
             from .default_resources import record_viewed_resource

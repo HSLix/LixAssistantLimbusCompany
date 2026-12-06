@@ -10,7 +10,6 @@ from .focused import MissingTargetWindow, WindowError
 from .runtime import EnvironmentFailure, InputReleaseFailure, TraceWriteError, UserInterruption, _exception_fields
 
 
-CLOSE_SECONDS = 5.0
 TERMINATE_SECONDS = 5.0
 START_SECONDS = 180.0
 POLL_SECONDS = 0.05
@@ -119,20 +118,12 @@ def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=N
         window.size = None
         window.captured_at = None
         if restart and not process.exited():
-            stage = "close"
-            log("请求正常关闭游戏窗口。", process_id=process.pid)
-            try:
-                platform.request_close(window.hwnd, process.pid)
-            except (WindowError, OSError):
-                if not process.exited():
-                    raise
-            if not wait_until(process.exited, CLOSE_SECONDS, "原游戏进程退出"):
-                stage = "terminate"
-                checkpoint()
-                log("正常关闭超时，强制终止原游戏进程。", level="warning", process_id=process.pid)
-                process.terminate()
-                if not wait_until(process.exited, TERMINATE_SECONDS, "强制终止完成"):
-                    raise TimeoutError("Game process did not exit after termination.")
+            stage = "terminate"
+            checkpoint()
+            log("强制终止原游戏进程。", level="warning", process_id=process.pid)
+            process.terminate()
+            if not wait_until(process.exited, TERMINATE_SECONDS, "强制终止完成"):
+                raise TimeoutError("Game process did not exit after termination.")
         if restart:
             log("已确认原游戏进程退出。", process_id=process.pid)
         window.hwnd = None

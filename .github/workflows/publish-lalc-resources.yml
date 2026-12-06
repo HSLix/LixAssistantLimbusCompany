@@ -53,6 +53,7 @@ jobs:
               print(f"tag={tag}", f"version={version}", sep="\n", file=output)
           PY
       - name: Trigger MirrorChyanResourcesUploading
+        if: ${{ !contains(steps.resources.outputs.tag, '-beta.') }}
         env:
           RESOURCE_TAG: ${{ steps.resources.outputs.tag }}
           RESOURCE_VERSION: ${{ steps.resources.outputs.version }}

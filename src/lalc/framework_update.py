@@ -25,7 +25,7 @@ import zipfile
 
 from .agent_settings import dpapi, save_secret, secret_path
 from .file_content import checkpoint, require_disk
-from .resource_version import RESOURCE_VERSION_FORMAT, RESOURCE_VERSION_PATTERN, parse_resource_version
+from .resource_version import RESOURCE_VERSION_FORMAT, RESOURCE_VERSION_PATTERN, parse_resource_version, resource_asset_name
 from .work_files import create_work_directory
 
 REPOSITORY = "HSLix/LixAssistantLimbusCompany"
@@ -76,6 +76,10 @@ class ResourceRelease:
     exported: datetime | None = None
 
 
+class UpdateVersionChanged(ValueError):
+    """所选版本已不再由可用渠道提供。"""
+
+
 @dataclass(frozen=True)
 class ReleaseStatus:
     """公告和两个渠道的版本可独立取得。"""
@@ -87,6 +91,8 @@ class ReleaseStatus:
     github_version: tuple[int, int, int] | None = None
     resource: ResourceRelease | None = None
     resources_checked: bool = False
+    resource_mirror: datetime | None = None
+    resource_github_checked: bool = False
 
 
 class _ReleaseBody(HTMLParser):
@@ -195,27 +201,25 @@ def _github(variant):
             if not isinstance(asset, dict):
                 continue
             digest = asset.get("digest")
-            if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                continue
             asset_name = asset.get("name")
             url = f"{REPOSITORY_URL}/releases/download/{tag}/{asset_name}"
-            if asset_name == name:
+            if asset_name == name and isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 package = Package(version, url, digest[7:])
             elif isinstance(asset_name, str):
                 stamped = re.fullmatch(rf"default-resources-({RESOURCE_VERSION_PATTERN})\.zip", asset_name)
-                legacy = re.fullmatch(r"(?:default-resources|lalc-sharing-[0-9]{8}-[0-9]{6}-[0-9]{3})\.zip", asset_name)
-                if not stamped and not legacy:
+                if not stamped:
                     continue
                 size = asset.get("size")
-                if asset.get("state") != "uploaded" or type(size) is not int or size < 1:
+                if asset.get("state") != "uploaded":
                     continue
                 try:
                     uploaded = datetime.fromisoformat(asset["created_at"])
-                    exported = parse_resource_version(stamped[1]) if stamped else None
+                    exported = parse_resource_version(stamped[1])
                 except (KeyError, ValueError, TypeError):
                     continue
                 if uploaded.tzinfo is not None:
-                    resources.append(ResourceRelease(asset_name, url, digest[7:], size, uploaded, exported))
+                    sha = digest[7:] if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) else ""
+                    resources.append(ResourceRelease(asset_name, url, sha, size if type(size) is int and size > 0 else 0, uploaded, exported))
     resource = max(resources, key=lambda item: (item.exported is not None, item.exported or item.uploaded, item.name),
                    default=None)
     return (announcement if isinstance(announcement, str) else ""), package, version, resource
@@ -275,8 +279,21 @@ def check_releases(variant, mirror):
         mirror_version = version_number(_mirror(_framework_mirror(variant, mirror)).get("version_name"))
     except (OSError, ValueError, TypeError, HTTPException):
         mirror_version = None
+    resource_github_checked = resources_checked
+    resource_mirror = None
+    try:
+        data = _mirror({"rid": MIRROR_RESOURCE_RID})
+        if data.get("version_name"):
+            resource_mirror = parse_resource_version(data["version_name"])
+        resources_checked = resources_checked or bool(data)
+    except (OSError, ValueError, TypeError, HTTPException):
+        pass
+    if resource_mirror and (resource is None or resource_mirror > resource.exported):
+        resource = ResourceRelease(resource_asset_name(resource_mirror.strftime(RESOURCE_VERSION_FORMAT)), "", "", 0,
+                                   resource_mirror, resource_mirror)
     return ReleaseStatus(announcement, github, mirror_version if mirror_version and mirror_version[0] >= 6 else None,
-                         announcement_html, github_version, resource, resources_checked)
+                         announcement_html, github_version, resource, resources_checked, resource_mirror,
+                         resource_github_checked)
 
 
 def _extract(archive, destination, cancelled=lambda: False):
@@ -321,42 +338,51 @@ def _download_verified(package, archive, cancelled, *, size=None, channel="", pr
                 if cancelled():
                     raise InterruptedError
                 done += len(chunk)
-                if size is not None:
-                    if done > size:
-                        raise ValueError("Update download size mismatch")
-                    checkpoint(done, size, channel or archive.name)
+                if channel:
+                    checkpoint(done, size or 0, channel)
                 if progress:
                     progress(done, total)
                 output.write(chunk)
                 digest.update(chunk)
-        if (size is not None and done != size) or digest.hexdigest() != package.sha256:
+        if digest.hexdigest() != package.sha256:
             raise ValueError("Update checksum mismatch")
         cleanup.pop_all()
 
 
 def download_resource(package, archive, *, root=None):
-    """优先下载与正式资源版本和摘要一致的镜像完整包，失败后回退。"""
-    require_disk([(archive.parent, package.size)])
+    """下载指定版本，以各渠道自己的摘要校验；失败时只回退同版。"""
+    require_disk([(archive.parent, 0)])
     checkpoint(0, package.size, archive.name)
+    changed = False
     if root is not None and package.exported is not None:
         try:
             if cdk := _read_cdk(root):
                 data = _mirror({"rid": MIRROR_RESOURCE_RID}, cdk)
+                changed = bool(data.get("version_name") and data["version_name"] != package.exported.strftime(RESOURCE_VERSION_FORMAT))
                 url = data.get("url", "")
                 if (data.get("version_name") == package.exported.strftime(RESOURCE_VERSION_FORMAT)
                         and data.get("update_type") == "full"
-                        and str(data.get("sha256", "")).lower() == package.sha256
+                        and re.fullmatch(r"[0-9a-fA-F]{64}", str(data.get("sha256", "")))
                         and isinstance(url, str) and urlsplit(url).scheme == "https"):
-                    checkpoint(0, package.size, "MirrorChyan")
-                    _download_verified(replace(package, url=url), archive, lambda: False,
-                                       size=package.size, channel="MirrorChyan")
+                    size = data.get("filesize")
+                    size = size if type(size) is int and size > 0 else None
+                    if size:
+                        require_disk([(archive.parent, size)])
+                    checkpoint(0, size or 0, "MirrorChyan")
+                    _download_verified(replace(package, url=url, sha256=data["sha256"].lower()), archive, lambda: False,
+                                       size=size, channel="MirrorChyan")
                     return
         except InterruptedError:
             raise
         except (OSError, ValueError, TypeError, HTTPException):
             pass
-    checkpoint(0, package.size, "GitHub")
-    _download_verified(package, archive, lambda: False, size=package.size, channel="GitHub")
+    if not package.url or not re.fullmatch(r"[0-9a-f]{64}", package.sha256):
+        if changed:
+            raise UpdateVersionChanged("Resource version changed; check for updates again")
+        raise ValueError("Resource download unavailable; check for updates again")
+    require_disk([(archive.parent, package.size or 0)])
+    checkpoint(0, package.size or 0, "GitHub")
+    _download_verified(package, archive, lambda: False, size=package.size or None, channel="GitHub")
 
 
 def _prepare(package, workspace, variant, cancelled, progress=None):
@@ -377,10 +403,12 @@ def _prepare(package, workspace, variant, cancelled, progress=None):
 def prepare_update(root, status, target_version, variant, mirror, cancelled=lambda: False, progress=None):
     """优先尝试同版镜像完整包，失败则向 GitHub 取同一版。"""
     providers = []
+    changed = False
     if status.mirror == target_version:
         try:
             if cdk := _read_cdk(root):
                 data = _mirror(_framework_mirror(variant, mirror), cdk)
+                changed = bool(data.get("version_name") and version_number(data["version_name"]) != target_version)
                 url, digest = data.get("url", ""), data.get("sha256", "")
                 if (version_number(data.get("version_name")) == target_version and data.get("update_type") == "full"
                         and urlsplit(url).scheme == "https" and re.fullmatch(r"[0-9a-fA-F]{64}", digest)):
@@ -402,6 +430,8 @@ def prepare_update(root, status, target_version, variant, mirror, cancelled=lamb
         except (OSError, ValueError, KeyError, TypeError, HTTPException, zipfile.BadZipFile, NotImplementedError):
             shutil.rmtree(workspace, ignore_errors=True)
     # 下载地址可能携带 CDK 或时效凭证，只向界面报告固定错误信息。
+    if changed and not providers:
+        raise UpdateVersionChanged("Framework version changed; check for updates again")
     return None
 
 

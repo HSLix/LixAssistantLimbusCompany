@@ -325,7 +325,7 @@ def test_without_agent_can_update_to_a_newer_mirror_version_with_cdk(windows):
     github = Package((6, 0, 1), "https://github.test/package", "a" * 64)
     result = ReleaseStatus("News", github, (6, 0, 2))
     user.show_framework_releases(result)
-    assert user.framework_target == (6, 0, 1)
+    assert user.framework_target is None
     user.mirror_cdk_saved = True
     user.show_framework_releases(result)
     assert user.framework_target == (6, 0, 2)
@@ -339,8 +339,8 @@ def test_current_framework_and_unseen_resource_are_independent(windows):
     from lalc.i18n import tr
 
     _, _, user, _ = windows
-    resource = ResourceRelease("default-resources.zip", "https://example.test/resource", "a" * 64, 10,
-                               datetime.fromisoformat("2026-11-23T14:30:00Z"))
+    resource = ResourceRelease("default-resources-20261123T143000Z.zip", "https://example.test/resource", "a" * 64, 10,
+                               datetime.fromisoformat("2026-11-23T14:30:00Z"), datetime.fromisoformat("2026-11-23T14:30:00Z"))
     user.framework_build = {"version": "6.0.0"}
     status = ReleaseStatus("News", None, None, github_version=(6, 0, 0), resource=resource, resources_checked=True)
     user.show_framework_releases(status)
@@ -354,6 +354,25 @@ def test_current_framework_and_unseen_resource_are_independent(windows):
     assert user.resource_button.isHidden() and user.resource_update_badge.isHidden()
     assert user.resource_preview_again.text() == tr("Preview again")
     assert not user.resource_preview_again.isHidden()
+
+
+def test_mirror_only_resource_reflects_cdk_without_another_check(windows):
+    from datetime import datetime
+    from lalc.framework_update import ReleaseStatus, ResourceRelease
+    from lalc.i18n import tr
+
+    _, _, user, _ = windows
+    exported = datetime.fromisoformat("2026-11-23T14:30:00Z")
+    resource = ResourceRelease("default-resources-20261123T143000Z.zip", "", "", 0, exported, exported)
+    status = ReleaseStatus("News", None, None, resource=resource, resources_checked=True, resource_mirror=exported)
+    user.mirror_cdk_saved = False
+    user.show_framework_releases(status)
+    assert not user.resource_button.isEnabled()
+    assert user.resource_status.text() == tr('Latest resource package: {0}\nGitHub unavailable; set a MirrorChyan CDK to download.').format(
+        exported.astimezone().strftime('%Y-%m-%d %H:%M:%S'))
+    user.mirror_cdk_saved = True
+    user.show_framework_releases(status)
+    assert user.resource_button.isEnabled()
 
 
 def test_developer_tools_are_last_in_user_settings(windows):

@@ -10,8 +10,34 @@ on:
     types: [published]
 
 jobs:
-  mirrorchyan:
+  release:
     if: ${{ github.repository_owner == 'HSLix' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      stable: ${{ steps.release.outputs.stable }}
+      resource: ${{ steps.release.outputs.resource }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          args=()
+          if [[ -n $TAG ]]; then args+=("$TAG"); fi
+          release=$(gh release view "${args[@]}" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft,assets)
+          tag=$(jq -r .tagName <<< "$release")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ $(jq -r '.isPrerelease or .isDraft' <<< "$release") == false ]]; then
+            echo 'stable=true' >> "$GITHUB_OUTPUT"
+            version=$(jq -r '.assets[].name | select(test("^default-resources-[0-9]{8}T[0-9]{6}Z\\.zip$")) | ltrimstr("default-resources-") | rtrimstr(".zip")' <<< "$release" | sort | tail -n 1)
+            echo "resource=$version" >> "$GITHUB_OUTPUT"
+          fi
+  mirrorchyan:
+    needs: release
+    if: ${{ needs.release.outputs.stable == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,9 +57,22 @@ jobs:
           filetype: latest-release
           filename: ${{ matrix.filename }}
           mirrorchyan_rid: ${{ matrix.rid }}
-          tag: ${{ inputs.tag || github.event.release.tag_name }}
+          tag: ${{ needs.release.outputs.tag }}
 
           owner: HSLix
           repo: LixAssistantLimbusCompany
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}
+
+  resources:
+    needs: release
+    if: ${{ needs.release.outputs.stable == 'true' && needs.release.outputs.resource != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          VERSION: ${{ needs.release.outputs.resource }}
+        run: gh workflow run mirrorchyan-resources.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG" -f version="$VERSION"
