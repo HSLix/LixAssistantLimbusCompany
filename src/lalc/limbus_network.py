@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import hashlib
-import logging
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
@@ -91,7 +90,7 @@ def _helper_result(stdout: str) -> dict[str, Any]:
     return result
 
 
-def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
+def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any]:
     """在当前运行的取消边界内调用固定安装位置的辅助程序。"""
     try:
         allowed = _enabled(data_root)
@@ -101,6 +100,15 @@ def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
         return {"status": "no_permission", "reason": "page_not_authorized", "targets": {}}
     if sys.platform != "win32":
         return {"status": "failed", "reason": "unsupported_platform", "targets": {}}
+
+    def report(message, level="info"):
+        if log is not None:
+            log(message, level=level)
+
+    started = time.monotonic()
+    next_progress = started + 10
+    progress = "测速中，等待助手报告进度"
+    report("网络优选：开始测速，已用时 0 秒。")
 
     helper = Path(sys.executable).absolute().parent / HELPER_DIRECTORY / HELPER_EXE
     if (getattr(sys, "frozen", False) and (not helper.is_file() or helper.is_symlink()
@@ -146,22 +154,64 @@ def optimize_limbus_network(data_root: Path, gate) -> dict[str, Any]:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ) as process:
                 assert process.stdin is not None
+                offset = 0
+                pending = b""
+
+                def read_diagnostics():
+                    nonlocal offset, pending, progress
+                    with errors.open("rb") as source:
+                        source.seek(offset)
+                        chunk = source.read()
+                        offset = source.tell()
+                    pending += chunk
+                    lines = pending.split(b"\n")
+                    pending = lines.pop()
+                    for line in lines:
+                        text = line.decode("utf-8", errors="replace").strip()
+                        if not text:
+                            continue
+                        if text.startswith("LALC_EVENT "):
+                            try:
+                                event = json.loads(text[len("LALC_EVENT "):])
+                                if event.get("type") == "progress" and isinstance(event.get("message"), str):
+                                    progress = event["message"]
+                                elif event.get("type") == "debug" and isinstance(event.get("message"), str):
+                                    report("网络优选：" + event["message"], "debug")
+                                else:
+                                    report("网络优选：" + text, "debug")
+                            except (ValueError, AttributeError):
+                                report("网络优选：" + text, "debug")
+                        else:
+                            report("网络优选：" + text, "debug")
+
                 try:
                     while process.poll() is None and not gate.stopped:
+                        read_diagnostics()
+                        now = time.monotonic()
+                        if now >= next_progress:
+                            report(f"网络优选：{progress}，已用时 {int(now - started)} 秒。")
+                            next_progress = now + 10
                         time.sleep(0.05)
                 finally:
                     # 关闭 stdin 通知助手取消测速及其子进程，再等待它离开写入边界。
                     process.stdin.close()
                 code = process.wait()
-                stderr.seek(0)
-                diagnostic = stderr.read(4096).decode("utf-8", errors="replace").strip()
-                if diagnostic:
-                    logging.getLogger(__name__).debug("LLC_BABEL: %s", diagnostic)
+                read_diagnostics()
+                if pending.strip():
+                    report("网络优选：" + pending.decode("utf-8", errors="replace").strip(), "debug")
                 if gate.stopped and code != 0:
+                    report("网络优选：已取消。", "warning")
                     raise UserInterruption()
                 if code != 0:
+                    report(f"网络优选：助手退出失败（{code}）。", "warning")
                     return {"status": "failed", "reason": "helper_failed", "targets": {}}
                 stdout.seek(0)
-                return _helper_result(stdout.read(8192).decode("utf-8"))
+                result = _helper_result(stdout.read(8192).decode("utf-8"))
+                labels = {"download_cdn": "下载节点", "game_api": "游戏接口", "notice_api": "公告接口"}
+                states = {"updated": "已更新", "unchanged": "未变化", "preserved": "保留原设置"}
+                details = "，".join(f"{labels[key]}{states[value['status']]}" for key, value in result["targets"].items())
+                report(f"网络优选：{details or result['reason']}，已用时 {int(time.monotonic() - started)} 秒。",
+                       "info" if result["status"] == "applied" else "warning")
+                return result
     except (OSError, ValueError):
         return {"status": "failed", "reason": "helper_failed", "targets": {}}

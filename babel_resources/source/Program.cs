@@ -40,7 +40,23 @@ try
     try
     {
         var runner = new CfstRunner { OutputFile = outputFile };
-        var cf = await runner.RunCloudflareAsync(ct: ct);
+        WriteEvent("progress", "下载节点延迟测试");
+        string? lastCfstProgress = null;
+        var cf = await runner.RunCloudflareAsync(
+            log: message => WriteEvent("debug", message),
+            progress: progress =>
+            {
+                string message = $"下载节点{(progress.Message.Contains("可用:") ? "延迟" : "下载")}测试 {progress.Current}/{progress.Total}";
+                lock (runner)
+                {
+                    if (message != lastCfstProgress)
+                        WriteEvent("progress", message);
+                    lastCfstProgress = message;
+                }
+            },
+            ct: ct);
+        WriteEvent("debug", cf is null ? "Cloudflare 未找到可用地址。" :
+            $"Cloudflare 选中 {cf.Ip}，延迟 {cf.AvgLatencyMs} ms，下载 {cf.DownloadMbps} MB/s，丢包 {cf.LossRate}。");
         if (IPAddress.TryParse(cf?.Ip, out var address) && address.AddressFamily == AddressFamily.InterNetwork)
             candidates["download_cdn"] = CdnTarget.Cloudflare.Domains
                 .Select(domain => new HostMapping(CdnTarget.Cloudflare, domain, address.ToString())).ToArray();
@@ -52,14 +68,23 @@ try
 
     try
     {
-        var cloudFront = await CloudFrontOptimizationService.CreateDefault().OptimizeAsync(ct: ct);
+        WriteEvent("progress", "游戏和公告接口测试");
+        var cloudFront = await CloudFrontOptimizationService.CreateDefault().OptimizeAsync(
+            log: message => WriteEvent("debug", message),
+            progress: new InlineProgress<CloudFrontOptimizationProgress>(progress =>
+                WriteEvent("progress", progress.Message)), ct: ct);
+        if (cloudFront.TimedOut)
+            WriteEvent("debug", "CloudFront 测试达到 45 秒时限。");
         foreach (var (key, endpoint) in new[]
         {
             ("game_api", CloudFrontEndpoint.Api), ("notice_api", CloudFrontEndpoint.Notice)
         })
         {
             if (cloudFront.Results.TryGetValue(endpoint.Domain, out var selected))
+            {
+                WriteEvent("debug", $"{endpoint.Domain}: 选中 {selected.Ip}，中位延迟 {selected.MedianLatency.TotalMilliseconds} ms。");
                 candidates[key] = [new HostMapping(CdnTarget.CloudFront, endpoint.Domain, selected.Ip.ToString())];
+            }
         }
     }
     catch (Exception error) when (error is IOException or HttpRequestException or SocketException)
@@ -104,6 +129,9 @@ finally
 static void WriteResult(string status, string? reason, Dictionary<string, object> targets) =>
     Console.WriteLine(JsonSerializer.Serialize(new { status, reason, targets }));
 
+static void WriteEvent(string type, string message) =>
+    Console.Error.WriteLine("LALC_EVENT " + JsonSerializer.Serialize(new { type, message }));
+
 static async Task MonitorParentAsync(CancellationTokenSource cancellation)
 {
     // 关闭管道或发送 cancel 都会在写入提交前取消操作。
@@ -113,4 +141,9 @@ static async Task MonitorParentAsync(CancellationTokenSource cancellation)
             await cancellation.CancelAsync();
     }
     catch (ObjectDisposedException) { }
+}
+
+sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+{
+    public void Report(T value) => report(value);
 }

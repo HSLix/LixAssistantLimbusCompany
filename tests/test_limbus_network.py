@@ -152,6 +152,43 @@ def test_source_run_replaces_helper_and_preserves_it_on_invalid_archive(tmp_path
     assert not list((tmp_path / "work").iterdir())
 
 
+def test_helper_progress_is_reported_at_start_and_every_ten_seconds(tmp_path, monkeypatch):
+    install_page(tmp_path)
+    app = tmp_path / "application"
+    helper = app / network.HELPER_DIRECTORY / network.HELPER_EXE
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    monkeypatch.setattr(network, "sys", SimpleNamespace(platform="win32", executable=app / "LALC.exe", frozen=True))
+    times = iter((0, 11, 21, 22))
+    monkeypatch.setattr(network, "time", SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _: None))
+    logs = []
+
+    class Process:
+        def __init__(self, command, *, stdout, stderr, **kwargs):
+            self.stdin = io.BytesIO()
+            self.polls = iter((None, None, 0))
+            stdout.write(json.dumps(PARTIAL).encode())
+            stderr.write(b'LALC_EVENT {"type":"progress","message":"latency 200/500"}\n')
+            stderr.write(b'LALC_EVENT {"type":"debug","message":"DNS details"}\n')
+            stderr.flush()
+
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def poll(self): return next(self.polls)
+        def wait(self): return 0
+
+    monkeypatch.setattr(network, "subprocess", SimpleNamespace(Popen=Process, PIPE=-1))
+    result = network.optimize_limbus_network(tmp_path, RunGate(), log=lambda text, level: logs.append((level, text)))
+    assert result == PARTIAL
+    info = [message for level, message in logs if level == "info"]
+    assert len(info) == 3
+    assert "开始测速" in info[0]
+    assert "latency 200/500" in info[1] and "11 秒" in info[1]
+    assert "latency 200/500" in info[2] and "21 秒" in info[2]
+    assert any(level == "debug" and "DNS details" in message for level, message in logs)
+    assert any(level == "warning" and "保留原设置" in message for level, message in logs)
+
+
 @pytest.mark.parametrize("supports_network", [False, True])
 def test_registered_action_requires_plan_support_and_records_debug_result(tmp_path, monkeypatch, supports_network):
     service, _ = service_for(tmp_path)
@@ -164,7 +201,7 @@ def test_registered_action_requires_plan_support_and_records_debug_result(tmp_pa
         published = service.manifest_manager.publish(candidate)
         assert published.ok, published.errors
         assert service.manifest_manager.set_default(published.loaded.manifest_id).ok
-    monkeypatch.setattr(network, "optimize_limbus_network", lambda root, gate: PARTIAL)
+    monkeypatch.setattr(network, "optimize_limbus_network", lambda root, gate, **kwargs: PARTIAL)
 
     @step
     def execute(ctx) -> None:

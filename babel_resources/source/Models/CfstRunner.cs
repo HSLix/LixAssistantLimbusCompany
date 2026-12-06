@@ -159,8 +159,6 @@ namespace LLC_BABEL.Models
                     }
                 }
 
-                if (TryParseProgress(buffer.ToString(), out CfstProgress parsedProgress))
-                    progress?.Invoke(parsedProgress);
             }
 
             FlushOutput(buffer, log, progress);
