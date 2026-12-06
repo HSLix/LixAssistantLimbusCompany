@@ -618,7 +618,7 @@ class UserWindow(MainWindow):
         latest_text.addWidget(self.latest_label)
         latest_text.addWidget(self.latest_notes)
         latest_layout.addLayout(latest_text, 1)
-        self.latest_button = QPushButton(tr('Use latest version'))
+        self.latest_button = PrimaryPushButton(tr('Use latest version'))
         self.latest_button.clicked.connect(lambda: self._interact(self.select_latest_manifest))
         latest_layout.addWidget(self.latest_button)
         left.addWidget(self.latest_card)
