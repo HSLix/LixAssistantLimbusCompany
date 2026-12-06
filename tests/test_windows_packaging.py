@@ -24,6 +24,13 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 
+def test_prepare_snapshot_omits_network_page_when_absent_from_data_directory(prepared_resources):
+    archive, _ = prepared_resources
+    with zipfile.ZipFile(archive) as package:
+        objects = json.loads(package.read("sharing.json"))["objects"]
+        assert ("pages", build.PAGE_FILENAME) not in {(obj["kind"], obj["id"]) for obj in objects}
+
+
 @pytest.fixture
 def prepared_resources(tmp_path, monkeypatch, source):
     monkeypatch.setattr("lalc.file_content.available_memory", lambda: 8 * 1024**3)

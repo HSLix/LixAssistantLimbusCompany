@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 
 from .agent_skills import DEFAULT_SKILL_NAMES
-from .limbus_network import PAGE_FILENAME as NETWORK_PAGE_FILENAME
 from .manifest import ManifestManager
 from .process_lock import ProcessLock
 from .runtime import atomic_write_json
@@ -57,7 +56,7 @@ def export_default_resources(source, destination):
     with ProcessLock("game"):
         available = catalog(manager, include_private=False)
         selection = {"workflow": available["workflow"][:1], "assets": available["assets"],
-                     "pages": [name for name in available["pages"] if name != NETWORK_PAGE_FILENAME],
+                     "pages": available["pages"],
                      "skills": sorted(set(DEFAULT_SKILL_NAMES) | set(available["skills"]))}
         if missing := [kind for kind, entries in selection.items() if not entries]:
             raise ValueError(f"默认资源目录缺少可导出的内容：{', '.join(missing)}")
@@ -82,8 +81,6 @@ def check_default_package(package):
     if set(kinds) - {"page_settings"} != RESOURCE_KINDS or kinds.count("workflow") != 1:
         raise ValueError("默认资源包需要一个 Workflow、Assets、页面及 Skills。")
     for obj in package.objects:
-        if obj["kind"] == "pages" and obj["id"] == NETWORK_PAGE_FILENAME:
-            raise ValueError("网络优选页必须单独提供，供用户主动安装。")
         if obj["kind"] == "page_settings":
             files = package.files(obj)
             if set(files) == {PAGE_DEFAULTS_FILE}:

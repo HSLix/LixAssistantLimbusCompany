@@ -150,13 +150,14 @@ def test_default_resources_export_and_import_use_only_selected_public_objects(so
         "published_at": "2025-01-01T00:00:00Z"}), encoding="utf-8")
     UserSettings(manager.data_root).save("pages", "sharing.sample", {"private": True})
     network_page = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
-    (manager.data_root / "pages" / PAGE_FILENAME).write_bytes(network_page.read_bytes())
+    installed_source = network_page.read_bytes() + b"\n# Local version\n"
+    (manager.data_root / "pages" / PAGE_FILENAME).write_bytes(installed_source)
     extra = manager.data_root / "skills" / "local-skill"
     extra.mkdir(parents=True)
     (extra / "SKILL.md").write_text("# Local skill\n", encoding="utf-8")
     archive = tmp_path / "default-resources.zip"
     assert export_default_resources(manager.data_root, archive) == {
-        "workflow": 1, "assets": 2, "pages": 1, "skills": len(DEFAULT_SKILL_NAMES) + 1}
+        "workflow": 1, "assets": 2, "pages": 2, "skills": len(DEFAULT_SKILL_NAMES) + 1}
 
     target = ManifestManager(tmp_path / "blank")
     (target.data_root / "logs").mkdir(parents=True)
@@ -166,7 +167,7 @@ def test_default_resources_export_and_import_use_only_selected_public_objects(so
     assert {entry["kind"] for entry in result["completed"]} == {"workflow", "assets", "pages", "skills"}
     assert [item["manifest_id"] for item in target.list_manifests()] == [original["manifest_id"]]
     assert len(list((target.data_root / "skills").iterdir())) == len(DEFAULT_SKILL_NAMES) + 1
-    assert not (target.data_root / "pages" / Path(PAGE_FILENAME).stem).exists()
+    assert (target.data_root / "pages" / Path(PAGE_FILENAME).stem / "page.py").read_bytes() == installed_source
     assert not marker.exists() and not (target.data_root / "user-settings.json").exists()
     assert not (target.data_root / "developer-sessions").exists() and target.default_manifest_id() is None
     with pytest.raises(ValueError, match="已有用户资源"):

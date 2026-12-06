@@ -443,7 +443,7 @@ def optimize_limbus_network(ctx) -> dict[str, Any]:
     if not any(TASK_ID in plan.supported_task_ids for plan in executor.manifest.components.values()
                if plan.role == "automation_plan"):
         return {"status": "no_permission", "reason": "task_not_available", "targets": {}}
-    return optimize(executor.manifest_manager.data_root, executor.gate, log=ctx.log)
+    return optimize(executor.manifest_manager.data_root, executor.gate, log=executor._log_trusted_action)
 
 
 def read_page_json(ctx, *, page_id: str, name: str) -> dict[str, Any] | None:

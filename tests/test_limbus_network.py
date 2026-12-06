@@ -15,7 +15,7 @@ import pytest
 
 from lalc import step
 from lalc import limbus_network as network
-from lalc.run_logs import log_text
+from lalc.run_logs import is_live_log, log_text
 from lalc.runtime import RunGate, UserInterruption
 from lalc.user_pages import PageAvailability, UserSettings, discover_pages
 from test_input_control import finished, service_for
@@ -214,7 +214,13 @@ def test_registered_action_requires_plan_support_and_records_debug_result(tmp_pa
         published = service.manifest_manager.publish(candidate)
         assert published.ok, published.errors
         assert service.manifest_manager.set_default(published.loaded.manifest_id).ok
-    monkeypatch.setattr(network, "optimize_limbus_network", lambda root, gate, **kwargs: PARTIAL)
+    def optimize(root, gate, *, log):
+        log("开始查找节点")
+        log("候选测试详情", level="debug")
+        log("测速服务不可用", level="warning")
+        return PARTIAL
+
+    monkeypatch.setattr(network, "optimize_limbus_network", optimize)
 
     @step
     def execute(ctx) -> None:
@@ -226,10 +232,17 @@ def test_registered_action_requires_plan_support_and_records_debug_result(tmp_pa
     event = next(row for row in state["trace"] if row["event"] == "trusted_action_returned"
                  and row["logical_name"] == "control.optimize_limbus_network")
     assert event["level"] == "debug"
+    logs = [row for row in state["trace"] if row["event"] == "component_log"
+            and row["call_id"] == event["call_id"]]
     if supports_network:
         assert event["return_value"] == PARTIAL
         assert "partially_applied" in log_text(event)
+        assert [row["level"] for row in logs] == ["info", "debug", "warning"]
+        assert all(row["role"] == "trusted_action" and row["logical_name"] == event["logical_name"]
+                   and row["sequence"] < event["sequence"] for row in logs)
+        assert [row["message"] for row in logs if is_live_log(row)] == ["开始查找节点", "测速服务不可用"]
     else:
         assert event["return_value"]["status"] == "no_permission"
+        assert not logs
     with pytest.raises(ValueError, match="Inconsistent"):
         network._helper_result(json.dumps({**PARTIAL, "status": "applied"}))

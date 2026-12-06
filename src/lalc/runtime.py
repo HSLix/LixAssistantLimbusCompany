@@ -850,6 +850,17 @@ class WorkflowExecutor:
             fields.update(self._save_screenshot())
         self.emit("component_log", fields)
 
+    def _log_trusted_action(self, message: str, *, level: str = "info") -> None:
+        """把内置动作的进度写入当前动作的 Trace，供运行日志实时显示。"""
+        if self._active_action is None or not self._frames or self._frames[-1].role != "trusted_action":
+            raise ExecutionFailure("execution_failed", "Action log requires a Trusted Action invocation")
+        frame = self._frames[-1]
+        # 取消后的清理日志也需要落盘，取消仍由动作自身处理。
+        self.emit("component_log", {
+            "logical_name": frame.logical_name, "call_id": frame.call_id, "role": frame.role,
+            "phase": frame.phase, "manifest_id": self.manifest.manifest_id, "message": message, "level": level,
+        })
+
     def capture_screen(self, save: bool, *, auto_park_cursor: bool = True) -> dict[str, Any]:
         """将原始像素留在会话中，仅返回可写入 Trace 的信息。"""
 
