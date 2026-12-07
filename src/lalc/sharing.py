@@ -19,7 +19,7 @@ from .work_files import work_root, WorkDirectory, create_work_directory, work_fi
 from .file_content import (FileContent, content_hash, content_bytes, copy_content, write_content,
     content_stream, require_memory, require_disk, available_memory, open_image, image_preview, ResourceUnknown, checkpoint, file_transfers, transfer_file)
 from .agent_log import FORMAT, LogStore
-from .assets import ASSET_REF, AssetLibrary, asset_name
+from .assets import ASSET_REF, GIFT_NAMES, AssetLibrary, GiftNameIndex, asset_name
 from .page_packages import (PageSnapshot, _relative, install_page_package, page_entries, page_entry,
                             page_filename, real_directory, snapshot_page)
 from .user_pages import UserSettings
@@ -961,7 +961,7 @@ def validate_history(root, *, output=None, log_root=None):
     return count
 
 
-def replace_asset(root, identity, files, expected):
+def replace_asset(root, identity, files, expected, *, gift_names: GiftNameIndex | None = None):
     """事务化替换直属图片／标签，保留所有其他子逻辑名目录。"""
     current = asset_files(root, identity)
     if (files_version(current) if current is not None else None) != expected:
@@ -971,7 +971,7 @@ def replace_asset(root, identity, files, expected):
         library = AssetLibrary(root)
         if library.reference(reference) is not None or not library._image_hashes(reference):
             raise ValueError(f"引用素材为空：{reference}")
-        library.check_reference(identity, reference, replace=True)
+        library.check_reference(identity, reference, replace=True, gift_names=gift_names)
     require_disk([(root, sum(len(content) for content in files.values()))])
     base = real_directory(root / "assets")
     base.mkdir(parents=True, exist_ok=True)
@@ -1011,6 +1011,8 @@ def replace_asset(root, identity, files, expected):
                 logging.getLogger(__name__).warning("Asset 工作目录未清理：%s", work, exc_info=True)
         if current is None and not success and target.exists() and not any(target.iterdir()):
             target.rmdir()
+    if reference and gift_names is not None and identity.startswith(GIFT_NAMES + "/"):
+        gift_names.record(identity, reference)
 
 
 def import_history(root, obj, content_hash):
@@ -1095,6 +1097,7 @@ def import_selected(manager, package, checks, selected, *, asset_actions, review
                         **asset_selection_errors(manager, package, checks, selected, asset_actions)}
     if selection_errors:
         raise ValueError("; ".join(message for messages in selection_errors.values() for message in messages))
+    gift_names = GiftNameIndex()
     with file_transfers("Installing files", sum(len(obj["files"]) for obj in objects)) as progress:
         for index, obj in enumerate(objects):
             number, kind, identity = obj["number"], obj["kind"], obj["id"]
@@ -1117,7 +1120,11 @@ def import_selected(manager, package, checks, selected, *, asset_actions, review
                     else:
                         if check["conflict"] and asset_actions.get(number) != "replace":
                             raise ValueError("Asset 冲突尚未选择替换或跳过。")
-                        (replace_asset if kind == "assets" else replace_skill)(manager.data_root, identity, package.files(obj), check["before"])
+                        files = package.files(obj)
+                        if kind == "assets":
+                            replace_asset(manager.data_root, identity, files, check["before"], gift_names=gift_names)
+                        else:
+                            replace_skill(manager.data_root, identity, files, check["before"])
                         outcome = {"status": "imported"}
                 elif kind == "page_settings":
                     store = UserSettings(manager.data_root)

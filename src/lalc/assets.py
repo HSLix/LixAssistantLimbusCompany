@@ -7,6 +7,7 @@ import os
 import re
 import unicodedata
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
@@ -16,6 +17,40 @@ from .runtime import atomic_write_json, sha256_bytes
 
 ASSET_REF = "asset-ref.json"
 GIFT_NAMES = "mirror/gift/_names"
+
+
+def _gift_name_key(value: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+
+
+class GiftNameIndex:
+    """一次导入内按语言懒加载名称和目标，随已提交的引用更新。"""
+
+    def __init__(self) -> None:
+        self.loaded: set[str] = set()
+        self.aliases: dict[str, str] = {}
+        self.names: dict[tuple[str, str], set[str]] = defaultdict(set)
+        self.targets: dict[tuple[str, str], set[str]] = defaultdict(set)
+
+    def record(self, alias: str, target: str) -> None:
+        pool, _, name = alias.rpartition("/")
+        previous = self.aliases.get(alias)
+        if previous is not None:
+            self.targets[pool, previous].remove(alias)
+        self.aliases[alias] = target
+        self.names[pool, _gift_name_key(name)].add(alias)
+        self.targets[pool, target].add(alias)
+
+    def conflict(self, alias: str, target: str, library: AssetLibrary, folder: Path) -> str | None:
+        pool, _, name = alias.rpartition("/")
+        if pool not in self.loaded:
+            for other_alias, other_target in library._gift_references(folder.parent):
+                self.record(other_alias, other_target)
+            self.loaded.add(pool)
+        matches = self.names.get((pool, _gift_name_key(name)), set()) | self.targets.get((pool, target), set())
+        matches.discard(alias)
+        other = min(matches, default=None)
+        return other.rsplit("/", 1)[-1] if other is not None else None
 
 
 class AssetReferenceEmpty(ValueError):
@@ -113,7 +148,18 @@ class AssetLibrary:
                 result[name] = target
         return result
 
-    def check_reference(self, alias: str, target: str, *, replace: bool = False) -> bool:
+    def _gift_references(self, pool: Path, *, exclude: Path | None = None):
+        if pool.is_dir():
+            root = self.root.resolve()
+            for item in pool.iterdir():
+                if item != exclude and item.is_dir():
+                    alias = item.relative_to(root).as_posix()
+                    target = self.reference(alias)
+                    if target is not None:
+                        yield alias, target
+
+    def check_reference(self, alias: str, target: str, *, replace: bool = False,
+                        gift_names: GiftNameIndex | None = None) -> bool:
         """校验新增位置并检查语言内的双向唯一性，返回引用是否已存在。"""
         folder, destination = self.directory(alias), self.directory(target)
         if folder == destination or folder in destination.parents or destination in folder.parents:
@@ -139,17 +185,20 @@ class AssetLibrary:
             parts = alias.split("/")
             if len(parts) != 5 or not target.startswith("mirror/gift/") or len(target.split("/")) != 4:
                 raise ValueError("饰品名称必须指向一个具体饰品主目录。")
-            pool = folder.parent
-            key = lambda value: "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
-            if not key(folder.name):
+            key = _gift_name_key(folder.name)
+            if not key:
                 raise ValueError("饰品名称为空。")
-            if pool.is_dir():
-                for item in pool.iterdir():
-                    if not item.is_dir() or item == folder:
-                        continue
-                    other = self.reference(item.relative_to(self.root.resolve()).as_posix())
-                    if other is not None and (other == target or key(item.name) == key(folder.name)):
-                        raise ValueError(f"同一语言的饰品名称冲突：{item.name}")
+            if gift_names is not None:
+                conflict = gift_names.conflict(alias, target, self, folder)
+            else:
+                conflict = None
+                for other_alias, other_target in self._gift_references(folder.parent, exclude=folder):
+                    name = other_alias.rsplit("/", 1)[-1]
+                    if other_target == target or _gift_name_key(name) == key:
+                        conflict = name
+                        break
+            if conflict is not None:
+                raise ValueError(f"同一语言的饰品名称冲突：{conflict}")
         return False
 
     def create_reference(self, alias: str, target: str) -> dict[str, str | bool]:

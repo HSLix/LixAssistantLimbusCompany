@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import ntpath
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,21 @@ from .batch import load_attempts
 RESOURCES = ("assets", "skills", "knowledge")
 
 
+def _extended_windows_path(path: str) -> str:
+    """将本地盘和 UNC 路径转换为 Win32 支持的长路径。"""
+    path = ntpath.abspath(path)
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def _io_path(path: Path) -> Path:
+    """只在文件操作中使用 Windows 长路径，快照索引和界面仍用普通路径。"""
+    return Path(_extended_windows_path(str(path))) if os.name == "nt" else path
+
+
 def _hash(path: Path) -> str:
     digest = sha256()
     with path.open("rb") as stream:
@@ -29,6 +45,7 @@ def _hash(path: Path) -> str:
 
 def _files(root: Path, *, excluded_links: set[str] | None = None) -> dict[str, str]:
     """知识库链接不可供 Agent 读取，跳过并记录；其他资源链接仍拒绝。"""
+    root = _io_path(root)
     result = {}
     for name in RESOURCES:
         resource = root / name
@@ -66,7 +83,7 @@ def _files(root: Path, *, excluded_links: set[str] | None = None) -> dict[str, s
 
 
 def _snapshot_index(batch: Path) -> dict:
-    root = batch / "snapshot"
+    root = _io_path(batch) / "snapshot"
     resources = root / "resources"
     path = root / "index.json"
     if (root.is_symlink() or root.is_junction() or resources.is_symlink() or resources.is_junction()
@@ -106,6 +123,7 @@ def _capture_snapshot(batch: Path, data_root: Path) -> dict:
     if any(load_attempts(batch).values()):
         raise ValueError("批次已有尝试；请新建批次后再更新资源快照。")
     initialize_skills(data_root)
+    batch, data_root = _io_path(batch), _io_path(data_root)
     old = batch / "snapshot"
     with WorkDirectory(dir=batch, prefix=".snapshot-stage-") as directory:
         pending = Path(directory) / "snapshot"
@@ -150,15 +168,16 @@ def restore_snapshot(batch: Path, data_root: Path, *, confirmed: bool = False, a
 
 def _restore_snapshot(batch: Path, data_root: Path, *, expected: dict[str, str] | None = None) -> Path | None:
     """持有游戏排他时交换资源，故障后保留唯一旧副本。"""
-    batch, data_root = Path(batch), Path(data_root)
+    batch, data_root = Path(batch), _io_path(Path(data_root))
     if expected is None:
         expected = _snapshot_index(batch)["files"]
-    backup = batch / "resource-restores" / str(uuid.uuid4())
+    archive = batch / "resource-restores" / str(uuid.uuid4())
+    backup = _io_path(archive)
     backup.mkdir(parents=True)
     with WorkDirectory(dir=data_root / "work", prefix=".evaluation-restore-") as directory:
         stage = Path(directory)
         for name in RESOURCES:
-            source = batch / "snapshot" / "resources" / name
+            source = _io_path(batch) / "snapshot" / "resources" / name
             if source.exists():
                 shutil.copytree(source, stage / name)
         if _files(stage) != expected:
@@ -197,4 +216,4 @@ def _restore_snapshot(batch: Path, data_root: Path, *, expected: dict[str, str] 
         backup.rmdir()
         return None
     (backup / "changes.json").write_text(json.dumps({"files": sorted(changed)}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return backup
+    return archive

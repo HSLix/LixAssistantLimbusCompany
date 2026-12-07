@@ -3,12 +3,14 @@
 运行：UV_CACHE_DIR=.generated/uv-cache uv run --frozen pytest -q tests/test_asset_aliases.py
 """
 
+from contextlib import closing
+
 import pytest
 
-from lalc.assets import AssetLibrary
+from lalc.assets import ASSET_REF, AssetLibrary
 from lalc.gift_asset_merge import commit_gift_merge, gift_merge_plan
 from lalc.manifest import ManifestManager
-from lalc.sharing import SharingPackage, build_export, import_selected, inspect_objects, save_package
+from lalc.sharing import SharingPackage, build_export, import_selected, inspect_objects, json_bytes, save_package
 from lalc.user_pages import UserSettings
 
 GIFT = "mirror/gift/burn/ashes"
@@ -100,6 +102,52 @@ def test_sharing_alias_without_target_and_import_in_dependency_order(tmp_path, m
         assert library.group_image_hashes("mirror/gift") == {gift: [digest]}
     finally:
         package.close()
+
+
+@pytest.mark.parametrize(("conflict", "conflict_target"), [
+    ("mirror/gift/_names/zh_CN/灰-烬", "mirror/gift/burn/third"),
+    ("mirror/gift/_names/zh_CN/另名", OTHER),
+])
+def test_sharing_indexes_gift_names_once_and_updates_after_replacement(tmp_path, monkeypatch,
+                                                                conflict, conflict_target):
+    import lalc.sharing as sharing
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setattr(sharing, "staging_root", lambda: staging)
+    root = tmp_path / "destination"
+    root.mkdir()
+    library = AssetLibrary(root)
+    save(library, GIFT, ALIAS)
+    save(library, OTHER, shade=90)
+    save(library, "mirror/gift/burn/third", shade=100)
+    renamed = "mirror/gift/_names/zh_CN/尘归尘"
+    package_path = tmp_path / "sharing.zip"
+    save_package([
+        {"kind": "assets", "id": alias, "files": {ASSET_REF: json_bytes({"target": target})}}
+        for alias, target in [(ALIAS, OTHER), (renamed, GIFT), (conflict, conflict_target)]
+    ], package_path)
+
+    scans = []
+    scan = AssetLibrary._gift_references
+
+    def count_scan(self, pool, **kwargs):
+        scans.append(pool.name)
+        yield from scan(self, pool, **kwargs)
+
+    monkeypatch.setattr(AssetLibrary, "_gift_references", count_scan)
+    manager = ManifestManager(root)
+    with closing(SharingPackage(package_path, root)) as package:
+        checks = inspect_objects(manager, package)
+        outcome = import_selected(manager, package, checks, set(checks), asset_actions={0: "replace"}, reviewed={})
+
+    assert scans == ["zh_CN"]
+    assert [item["id"] for item in outcome["completed"]] == [ALIAS, renamed]
+    assert outcome["failed"]["id"] == conflict
+    assert "同一语言的饰品名称冲突" in outcome["failed"]["error"]
+    assert library.reference(ALIAS) == OTHER
+    assert library.reference(renamed) == GIFT
+    assert library.reference(conflict) is None
 
 
 def test_merge_rollback_and_stale_page_save(tmp_path, monkeypatch):

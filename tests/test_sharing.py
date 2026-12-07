@@ -310,7 +310,7 @@ def test_import_stops_after_first_failure_and_keeps_completed(source, tmp_path, 
     package = SharingPackage(archive)
     try:
         checks = inspect_objects(target, package)
-        monkeypatch.setattr("lalc.sharing.replace_asset", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
+        monkeypatch.setattr("lalc.sharing.replace_asset", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")))
         result = import_selected(target, package, checks, set(checks), asset_actions={}, reviewed={}, allow_unreviewed=True)
         assert len(result["completed"]) == 1
         assert result["failed"]["kind"] == "assets" and len(result["unprocessed"]) == 3
