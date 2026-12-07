@@ -25,7 +25,7 @@ from .runtime import atomic_write_json, staging_directory
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
-    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run",
+    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "replace_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
     "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid", "knowledge_git",
@@ -81,7 +81,7 @@ class RemoteWorkbench:
         self.active = None
         self._readers = 0
         self.pending_request = None
-        self.on_feedback = self.on_page_preview = None
+        self.on_feedback = self.on_page_preview = self.on_manifest_switch = None
         self.previews = {}
         self.allowed = frozenset(MCP_TOOLS)
         self.recent = deque(maxlen=20)
@@ -126,8 +126,11 @@ class RemoteWorkbench:
         if self.path.is_symlink() or self.host.candidate.is_symlink():
             raise ValueError("MCP 工作台不允许符号链接。")
         value = object_json(self.path / "workspace.json")
-        if value.get("version") != 1 or not isinstance(value.get("source_manifest_id"), str):
+        if (value.get("version") != 1 or not isinstance(value.get("source_manifest_id"), str)
+                or value.get("last_published_manifest_id") is not None
+                and not isinstance(value["last_published_manifest_id"], str)):
             raise ValueError("MCP 工作台元数据无效。")
+        value.setdefault("last_published_manifest_id", None)
         from .page_packages import real_directory
         real_directory(self.host.candidate)
         return value
@@ -231,50 +234,58 @@ class RemoteWorkbench:
         expected = self.config.get("token_hash", "")
         return bool(expected and hmac.compare_digest(actual, expected))
 
+    def _replace_workspace(self, manifest_id, *, replace, checkpoint=None):
+        """物化新 Candidate 后整体提交；恢复失败时保留旧工作台副本。"""
+        if self.path.exists() and not replace:
+            raise ValueError("替换现有 Candidate 须本地明确确认。")
+        if manifest_id is None:
+            versions = self.host.manager.list_manifests()
+            if not versions:
+                raise ValueError("没有已发布 Manifest，请先在本地创建并发布版本。")
+            manifest_id = versions[0]["manifest_id"]
+        with staging_directory(self.root, prefix=".workspace-") as stage:
+            prepared = stage / "prepared"
+            prepared.mkdir()
+            errors = self.host.manager.initialize_candidate(prepared / "candidate", manifest_id=manifest_id)
+            if errors:
+                raise ValueError(json.dumps([e.as_dict() for e in errors], ensure_ascii=False))
+            old = self.check() if self.path.exists() else {}
+            atomic_write_json(prepared / "workspace.json", {"version": 1, "source_manifest_id": manifest_id,
+                "last_published_manifest_id": None, "generation": str(uuid.uuid4()),
+                "last_used_at": old.get("last_used_at")})
+            atomic_write_json(prepared / ".candidate-baseline.json", {"manifest_id": manifest_id, "files": {
+                name: base64.b64encode(content).decode() for name, content in candidate_files(prepared / "candidate").items()}})
+            if checkpoint is not None:
+                checkpoint()
+            backup = stage / "previous"
+            if self.path.exists():
+                self.path.replace(backup)
+            try:
+                prepared.replace(self.path)
+                if (backup / "page-drafts").exists():
+                    (backup / "page-drafts").replace(self.path / "page-drafts")
+            except BaseException:
+                # 回滚失败保留唯一旧副本，不交给工作目录自动清理。
+                if backup.exists():
+                    try:
+                        import shutil
+                        if self.path.exists():
+                            shutil.rmtree(self.path)
+                        backup.replace(self.path)
+                    except OSError:
+                        retained = self.root / ("retained-" + uuid.uuid4().hex)
+                        stage.replace(retained)
+                        raise OSError(f"恢复失败，旧工作台保留于 {retained}")
+                raise
+        self.audit("workspace_initialized", manifest_id=manifest_id)
+        return manifest_id
+
     def initialize(self, manifest_id=None, *, replace=False):
         """本地按明确版本事务替换 Candidate；保留独立页面草稿、审计和操作结果。"""
         with self.service.activity("MCP 工作台初始化"), self.host.candidate_lock():
             if self.owner or self.active:
                 raise ValueError("请先释放远程控制权。")
-            if self.path.exists() and not replace:
-                raise ValueError("替换现有 Candidate 须本地明确确认。")
-            if manifest_id is None:
-                versions = self.host.manager.list_manifests()
-                if not versions:
-                    raise ValueError("没有已发布 Manifest，请先在本地创建并发布版本。")
-                manifest_id = versions[0]["manifest_id"]
-            with staging_directory(self.root, prefix=".workspace-") as stage:
-                prepared = stage / "prepared"
-                prepared.mkdir()
-                errors = self.host.manager.initialize_candidate(prepared / "candidate", manifest_id=manifest_id)
-                if errors:
-                    raise ValueError(json.dumps([e.as_dict() for e in errors], ensure_ascii=False))
-                old = self.check() if self.path.exists() else {}
-                atomic_write_json(prepared / "workspace.json", {"version": 1, "source_manifest_id": manifest_id,
-                    "generation": str(uuid.uuid4()), "last_used_at": old.get("last_used_at")})
-                atomic_write_json(prepared / ".candidate-baseline.json", {"manifest_id": manifest_id, "files": {
-                    name: base64.b64encode(content).decode() for name, content in candidate_files(prepared / "candidate").items()}})
-                backup = stage / "previous"
-                if self.path.exists():
-                    self.path.replace(backup)
-                try:
-                    prepared.replace(self.path)
-                    if (backup / "page-drafts").exists():
-                        (backup / "page-drafts").replace(self.path / "page-drafts")
-                except BaseException:
-                    # 回滚失败保留唯一旧副本，不交给工作目录自动清理。
-                    if backup.exists():
-                        try:
-                            import shutil
-                            if self.path.exists():
-                                shutil.rmtree(self.path)
-                            backup.replace(self.path)
-                        except OSError:
-                            retained = self.root / ("retained-" + uuid.uuid4().hex)
-                            stage.replace(retained)
-                            raise OSError(f"恢复失败，旧工作台保留于 {retained}")
-                    raise
-            self.audit("workspace_initialized", manifest_id=manifest_id)
+            self._replace_workspace(manifest_id, replace=replace)
 
     def check_local(self, name):
         """服务端统一阻止本地写入；已确认的截图／保存例外仍须空闲和串行。"""
@@ -420,22 +431,35 @@ class RemoteWorkbench:
         atomic_write_json(self.operations / (value["operation_id"] + ".json"), value)
         self._changed()
 
+    def _record_publish(self, manifest_id, generation):
+        workspace = self.check()
+        if workspace["generation"] == generation and workspace["last_published_manifest_id"] != manifest_id:
+            workspace["last_published_manifest_id"] = manifest_id
+            atomic_write_json(self.path / "workspace.json", workspace)
+            self._changed()
+
     def _recover_operations(self):
         """崩溃后只核对已提交证据，无法证明的操作标未知，不自动重放。"""
+        workspace = self.check() if self.path.exists() else None
+        published = []
         for path in self.operations.glob("*.json"):
             op = object_json(path)
+            if (op.get("name") == "validate_and_publish" and op.get("manifest_id")
+                    and (op.get("status") in {"running", "waiting_local"}
+                         or workspace and op.get("workspace") == workspace.get("generation"))):
+                saved = self.host.manager.manifests_dir / (op["manifest_id"] + ".json")
+                if saved.is_file():
+                    from .manifest_reference import ManifestReference
+                    try:
+                        ManifestReference(self.host.manager).read(op["manifest_id"])
+                    except (ValueError, OSError):
+                        pass
+                    else:
+                        published.append(op)
             if op.get("status") in {"running", "waiting_local"}:
                 result = None
-                if op.get("name") == "validate_and_publish" and op.get("manifest_id"):
-                    saved = self.host.manager.manifests_dir / (op["manifest_id"] + ".json")
-                    if saved.is_file():
-                        from .manifest_reference import ManifestReference
-                        try:
-                            ManifestReference(self.host.manager).read(op["manifest_id"])
-                        except (ValueError, OSError):
-                            pass
-                        else:
-                            result = RepairTools.text({"ok": True, "manifest_id": op["manifest_id"]})
+                if op in published:
+                    result = RepairTools.text({"ok": True, "manifest_id": op["manifest_id"]})
                 if op.get("name") == "trial_run":
                     for trace in (self.service.data_root / "traces").glob("*.jsonl"):
                         if trace.is_symlink():
@@ -452,6 +476,11 @@ class RemoteWorkbench:
                 op.update(status="finished" if result is not None else "unknown", result=result,
                           message="宿主重启；不自动重放。按版本／Run 证据核对结果。")
                 atomic_write_json(path, op)
+        if workspace:
+            same_workspace = [op for op in published if op.get("workspace") == workspace.get("generation")]
+            if same_workspace:
+                latest = max(same_workspace, key=lambda op: op.get("created_at", ""))
+                self._record_publish(latest["manifest_id"], workspace["generation"])
 
     def _request(self, request, callback, op):
         with self.service._condition:
@@ -540,14 +569,48 @@ class RemoteWorkbench:
                                           for p in files if p.name == "SKILL.md"],
                                  "read_with": {"tool": "read", "scope": "skills"}})
 
+    def replace_candidate(self, manifest_id: str, reason: str, *, tools, op):
+        """Agent 先说明理由和目标 ID，再逐次取得本地确认并替换 MCP Candidate；未发布修改会丢失。"""
+        from .human_feedback import FeedbackRequest
+        from .manifest_reference import ManifestReference
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("切换理由不能为空。")
+        ManifestReference(self.host.manager).read(manifest_id)
+        source = self.check()["source_manifest_id"]
+        request = FeedbackRequest(
+            f"Agent 请求替换 MCP Candidate。\n\n理由：{reason.strip()}\n目标 Manifest ID：{manifest_id}"
+            "\n\n当前 Candidate 将被替换，未发布修改会丢失。",
+            op["operation_id"])
+        try:
+            self._request(request, self.on_manifest_switch, op)
+            while not request.done.wait(.05):
+                tools.checkpoint()
+            tools.checkpoint()
+            if request.result is None:
+                raise RuntimeError("切换确认已取消。")
+            if request.result["status"] != "confirmed":
+                return RepairTools.text({"replaced": False, "manifest_id": manifest_id,
+                                         "approval": request.result["status"]})
+            self._replace_workspace(manifest_id, replace=True, checkpoint=tools.checkpoint)
+            return RepairTools.text({"replaced": True, "source_manifest_id": manifest_id,
+                                     "previous_source_manifest_id": source,
+                                     "last_published_manifest_id": None})
+        finally:
+            request.close()
+
     def _execute(self, name, arguments, tools, op):
         if name in {"read", "edit", "list_skills"}:
             return getattr(self, name)(**arguments)
         if name == "validate_and_publish":
             result = self.host.manager.publish(self.host.candidate / "manifest.json", manifest_id=op["manifest_id"])
+            if result.ok:
+                self._record_publish(op["manifest_id"], op["workspace"])
             value = {"ok": result.ok, "manifest_id": result.loaded.manifest_id if result.ok else None,
                      "errors": [e.as_dict() for e in result.errors]}
             return {**RepairTools.text(value), "isError": not result.ok}
+        if name == "replace_candidate":
+            return self.replace_candidate(**arguments, tools=tools, op=op)
         if name == "trial_run":
             if not isinstance(arguments.get("manifest_id"), str):
                 raise ValueError("必须指定已发布 Manifest。")

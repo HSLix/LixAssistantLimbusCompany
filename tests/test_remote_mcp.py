@@ -77,12 +77,16 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     from lalc.agent_policy import allowed_tools
     gui_tools = set(allowed_tools("Construct", "gui"))
     remote_tools = set(MCP_TOOLS)
-    assert remote_tools - gui_tools == {"page_read", "page_update"}
+    assert remote_tools - gui_tools == {"page_read", "page_update", "replace_candidate"}
     assert gui_tools - remote_tools == {"page_render", "merge_gift_assets", "request_feedback"}
     token = acquired(remote)
     with pytest.raises(ValueError):
         remote.invoke("recheck", {}, token)
     assert remote.invoke("list_skills", {}, token)["details"]["skills"]
+    from lalc.mcp_server import tool_catalog
+    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "replace_candidate")
+    assert set(schema["required"]) == {"manifest_id", "reason", "control_token", "operation_id"}
+    assert "tools" not in schema["properties"] and "op" not in schema["properties"]
 
 
 @pytest.mark.parametrize("name", ["list_manifests", "read_manifest", "add_component"])
@@ -204,6 +208,78 @@ def test_latest_is_not_default_and_reset_protects_candidate(remote):
     assert drafts.read("drafts", "sample.py")["source"] == SOURCE
 
 
+def test_manifest_switch_requires_fresh_approval_and_resets_candidate(remote):
+    from lalc.page_drafts import PageDrafts
+    from test_page_drafts import SOURCE
+
+    token = acquired(remote)
+    source = remote.check()["source_manifest_id"]
+    published = perform(remote, token, "validate_and_publish", {})["result"]["details"]["manifest_id"]
+    draft = remote.host.candidate / "steps.total.py"
+    original = draft.read_text()
+    draft.write_text(original + "\n# unpublished\n")
+    PageDrafts(remote).create("sample.py", SOURCE)
+    requests = []
+    remote.on_manifest_switch = requests.append
+
+    def switch(target, reason):
+        identity = str(uuid.uuid4())
+        remote.invoke("replace_candidate", {"manifest_id": target, "reason": reason}, token, identity)
+        deadline = time.monotonic() + 3
+        while len(requests) < 1 and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert requests and remote.query(token, operation_id=identity)["status"] == "waiting_local"
+        return identity, requests.pop()
+
+    identity, request = switch(source, "重置草稿")
+    assert source in request.message and "重置草稿" in request.message and "未发布修改" in request.message
+    request.finish("skipped")
+    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is False
+    assert draft.read_text().endswith("# unpublished\n")
+    assert remote.check()["last_published_manifest_id"] == published
+
+    identity, request = switch(source, "重新从来源复制")
+    request.finish("confirmed")
+    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is True
+    assert draft.read_text() == original
+    assert remote.check()["source_manifest_id"] == source
+    assert remote.check()["last_published_manifest_id"] is None
+    assert PageDrafts(remote).read("drafts", "sample.py")["source"] == SOURCE
+    assert remote.host.manager.default_manifest_id() == source
+
+    identity, request = switch(published, "切换到刚发布的版本")
+    request.finish("confirmed")
+    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is True
+    assert remote.check()["source_manifest_id"] == published
+    assert remote.check()["last_published_manifest_id"] is None
+
+
+def test_manifest_switch_invalid_target_does_not_request_approval(remote):
+    token = acquired(remote)
+    requests = []
+    remote.on_manifest_switch = requests.append
+    original = remote.check()
+    result = perform(remote, token, "replace_candidate", {"manifest_id": str(uuid.uuid4()), "reason": "test"})
+    assert result["status"] == "failed" and not requests
+    assert remote.check() == original
+
+
+def test_manifest_switch_preparation_failure_keeps_old_candidate(remote, monkeypatch):
+    token = acquired(remote)
+    source = remote.check()["source_manifest_id"]
+    draft = remote.host.candidate / "steps.total.py"
+    draft.write_text(draft.read_text() + "\n# keep me\n")
+    before = draft.read_text()
+    workspace = remote.check()
+    remote.on_manifest_switch = lambda request: request.finish("confirmed")
+    def fail(*args, **kwargs):
+        raise OSError("write failed")
+    monkeypatch.setattr(remote.host.manager, "initialize_candidate", fail)
+    result = perform(remote, token, "replace_candidate", {"manifest_id": source, "reason": "重置草稿"})
+    assert result["status"] == "failed"
+    assert draft.read_text() == before and remote.check() == workspace
+
+
 def test_read_edit_boundaries_and_atomic_error(remote, tmp_path):
     token = acquired(remote)
     path = remote.host.candidate / "steps.total.py"
@@ -230,6 +306,8 @@ def test_publish_and_trial_are_deduplicated_and_queryable(remote):
     remote.invoke("validate_and_publish", args, token, identity)
     published = wait_operation(remote, identity)
     manifest_id = published["result"]["details"]["manifest_id"]
+    assert remote.check()["last_published_manifest_id"] == manifest_id
+    assert remote.check()["source_manifest_id"] != manifest_id
     assert remote.invoke("validate_and_publish", args, token, identity)["details"]["result"]["details"]["manifest_id"] == manifest_id
     with pytest.raises(ValueError, match="不同"):
         remote.invoke("validate_and_publish", {"summary": "changed"}, token, identity)
@@ -300,8 +378,13 @@ def test_waiting_local_approval_is_async_and_revocable(remote):
 
 
 def test_restart_recovers_publish_evidence_without_replay(remote):
+    from lalc.runtime import atomic_write_json
+
     token = acquired(remote)
     op = perform(remote, token, "validate_and_publish", {})
+    workspace = remote.check()
+    workspace["last_published_manifest_id"] = None  # 模拟发布落盘后、工作台编号更新前中断。
+    atomic_write_json(remote.path / "workspace.json", workspace)
     op["status"] = "running"
     op.pop("result")
     remote._save_operation(op)
@@ -309,6 +392,7 @@ def test_restart_recovers_publish_evidence_without_replay(remote):
     restored = RemoteWorkbench(remote.service)
     result = restored.operation(op["operation_id"])
     assert result["status"] == "finished" and result["result"]["details"]["manifest_id"] == op["manifest_id"]
+    assert restored.check()["last_published_manifest_id"] == op["manifest_id"]
 
 
 def test_local_offline_matching_allowed_but_writes_blocked(remote):

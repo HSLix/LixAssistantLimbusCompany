@@ -131,6 +131,27 @@ def test_remote_feedback_uses_local_dialog_and_returns_actual_answer(gui):
         remote.close()
 
 
+def test_manifest_switch_uses_local_confirmation(gui):
+    from PySide6.QtWidgets import QMessageBox
+
+    app, window = gui
+    remote, token = setup_remote(window)
+    try:
+        source = remote.check()["source_manifest_id"]
+        draft = remote.host.candidate / "steps.total.py"
+        draft.write_text(draft.read_text() + "\n# unpublished\n")
+        identity = str(uuid.uuid4())
+        remote.invoke("replace_candidate", {"manifest_id": source, "reason": "重置草稿"}, token, identity)
+        pump(app, lambda: bool(window.remote_mcp_page.dialogs))
+        dialog = window.remote_mcp_page.dialogs[0]
+        assert "重置草稿" in dialog.text() and source in dialog.text() and "未发布修改" in dialog.text()
+        dialog.button(QMessageBox.StandardButton.No).click()
+        assert wait_operation(remote, identity)["result"]["details"]["replaced"] is False
+        assert draft.read_text().endswith("# unpublished\n")
+    finally:
+        remote.close()
+
+
 def test_remote_page_preview_installs_only_the_locally_approved_snapshot(gui):
     app, window = gui
     remote, token = setup_remote(window)

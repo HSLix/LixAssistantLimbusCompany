@@ -2775,8 +2775,12 @@ Original pixel region: {2}</source>
 Run: {2} · Operation: {3}</source><translation>MCP 控制：{0} · 控制者：{1}
 Run：{2} · 操作：{3}</translation></message>
     <message><source>Source Manifest: {0}
-Last used: {1}</source><translation>来源 Manifest：{0}
-上次使用：{1}</translation></message>
+Last published by this workbench: {1}
+Candidate may have unpublished changes.
+Last used: {2}</source><translation>来源 Manifest：{0}
+此工作台最近发布：{1}
+Candidate 可能仍有未发布修改。
+上次使用：{2}</translation></message>
     <message><source>Enable MCP control</source><translation>启用 MCP 控制</translation></message>
     <message><source>Disable MCP control</source><translation>关闭 MCP 控制</translation></message>
     <message><source>Tailscale HTTPS address</source><translation>Tailscale HTTPS 地址</translation></message>

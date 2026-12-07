@@ -21,6 +21,7 @@ Tool input schemas follow the service method signatures: an annotated parameter 
 Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
 Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
 validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
+Before replace_candidate, explain the reason and exact target Manifest ID. Every replacement requires fresh local approval and discards unpublished Candidate changes.
 Local approval is completed in Windows LALC. Network loss does not stop tasks or release control. No remote pause/resume, Runtime Recheck, shell, or arbitrary filesystem access.
 Release only when idle. If control_token is lost, ask the local user to turn off MCP control. Workflow Python is trusted code, not sandboxed.
 """
@@ -88,6 +89,7 @@ def tool_catalog():
     from .page_drafts import PageDrafts
     special = {
         "read": RemoteWorkbench.read, "edit": RemoteWorkbench.edit, "list_skills": RemoteWorkbench.list_skills,
+        "replace_candidate": RemoteWorkbench.replace_candidate,
         "validate_and_publish": RepairTools.publish,
         "page_list": PageDrafts.list, "page_read": PageDrafts.read, "page_create": PageDrafts.create,
         "page_update": RepairTools.page_update,
@@ -106,7 +108,8 @@ def tool_catalog():
         properties, required = {}, []
         if function:
             for parameter in inspect.signature(function).parameters.values():
-                if parameter.name == "self" or parameter.kind in {parameter.VAR_KEYWORD, parameter.VAR_POSITIONAL}:
+                if (parameter.name == "self" or name == "replace_candidate" and parameter.name in {"tools", "op"}
+                        or parameter.kind in {parameter.VAR_KEYWORD, parameter.VAR_POSITIONAL}):
                     continue
                 properties[parameter.name] = parameter_schema(parameter.name, parameter.default, name, parameter.annotation)
                 if parameter.default is inspect.Parameter.empty:

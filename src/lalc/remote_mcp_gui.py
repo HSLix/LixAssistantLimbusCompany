@@ -15,6 +15,7 @@ class RemoteMcpPage(QWidget):
 
     feedback_requested = Signal(object)
     page_preview_requested = Signal(object)
+    manifest_switch_requested = Signal(object)
 
     def __init__(self, window):
         super().__init__()
@@ -22,8 +23,10 @@ class RemoteMcpPage(QWidget):
         self.remote = window.service.remote_mcp
         self.remote.on_feedback = self.feedback_requested.emit
         self.remote.on_page_preview = self.page_preview_requested.emit
+        self.remote.on_manifest_switch = self.manifest_switch_requested.emit
         self.feedback_requested.connect(self.show_feedback)
         self.page_preview_requested.connect(self.show_page_preview)
+        self.manifest_switch_requested.connect(self.show_manifest_switch)
         self.dialogs = []
         self.signature = None
         self.publish_revision = None
@@ -184,6 +187,20 @@ class RemoteMcpPage(QWidget):
         dialog.finished.connect(lambda: self.dialogs.remove(dialog) if dialog in self.dialogs else None)
         dialog.show()
 
+    def show_manifest_switch(self, request):
+        """每次替换均以当前目标与丢失提示取得本地答复。"""
+        if not self._valid_request(request):
+            return
+        dialog = QMessageBox(QMessageBox.Icon.Warning, tr("Replace MCP Candidate"), request.message,
+                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.host_window)
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        self.dialogs.append(dialog)
+        def finished(result):
+            request.finish("confirmed" if result == QMessageBox.StandardButton.Yes else "skipped")
+            self.dialogs.remove(dialog)
+        dialog.finished.connect(finished)
+        dialog.show()
+
     def show_page_preview(self, request):
         if not self._valid_request(request):
             return
@@ -215,8 +232,9 @@ class RemoteMcpPage(QWidget):
             self.state.setText(self.state.text() + "\n" + snapshot["failure"])
         metadata = snapshot["workspace"] or {}
         from .run_log_gui import log_time
-        self.workspace.setText(tr("Source Manifest: {0}\nLast used: {1}").format(
+        self.workspace.setText(tr("Source Manifest: {0}\nLast published by this workbench: {1}\nCandidate may have unpublished changes.\nLast used: {2}").format(
             metadata.get("source_manifest_id", tr("Not initialized")),
+            metadata.get("last_published_manifest_id") or tr("None"),
             log_time(metadata["last_used_at"]) if metadata.get("last_used_at") else tr("Never used")))
         revision = next((row.get("operation_id") for row in reversed(snapshot["recent"])
                          if row.get("tool") == "validate_and_publish"), None)
