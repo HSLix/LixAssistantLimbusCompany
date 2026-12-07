@@ -336,8 +336,12 @@ class EvaluationWindow(QMainWindow):
 
     def _capture(self):
         if self.root is not None:
+            def done(index):
+                if index.get("excluded_links"):
+                    QMessageBox.information(self, "备份完成", f"已跳过 {len(index['excluded_links'])} 个知识库链接。"
+                                            "链接目标未复制；恢复资源时，这些当前链接会保存在差异归档中。")
             self._work("正在备份 Assets、Skills 和外部知识库…",
-                       lambda: capture_snapshot(self.root, self.data_root), lambda _: None)
+                       lambda: capture_snapshot(self.root, self.data_root), done)
 
     def _compare(self):
         if self.root is not None:

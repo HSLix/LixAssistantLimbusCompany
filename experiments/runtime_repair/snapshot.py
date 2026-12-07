@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import uuid
@@ -26,8 +27,8 @@ def _hash(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _files(root: Path) -> dict[str, str]:
-    """拒绝链接和特殊文件，不把资源树外的内容带入快照。"""
+def _files(root: Path, *, excluded_links: set[str] | None = None) -> dict[str, str]:
+    """知识库链接不可供 Agent 读取，跳过并记录；其他资源链接仍拒绝。"""
     result = {}
     for name in RESOURCES:
         resource = root / name
@@ -35,10 +36,31 @@ def _files(root: Path) -> dict[str, str]:
             continue
         if resource.is_symlink() or resource.is_junction() or not resource.is_dir():
             raise ValueError(f"资源目录不是普通目录：{resource}")
-        for path in resource.rglob("*"):
-            if path.is_symlink() or path.is_junction() or not (path.is_dir() or path.is_file()):
-                raise ValueError(f"资源包含链接或特殊文件：{path}")
-            if path.is_file():
+        def failed(error):
+            raise error
+        for directory, dirs, files in os.walk(resource, followlinks=False, onerror=failed):
+            parent = Path(directory)
+            for entry in list(dirs):
+                path = parent / entry
+                if path.is_symlink() or path.is_junction():
+                    dirs.remove(entry)
+                    if name == "knowledge":
+                        if excluded_links is not None:
+                            excluded_links.add(path.relative_to(root).as_posix())
+                        continue
+                    raise ValueError(f"资源包含链接或特殊文件：{path}")
+                if not path.is_dir():
+                    raise ValueError(f"资源包含链接或特殊文件：{path}")
+            for entry in files:
+                path = parent / entry
+                if path.is_symlink() or path.is_junction():
+                    if name == "knowledge":
+                        if excluded_links is not None:
+                            excluded_links.add(path.relative_to(root).as_posix())
+                        continue
+                    raise ValueError(f"资源包含链接或特殊文件：{path}")
+                if not path.is_file():
+                    raise ValueError(f"资源包含链接或特殊文件：{path}")
                 result[path.relative_to(root).as_posix()] = _hash(path)
     return result
 
@@ -89,14 +111,15 @@ def _capture_snapshot(batch: Path, data_root: Path) -> dict:
         pending = Path(directory) / "snapshot"
         resources = pending / "resources"
         resources.mkdir(parents=True)
-        expected = _files(data_root)
+        excluded_links = set()
+        expected = _files(data_root, excluded_links=excluded_links)
         for relative in expected:
             target = resources / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(data_root / relative, target)
         if _files(resources) != expected:
             raise ValueError("复制期间资源发生变化；旧快照保持不变。")
-        index = {"version": 1, "files": expected}
+        index = {"version": 1, "files": expected, "excluded_links": sorted(excluded_links)}
         (pending / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         backup = batch / f".snapshot-previous-{uuid.uuid4()}"
         if old.exists():
@@ -161,12 +184,13 @@ def _restore_snapshot(batch: Path, data_root: Path) -> Path | None:
                 except OSError as error:
                     raise RuntimeError(f"资源回滚失败，旧副本保留在 {backup}") from error
             raise
-    previous = _files(backup)
-    changed = {name for name, digest in previous.items() if expected.get(name) != digest}
+    excluded_links = set()
+    previous = _files(backup, excluded_links=excluded_links)
+    changed = {name for name, digest in previous.items() if expected.get(name) != digest} | excluded_links
     for name in previous.keys() - changed:
         (backup / name).unlink()
     for path in sorted(backup.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        if path.is_dir() and not any(path.iterdir()):
+        if not (path.is_symlink() or path.is_junction()) and path.is_dir() and not any(path.iterdir()):
             path.rmdir()
     if not changed:
         backup.rmdir()

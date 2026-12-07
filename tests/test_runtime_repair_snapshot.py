@@ -65,3 +65,25 @@ def test_restore_rolls_back_prior_resource_when_later_resource_is_invalid(tmp_pa
         restore_snapshot(batch, root, automatic=True)
     assert (root / "assets" / "old.png").read_bytes() == b"current"
     assert (root / "skills").is_symlink()
+
+
+def test_knowledge_link_is_excluded_and_archived_without_following_target(tmp_path: Path):
+    root = tmp_path / "data"
+    (root / "knowledge" / "Charge-Grinder" / "AppDir").mkdir(parents=True)
+    target = tmp_path / "outside.txt"
+    target.write_text("outside", encoding="utf-8")
+    link = root / "knowledge" / "Charge-Grinder" / "AppDir" / "DirIcon"
+    link.symlink_to(target)
+    batch = create_batch(root, "night", "00000000-0000-4000-8000-000000000001",
+                         "00000000-0000-4000-8000-000000000002",
+                         [{"id": "C1", "manifest_id": "00000000-0000-4000-8000-000000000003", "fault": "one fault"}])
+    index = capture_snapshot(batch, root)
+    assert index["excluded_links"] == ["knowledge/Charge-Grinder/AppDir/DirIcon"]
+    assert not (batch / "snapshot" / "resources" / "knowledge" / "Charge-Grinder" / "AppDir" / "DirIcon").exists()
+    assert compare_environment(batch, root) == {"added": [], "missing": [], "changed": []}
+    archived = restore_snapshot(batch, root, automatic=True)
+    assert archived is not None
+    assert (archived / "knowledge" / "Charge-Grinder" / "AppDir" / "DirIcon").is_symlink()
+    assert not link.exists()
+    assert target.read_text(encoding="utf-8") == "outside"
+    assert compare_environment(batch, root) == {"added": [], "missing": [], "changed": []}
