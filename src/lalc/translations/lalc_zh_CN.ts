@@ -2,6 +2,10 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en_US">
   <context>
     <name>LALC</name>
+    <message><source>Only fill missing settings</source><translation>仅补齐缺项</translation></message>
+    <message><source>Resource checks found issues. Open details to review them.</source><translation>资源检查发现问题。请打开详情查看。</translation></message>
+    <message><source>Resource checks are complete. You can import now. Conflicting resources will be replaced. Missing page settings will be filled in and existing settings kept.</source><translation>资源检查已完成，可以导入。导入会覆盖冲突的资源。页面配置会补齐缺项，已有设置会保留。</translation></message>
+    <message><source>Import and install extension pages</source><translation>导入并安装扩展页面</translation></message>
     <message><source>Previous question</source><translation>上一题</translation></message>
     <message><source>Next question</source><translation>下一题</translation></message>
     <message><source>Submit</source><translation>提交</translation></message>

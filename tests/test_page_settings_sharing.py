@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from lalc.manifest import ManifestManager
-from lalc.sharing import (GROUPED_SETTINGS_FILE, SharingPackage, build_export, catalog, import_selected,
+from lalc.sharing import (GROUPED_SETTINGS_FILE, PAGE_DEFAULTS_FILE, SharingPackage, build_export, catalog, import_selected,
                           inspect_objects, json_bytes, page_settings_groups, save_package, saved_settings_groups)
 from lalc.sharing_gui import ExportDialog, ImportDialog
 from lalc.user_pages import UserSettings
@@ -82,6 +82,26 @@ def test_changed_target_rejected_and_json_types_distinguished(tmp_path):
         assert UserSettings(target.data_root).value["pages"]["sample.page"] == {"value": 2}
 
 
+@pytest.mark.parametrize("filename", ["settings.json", PAGE_DEFAULTS_FILE])
+def test_only_missing_supports_legacy_settings_packages(tmp_path, filename):
+    target = ManifestManager(tmp_path / "target")
+    local = {"shop_gifts": {"preferences": {"old": None}}}
+    incoming = {"shop_gifts": {"preferences": {"old": "avoid", "new": "prefer"}}, "theme_packs": {}}
+    expected = {**incoming, **local}
+    if filename == PAGE_DEFAULTS_FILE:
+        expected["shop_gifts"] = {"preferences": {"old": None, "new": "prefer"}}
+    store = UserSettings(target.data_root)
+    store.save("pages", "mirror.settings", local)
+    archive = tmp_path / "settings.zip"
+    save_package([{"kind": "page_settings", "id": "mirror.settings", "files": {filename: json_bytes(incoming)}}], archive)
+    with closing(SharingPackage(archive)) as package:
+        checks = inspect_objects(target, package)
+        assert checks[0]["missing_config"] == expected
+        result = import_selected(target, package, checks, {0}, asset_actions={}, reviewed={}, only_missing_settings=True)
+        assert result["failed"] is None
+    assert UserSettings(target.data_root).value["pages"]["mirror.settings"] == expected
+
+
 @pytest.mark.parametrize("files", [
     {"settings.json": b"[]"},
     {"settings.json": b'{"x":1,"x":2}'},
@@ -116,11 +136,14 @@ def test_gui_defaults_conflict_details_recheck_and_commit(window, tmp_path, monk
         monkeypatch.setattr("lalc.sharing_gui.QMessageBox.information", lambda *args: None)
         try:
             assert not dialog.selected
+            assert dialog.only_missing_settings.isChecked()
             assert dialog.page_settings.topLevelItem(0).checkState(0).value == 0
             assert '"local": 1' in dialog.settings_details.toPlainText()
             assert '"imported": 2' in dialog.settings_details.toPlainText()
             dialog.trust.setChecked(True)
             dialog.set_kind_selected("page_settings", True)
+            assert dialog.commit.isEnabled()
+            dialog.only_missing_settings.setChecked(False)
             assert not dialog.commit.isEnabled()
             dialog.settings_action("replace")
             assert dialog.commit.isEnabled()
@@ -191,6 +214,10 @@ def test_grouped_export_and_import_from_gui(window, tmp_path, monkeypatch):
             theme = tree.leaves[0, "themes"]
             star = tree.leaves[0, "star"]
             assert not tree.selected()
+            tree.setCurrentItem(theme)
+            assert "A Certain World    Prioritize · Keeps local value" in dialog.settings_details.toPlainText()
+            assert star.isHidden()
+            dialog.only_missing_settings.setChecked(False)
             tree.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
             assert tree.selected() == {(0, "themes"), (0, "star")}
             star.setCheckState(0, Qt.CheckState.Unchecked)
@@ -209,6 +236,7 @@ def test_grouped_export_and_import_from_gui(window, tmp_path, monkeypatch):
             assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == expected
             reopened = ImportDialog(window, package)
             try:
+                reopened.only_missing_settings.setChecked(False)
                 tree = reopened.page_settings
                 assert tree.leaves[0, "themes"].isHidden()
                 assert not tree.leaves[0, "star"].isHidden()

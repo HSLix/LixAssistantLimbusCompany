@@ -349,17 +349,24 @@ def page_settings_groups(identity, files):
     return _strict_json(doc)
 
 
-def settings_group_change(group, incoming, current):
-    """按声明计算局部更新及覆盖，名单等值整体替换，目录按条目替换。"""
+def settings_group_change(group, incoming, current, *, only_missing=False):
+    """按声明处理整体值和目录条目；补齐时保留已存在的值，包括空值。"""
     def merge(value, old, path):
         if path is None or type(old) is not dict:
+            if only_missing:
+                return old, False
             return value, settings_version(value) != settings_version(old)
         if not path:
+            if only_missing:
+                return {**value, **old}, False
             return {**old, **value}, any(key in old and json_bytes(old[key]) != json_bytes(new)
                                          for key, new in value.items())
         key, *remaining = path
         if key not in value:
             return merge(value, old, [])
+        if only_missing:
+            child = merge(value[key], old[key], remaining)[0] if key in old else value[key]
+            return {**value, **old, key: child}, False
         child, conflict = merge(value[key], old.get(key), remaining)
         conflict = key in old and conflict or any(
             name in old and json_bytes(old[name]) != json_bytes(new) for name, new in value.items() if name != key)
@@ -367,13 +374,16 @@ def settings_group_change(group, incoming, current):
 
     update, overwrites = {}, False
     for field, path in group["fields"].items():
+        if only_missing and field not in current:
+            update[field] = incoming[field]
+            continue
         value, conflict = merge(incoming[field], current.get(field), path)
         update[field] = value
         overwrites |= field in current and conflict
     return update, overwrites
 
 
-def page_settings_config(identity, files, *, current=None):
+def page_settings_config(identity, files, *, current=None, only_missing=False):
     """验证整页配置或镜牢默认配置；后者只合并自身包含的字段。"""
     if type(identity) is not str or not identity.strip():
         raise ValueError("页面配置 PAGE_ID 必须为非空字符串。")
@@ -387,7 +397,15 @@ def page_settings_config(identity, files, *, current=None):
         if (identity != MIRROR_SETTINGS_ID or not config or not config.keys() <= MIRROR_DEFAULT_FIELDS
                 or any(type(value) is not dict for value in config.values())):
             raise ValueError("默认页面配置只允许镜牢的饰品与主题包配置。")
-        config = {**(current or {}), **config}
+        if only_missing:
+            fields = {field: ["preferences"] if type(value.get("preferences", {})) is dict else None
+                      for field, value in config.items()}
+            update, _ = settings_group_change({"fields": fields}, config, current or {}, only_missing=True)
+            config = {**(current or {}), **update}
+        else:
+            config = {**(current or {}), **config}
+    elif only_missing:
+        config = {**config, **(current or {})}
     return _strict_json(config)
 
 
@@ -834,15 +852,19 @@ def inspect_objects(manager, package):
                     groups = {}
                     for key, group in doc["groups"].items():
                         update, conflict = settings_group_change(group, doc["settings"], old or {})
+                        missing, _ = settings_group_change(group, doc["settings"], old or {}, only_missing=True)
                         local = {field: old[field] for field in update if old is not None and field in old}
                         groups[key] = {"names": group["names"], "fields": group["fields"], "current": local, "config": update,
-                                       "conflict": conflict, "same": settings_version(local) == settings_version(update)}
+                                       "conflict": conflict, "same": settings_version(local) == settings_version(update),
+                                       "missing_config": missing, "missing_same": settings_version(local) == settings_version(missing)}
                     result.update(groups=groups, names=doc["names"], before=before)
                 else:
                     config = page_settings_config(identity, files, current=old)
                     after = settings_version(config)
+                    missing = page_settings_config(identity, files, current=old, only_missing=True)
                     result.update(config=config, current=old, before=before,
-                                  same=before == after, conflict=old is not None and before != after)
+                                  same=before == after, conflict=old is not None and before != after,
+                                  missing_config=missing, missing_same=before == settings_version(missing))
             elif kind == "pages":
                 page_filename(identity)
                 snapshot = PageSnapshot(files)
@@ -1062,7 +1084,7 @@ def asset_selection_errors(manager, package, checks, selected, asset_actions):
 
 
 def import_selected(manager, package, checks, selected, *, asset_actions, reviewed, allow_unreviewed=False,
-                    settings_groups=None, confirm_settings_overwrites=False):
+                    settings_groups=None, confirm_settings_overwrites=False, only_missing_settings=False):
     """调用方确认后逐对象提交，失败停止；已成功对象保留并明确列未处理项。"""
     package.verify()
     require_disk([(manager.data_root, sum(record["size"] + 4096 for obj in package.objects if obj["number"] in selected for record in obj["files"].values()))])
@@ -1110,18 +1132,20 @@ def import_selected(manager, package, checks, selected, *, asset_actions, review
                             raise ValueError("请选择有效的页面配置分组。")
                         config = dict(current or {})
                         for key in sorted(chosen):
-                            update, conflict = settings_group_change(doc["groups"][key], doc["settings"], current or {})
+                            update, conflict = settings_group_change(doc["groups"][key], doc["settings"], current or {},
+                                                                     only_missing=only_missing_settings)
                             if conflict and not confirm_settings_overwrites:
                                 raise ValueError("页面配置分组覆盖尚未确认。")
                             config.update(update)
                     else:
-                        config = page_settings_config(identity, files, current=current)
-                    if settings_version(current) == settings_version(config) or check.get("conflict") and asset_actions.get(number) == "skip":
+                        config = page_settings_config(identity, files, current=current, only_missing=only_missing_settings)
+                    conflict = check.get("conflict") and not only_missing_settings
+                    if settings_version(current) == settings_version(config) or conflict and asset_actions.get(number) == "skip":
                         outcome = {"status": "skipped"}
                     else:
-                        if check.get("conflict") and asset_actions.get(number) != "replace":
+                        if conflict and asset_actions.get(number) != "replace":
                             raise ValueError("页面配置冲突尚未选择替换或跳过。")
-                        store.save("pages", identity, config)
+                        store.save("pages", identity, config, expected=current)
                         outcome = {"status": "imported", "reload_required": True}
                     name, record = next(iter(obj["files"].items()))
                     transfer_file(record["size"], record["size"], name, finished=True)

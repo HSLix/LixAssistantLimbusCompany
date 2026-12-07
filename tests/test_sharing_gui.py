@@ -15,13 +15,13 @@ import time
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QWidget, QMessageBox
+from PySide6.QtWidgets import QDialog, QWidget, QMessageBox
 
 from lalc.application import ApplicationService
 from lalc.i18n import install_translations
 from lalc.manifest import ManifestManager
 from lalc.sharing import SharingPackage, build_export, catalog, save_package, sharing_activity
-from lalc.sharing_gui import ExportDialog, ImportDialog, tree_items
+from lalc.sharing_gui import ExportDialog, ImportDialog, ResourceImportDialog, tree_items
 from test_page_drafts import SOURCE
 from test_sharing import source, put_asset, png
 from test_user_pages import app
@@ -72,18 +72,21 @@ def visit_all(dialog):
     dialog.trust.setChecked(True)
 
 
-def test_official_download_uses_import_preview_and_records_view_without_installing(
-        window, source, tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["details", "import"])
+def test_official_download_uses_summary_then_details_or_quick_import(window, source, tmp_path, monkeypatch, action):
     from hashlib import sha256
     from lalc.default_resources import export_default_resources, viewed_resource_packages
     from lalc.framework_update import ResourceRelease
     from lalc.sharing_gui import open_sharing
     from lalc.user_pages import UserSettings
 
-    manager, _ = source
+    manager, marker = source
     path = tmp_path / "official.zip"
     (manager.data_root / "pages/mirror.py").write_text('PAGE_ID = "mirror.settings"\n', encoding="utf-8")
-    UserSettings(manager.data_root).save("pages", "mirror.settings", {"shop_gifts": {"catalog": {}}})
+    UserSettings(manager.data_root).save("pages", "mirror.settings", {
+        "shop_gifts": {"preferences": {"old": "avoid", "new": "prefer"}},
+        "star_levels": {"new": 2},
+    })
     assert export_default_resources(manager.data_root, path)["page_settings"] == 1
     name = "default-resources-20261123T143000Z.zip"
     exported = datetime.fromisoformat("2026-11-23T14:30:00Z")
@@ -96,13 +99,46 @@ def test_official_download_uses_import_preview_and_records_view_without_installi
         target.write_bytes(payload)
 
     monkeypatch.setattr("lalc.framework_update.download_resource", download)
+    local = {"shop_gifts": {"preferences": {"old": "prefer"}}}
+    store = UserSettings(window.service.data_root)
+    store.save("pages", "mirror.settings", local)
     seen = []
     monkeypatch.setattr(ImportDialog, "exec", lambda dialog: seen.append(dialog.package.path))
+    if action == "details":
+        monkeypatch.setattr(ResourceImportDialog, "exec", lambda dialog: QDialog.DialogCode.Accepted)
+    else:
+        def submit(dialog):
+            assert dialog.commit.text() == "Import and install extension pages"
+            assert dialog.commit.isEnabled()
+            dialog.submit()
+            return QDialog.DialogCode.Rejected
+        monkeypatch.setattr(ResourceImportDialog, "exec", submit)
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: pytest.fail("快捷导入不重复询问"))
+        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(args[-1]))
+        window.imported_page_settings = lambda ids: seen.append(ids)
+        put_asset(window.service.data_root, "ui", png("blue"))
+        copytree(manager.manifests_dir, window.host.manager.manifests_dir, dirs_exist_ok=True)
+        manifest_file, = manager.manifests_dir.glob("*.json")
+        manifest_path = window.host.manager.manifests_dir / manifest_file.name
+        original_manifest = manifest_path.read_bytes()
     open_sharing(window, exporting=False, resource=resource)
-    assert len(seen) == 1 and not seen[0].exists()
     assert "20261123T143000Z" in viewed_resource_packages(window.service.data_root)
-    assert not (window.service.data_root / "assets").exists()
-    assert not (window.service.data_root / "user-settings.json").exists()
+    if action == "details":
+        assert len(seen) == 1 and not seen[0].exists()
+        assert not (window.service.data_root / "assets").exists()
+        assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == local
+    else:
+        assert seen == [{"mirror.settings"}]
+        assert (window.service.data_root / "pages/mirror/page.py").is_file()
+        assert not marker.exists()
+        assert [path.read_bytes() for path in (window.service.data_root / "assets/ui").glob("*.png")] == [png("red")]
+        assert manifest_path.read_bytes() == original_manifest
+        assert len(list(window.host.manager.manifests_dir.glob("*.json"))) == 2
+        assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == {
+            "shop_gifts": {"preferences": {"old": "prefer", "new": "prefer"}},
+            "star_levels": {"new": 2},
+        }
 
 
 def test_export_defaults_and_direct_save(window, source, tmp_path, monkeypatch):
