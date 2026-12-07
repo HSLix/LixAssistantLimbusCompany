@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
+
+from lalc.manifest import ManifestManager
 
 from .batch import CONDITION_LABELS, batch_root, create_batch, export_csv, load_attempts, load_plan, report_rows
 from .screenshot_view import ScreenshotDialog
@@ -30,6 +34,90 @@ class _Task(QObject):
             self.finished.emit(self.function(), None)
         except Exception as error:
             self.finished.emit(None, error)
+
+
+class _NewBatchDialog(QDialog):
+    """从已发布版本选择基线和故障；只读取版本摘要，不改变 Default。"""
+
+    def __init__(self, data_root: Path, parent=None):
+        super().__init__(parent)
+        self.data_root = Path(data_root)
+        self.setWindowTitle("新建评测批次")
+        self.resize(720, 580)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("例如 mirror-20261207")
+        form.addRow("批次名称", self.name)
+        self.baseline = QComboBox()
+        self.recovery = QComboBox()
+        self.same_recovery = QCheckBox("基线同时用于恢复")
+        self.same_recovery.setChecked(True)
+        self.recovery.setEnabled(False)
+        self.same_recovery.toggled.connect(lambda same: self.recovery.setEnabled(not same))
+        form.addRow("正常基线", self.baseline)
+        form.addRow("恢复版本", self.recovery)
+        form.addRow("", self.same_recovery)
+        layout.addWidget(QLabel("勾选故障版本。发布摘要须含 C01 这样的案例编号；重复编号只能选一个版本。"))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索摘要或 UUID")
+        layout.addWidget(self.search)
+        self.cases = QListWidget()
+        layout.addWidget(self.cases, 1)
+        self.search.textChanged.connect(self._filter)
+        versions = ManifestManager(data_root).list_manifests()
+        for version in versions:
+            manifest_id = version["manifest_id"]
+            summary = version["AdditionalMessage"].strip()
+            label = f"{summary or '无摘要'} · {manifest_id}"
+            for combo in (self.baseline, self.recovery):
+                combo.addItem(label, manifest_id)
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, (manifest_id, summary))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.cases.addItem(item)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        if not versions:
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            layout.addWidget(QLabel("当前数据目录没有可选的已发布 Manifest。"))
+
+    def _filter(self, query: str):
+        for index in range(self.cases.count()):
+            item = self.cases.item(index)
+            item.setHidden(query.casefold() not in item.text().casefold())
+
+    def _accept(self):
+        try:
+            root = batch_root(self.data_root, self.name.text().strip())
+        except ValueError as error:
+            QMessageBox.warning(self, "批次名称无效", str(error))
+            return
+        if root.exists():
+            QMessageBox.warning(self, "批次已存在", "请换一个批次名称。")
+            return
+        selected = [self.cases.item(index).data(Qt.ItemDataRole.UserRole)
+                    for index in range(self.cases.count())
+                    if self.cases.item(index).checkState() == Qt.CheckState.Checked]
+        cases = []
+        for manifest_id, summary in selected:
+            match = re.search(r"(?<![A-Za-z0-9])C\d{2}(?![A-Za-z0-9])", summary, re.IGNORECASE)
+            if match is None:
+                QMessageBox.warning(self, "案例编号缺失", f"摘要中找不到 C01 形式的编号：\n{manifest_id}")
+                return
+            cases.append({"id": match.group().upper(), "manifest_id": manifest_id, "fault": summary})
+        if len({case["id"] for case in cases}) != len(cases):
+            QMessageBox.warning(self, "案例编号重复", "同一编号选了多个版本，请只保留已验证的版本。")
+            return
+        if not cases:
+            QMessageBox.warning(self, "未选故障", "至少勾选一个故障版本。")
+            return
+        self.selected_cases = sorted(cases, key=lambda case: case["id"])
+        self.accept()
 
 
 class EvaluationWindow(QMainWindow):
@@ -53,9 +141,9 @@ class EvaluationWindow(QMainWindow):
         self.batch_select = QComboBox()
         self.batch_select.currentTextChanged.connect(self._select_batch)
         head.addWidget(self.batch_select, 1)
-        self.import_button = QPushButton("导入案例清单")
-        self.import_button.clicked.connect(self._import_plan)
-        head.addWidget(self.import_button)
+        self.new_button = QPushButton("新建批次")
+        self.new_button.clicked.connect(self._new_batch)
+        head.addWidget(self.new_button)
         self.snapshot_button = QPushButton("备份当前资源")
         self.snapshot_button.clicked.connect(self._capture)
         head.addWidget(self.snapshot_button)
@@ -71,7 +159,7 @@ class EvaluationWindow(QMainWindow):
         self.screenshots_button = QPushButton("查看截图序列")
         self.screenshots_button.clicked.connect(self._show_screenshots)
         head.addWidget(self.screenshots_button)
-        self.status = QLabel("选择或导入一个批次。")
+        self.status = QLabel("选择或新建一个批次。")
         layout.addWidget(self.status)
         self.table = QTableWidget(0, 9)
         self.table.setHorizontalHeaderLabels(("故障", "条件", "结论", "请求", "Token（覆盖）",
@@ -162,7 +250,7 @@ class EvaluationWindow(QMainWindow):
     def _work(self, label, function, done):
         if self.thread is not None:
             return
-        for control in (self.batch_select, self.import_button, self.snapshot_button, self.compare_button,
+        for control in (self.batch_select, self.new_button, self.snapshot_button, self.compare_button,
                         self.restore_button, self.export_button, self.screenshots_button):
             control.setEnabled(False)
         self.status.setText(label)
@@ -182,7 +270,7 @@ class EvaluationWindow(QMainWindow):
         self.thread.wait()
         self.thread.deleteLater()
         self.thread = self.task = None
-        for control in (self.batch_select, self.import_button, self.snapshot_button, self.compare_button,
+        for control in (self.batch_select, self.new_button, self.snapshot_button, self.compare_button,
                         self.restore_button, self.export_button, self.screenshots_button):
             control.setEnabled(True)
         callback, self._after_work = self._after_work, None
@@ -192,16 +280,17 @@ class EvaluationWindow(QMainWindow):
             callback(value)
         self._refresh()
 
-    def _import_plan(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "选择案例清单", "", "JSON (*.json)")
-        if not filename:
+    def _new_batch(self):
+        dialog = _NewBatchDialog(self.data_root, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            plan = json.loads(Path(filename).read_text(encoding="utf-8"))
-            root = create_batch(self.data_root, plan["name"], plan["baseline_manifest_id"],
-                                plan["recovery_manifest_id"], plan["cases"])
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            QMessageBox.critical(self, "导入失败", str(error))
+            baseline_id = dialog.baseline.currentData()
+            recovery_id = baseline_id if dialog.same_recovery.isChecked() else dialog.recovery.currentData()
+            root = create_batch(self.data_root, dialog.name.text().strip(), baseline_id,
+                                recovery_id, dialog.selected_cases)
+        except (OSError, ValueError, KeyError, TypeError, FileExistsError) as error:
+            QMessageBox.critical(self, "新建失败", str(error))
             return
         self._reload_batches(root.name)
 
