@@ -12,6 +12,7 @@ from lalc.work_files import WorkDirectory
 
 from .batch import export_csv, load_attempts, load_plan
 from .runner import _sessions
+from .snapshot import _io_path
 
 
 def export_evidence(root, data_root, destination):
@@ -56,14 +57,15 @@ def export_evidence(root, data_root, destination):
                 export_log(data_root, run_id, temporary)
                 bundle.write(temporary, f"runs/{run_id}.zip")
                 temporary.unlink()
+            batch_path = _io_path(Path(root))
             for relative in sorted(archives):
-                archive = Path(root) / relative / "assets"
-                if not archive.resolve().is_relative_to(Path(root).resolve() / "resource-restores"):
+                archive = batch_path / relative / "assets"
+                if not archive.resolve().is_relative_to(batch_path.resolve() / "resource-restores"):
                     raise ValueError("资源归档路径无效。")
                 for path in archive.rglob("*"):
                     if path.is_symlink() or path.is_junction():
                         raise ValueError("归档素材不能包含链接。")
                     if path.is_file():
-                        bundle.write(path, path.relative_to(root).as_posix())
+                        bundle.write(path, path.relative_to(batch_path).as_posix())
         (stage / "batch.zip").replace(destination)
     return destination
