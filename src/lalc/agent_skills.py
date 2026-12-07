@@ -15,7 +15,7 @@ DEFAULT_SKILL_NAMES = ("workflow-development", "workflow-repair", "workflow-conv
                        "page-development", "publish-and-trial", "human-feedback")
 
 
-def skill_files(root, diagnostics):
+def skill_files(root, diagnostics, excluded=frozenset()):
     """枚举普通文件，发现链接或特殊文件时诊断并排除，避免 pi 跟随链接。"""
     if root.is_symlink() or root.is_junction() or not root.is_dir():
         raise ValueError(f"Skill 根目录必须是普通目录：{root}")
@@ -24,6 +24,8 @@ def skill_files(root, diagnostics):
     while directories:
         checkpoint()
         for path in sorted(directories.pop().iterdir()):
+            if path.parent == root and path.name.casefold() in excluded:
+                continue
             if path.is_symlink() or path.is_junction() or not (path.is_file() or path.is_dir()):
                 diagnostics.append({"path": str(path), "message": "Skill 不允许链接或特殊文件，已跳过。"})
             elif path.is_dir():
@@ -68,26 +70,27 @@ def initialize_skills(data_root):
         return root
 
 
-def prepare_skills(data_root, destination, cancelled):
+def prepare_skills(data_root, destination, cancelled, excluded=frozenset()):
     """在工作线程准备固定内容；取消及文件变更交给轮次错误处理。"""
     with file_operation(cancelled.is_set):
         root = initialize_skills(data_root.resolve())
         diagnostics = []
-        files = skill_files(root, diagnostics)
+        files = skill_files(root, diagnostics, excluded)
         copy_files(files, destination)
-        current = skill_files(root, [])
+        current = skill_files(root, [], excluded)
         if files != current:
             raise ValueError("准备期间 Skill 内容发生变化，请重新提交消息。")
         return diagnostics
 
 
 @asynccontextmanager
-async def skill_snapshot(data_root):
+async def skill_snapshot(data_root, excluded=frozenset()):
     """副本只存本轮普通工作目录；取消时先等待复制线程退出再删除。"""
     cancelled = threading.Event()
     with WorkDirectory(prefix="lalc-skills-") as temporary:
         root = Path(temporary).resolve()
-        pending = asyncio.create_task(asyncio.to_thread(prepare_skills, Path(data_root), root, cancelled))
+        pending = asyncio.create_task(asyncio.to_thread(prepare_skills, Path(data_root), root, cancelled,
+                                                        *((excluded,) if excluded else ())))
         try:
             diagnostics = await asyncio.shield(pending)
         except asyncio.CancelledError:

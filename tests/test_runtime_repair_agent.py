@@ -106,3 +106,55 @@ def test_stop_during_runtime_agent_finishes_run_and_releases_activity(tmp_path, 
     finally:
         server["release"].set()
         service.shutdown()
+
+
+def test_evaluation_filters_actual_tools_and_skill_paths(tmp_path, agent_server):
+    """以真实 pi 和 HTTP 替身检查被关闭的资料连已知路径也不可读。"""
+    from lalc.agent_policy import RunAgentPolicy
+    from lalc.agent_settings import load_settings, settings_document
+
+    address, server, _ = agent_server
+    manager = ManifestManager(tmp_path)
+    base = _publish(tmp_path, manager, step_source=NEW_STEP)
+    broken = NEW_STEP.replace('return f"step-new:{value}"', 'raise ValueError("runtime broken")')
+    fault = _publish(tmp_path, manager, step_source=broken)
+    assert manager.set_default(base).ok
+    save_settings(tmp_path, {"provider": "llama.cpp", "base_url": address, "model": "gemma4-test", "max_requests": 7})
+    save_selection(tmp_path, "user", "llama.cpp", enabled=True)
+    policy = RunAgentPolicy(True, load_settings(tmp_path, {"max_requests": 3}, side="user"), "lalc-no-key", {
+        **settings_document(tmp_path), "knowledge_enabled": False, "other_run_logs_enabled": False,
+        "history_enabled": False, "manifest_reference_enabled": False, "runtime_feedback_enabled": False,
+    }, isolated=True, excluded_skills=frozenset({"workflow-repair"}))
+    disabled = tmp_path / "skills" / "workflow-repair" / "SKILL.md"
+
+    def respond(_body):
+        if len(server["calls"]) == 1:
+            return tool("read", {"path": str(disabled)})
+        if len(server["calls"]) == 2:
+            return tool("list_runs", {})
+        return tool("read_run_state", {})
+
+    server["respond"] = respond
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    try:
+        service.start_plan(manifest_id=base)
+        service.wait_for(lambda value: value["phase"] == "finished")
+        run_id = service.start_plan(manifest_id=fault, _agent_policy=policy)
+        state = service.wait_for(lambda value: value["phase"] == "finished")
+        assert disabled.is_file()
+        assert len(server["calls"]) == 3
+        first = server["calls"][0]
+        assert str(disabled) not in json.dumps(first["messages"], ensure_ascii=False)
+        tools = {item["function"]["name"] for item in first["tools"]}
+        assert {"read_run_state", "restore_candidate", "list_runs", "recheck"} <= tools
+        assert not {"read_agent_session", "knowledge_read", "read_manifest", "request_feedback"} & tools
+        chat = service._runtime_chat
+        rejected = next(item for item in chat.history if item.get("toolName") == "read")
+        assert rejected["isError"]
+        listed = next(item for item in chat.history if item.get("toolName") == "list_runs")
+        assert listed["details"]["run_ids"] == [run_id]
+        result = next(item["result"] for item in state["trace"] if item["event"] == "runtime_agent_result")
+        assert result["reason"] == "request_limit" and result["requests"] == 3
+        assert manager.default_manifest_id() == base
+    finally:
+        service.shutdown()

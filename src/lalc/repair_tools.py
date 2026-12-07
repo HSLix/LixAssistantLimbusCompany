@@ -38,6 +38,7 @@ class RepairTools:
         self.platform = platform
         self.cancelled = threading.Event()
         self.requested_manifest_id = None
+        self.recheck_manifest_ids: set[str] | None = None
         self.run_state = None
         self.require_publish_summary = require_publish_summary
         self.runtime_gate = None
@@ -444,6 +445,8 @@ class RepairTools:
         if not result.ok:
             return {**self.text({"ok": False, "errors": [error.as_dict() for error in result.errors]}),
                     "isError": True}
+        if self.recheck_manifest_ids is not None:
+            self.recheck_manifest_ids.add(result.loaded.manifest_id)
         return self.text({"ok": True, "manifest_id": result.loaded.manifest_id,
                           "message": "已保存不可变版本，可用此 Manifest ID 试运行；Default 未改变。"})
 
@@ -457,6 +460,8 @@ class RepairTools:
         """登记本轮终结式交接；实际调用只能由父 Run 执行器完成。"""
         if self.run_state is None:
             raise ValueError("当前入口没有待恢复 Run。")
+        if self.recheck_manifest_ids is not None and manifest_id not in self.recheck_manifest_ids:
+            raise ValueError("评测只能 Recheck 本次尝试中发布的 Manifest。")
         ManifestReference(self.host.manager).read(manifest_id)
         result = self.text({"manifest_id": manifest_id, "handoff": "recheck"})
         self.requested_manifest_id = manifest_id

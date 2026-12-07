@@ -153,6 +153,7 @@ export async function installContext(pi, emit, accounting) {
   }
 
   async function compact(entries, ctx, measured = 0) {
+    if (accounting.budgetExhausted?.()) return [];
     const fixed = contextTokens(accounting.systemState());
     const before = Math.max(fixed + count(entries) + 512, measured);
     usage(before, ctx);

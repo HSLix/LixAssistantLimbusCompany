@@ -338,7 +338,7 @@ class RepairConversation:
         self.log.save_json("context.json", self.history)
 
     async def run(self, message, args, *, images=(), key=None, on_event=None, manifest_references=(), on_feedback=None, on_page_preview=None,
-                  request_limit=None, parent_run_id=None):
+                  request_limit=None, parent_run_id=None, _run_policy=None):
         """GUI/CLI 共用一轮处理；错误、超限和取消均保留已有修改，不自动追加提示。"""
         with self.host.candidate_lock(), self.host.service.activity("Agent", runtime=self.entry == "runtime"):
             if self.session:
@@ -346,11 +346,13 @@ class RepairConversation:
             if self.session and self.mode != self.session.mode:
                 raise ValueError("Session 模式不能改变。")
             from .agent_settings import settings_document
-            options = settings_document(self.host.service.data_root)
+            options = settings_document(self.host.service.data_root) if _run_policy is None else _run_policy.options
+            isolated = _run_policy is not None and _run_policy.isolated
             self.allowed = allowed_tools(self.mode, self.entry, history_enabled=options["history_enabled"],
                                          runtime_feedback_enabled=options["runtime_feedback_enabled"],
                                          knowledge_enabled=options["knowledge_enabled"],
-                                         manifest_reference_enabled=options["manifest_reference_enabled"])
+                                         manifest_reference_enabled=options["manifest_reference_enabled"],
+                                         isolated=isolated)
             self.tools.allowed = frozenset(self.allowed)
             self.tools.read_other_runs = self.entry in {"gui", "runtime"} and options["other_run_logs_enabled"]
             references = list(dict.fromkeys(manifest_references))
@@ -419,13 +421,20 @@ class RepairConversation:
                 return details
             try:
                 stage = "skills"
-                skills_root, diagnostics = await skill_resources.enter_async_context(skill_snapshot(self.host.service.data_root))
+                skill_args = () if _run_policy is None else (_run_policy.excluded_skills,)
+                skills_root, diagnostics = await skill_resources.enter_async_context(
+                    skill_snapshot(self.host.service.data_root, *skill_args))
                 for diagnostic in diagnostics:
                     self.log.record({"type": "skill_warning", "message": f"{diagnostic['path']}: {diagnostic['message']}"})
                 self.system_prompt = system_prompt(self.mode, self.entry)
                 if self.entry == "runtime":
                     from .agent_prompts import RUNTIME_GUIDANCE
                     self.system_prompt += "\n" + RUNTIME_GUIDANCE
+                if _run_policy is not None:
+                    self.system_prompt += "\n当前评测无人值守。需要人工处理时结束本次修复并说明原因。"
+                if isolated:
+                    self.system_prompt += ("\n仅使用本轮提供的资料和当前 Run 日志。"
+                                           "Recheck 必须使用本次尝试中自己发布的版本。")
                 stage = "attachments"
                 attachments, attachment_records = image_attachments(images, round_path)
                 for attachment in attachment_records:
@@ -433,8 +442,9 @@ class RepairConversation:
                 if attachments:
                     prompt["images"] = attachments
                 stage = "settings"
-                settings, actual_key = settings_snapshot(args, self.host.service.data_root,
-                                                         temporary_keys=self.host.secrets, key=key)
+                settings, actual_key = ((dict(_run_policy.settings), _run_policy.key) if _run_policy is not None else
+                                        settings_snapshot(args, self.host.service.data_root,
+                                                          temporary_keys=self.host.secrets, key=key))
                 provider = settings["provider"]
                 if request_limit is not None:
                     settings["max_requests"] = min(settings["max_requests"], request_limit)
@@ -472,6 +482,8 @@ class RepairConversation:
                     env["LALC_PI_PAYLOAD_DIR"] = str(payloads)
                     env["LALC_PI_CONVERSATION_ROUND"] = str(self.log.group)
                     env["LALC_PI_ROUND_REQUEST_LIMIT"] = str(settings["max_requests"])
+                    if _run_policy is not None:
+                        env["LALC_PI_COUNT_COMPACTION_IN_BUDGET"] = "1"
                     env["LALC_PI_CONNECTION_RETRY_LIMIT"] = str(CONNECTION_RETRY_LIMIT)
                     env["LALC_PI_REPAIR_FILES"] = json.dumps([str((self.host.candidate / name).resolve()) for name in names])
                     history_path = Path(temporary) / "history.json"
@@ -592,6 +604,8 @@ class RepairConversation:
                                     except AgentDiagnosticError as error:
                                         details = failed(error, stage)
                                         remaining = settings["max_requests"] - self.log.requests
+                                        if _run_policy is not None:
+                                            remaining -= self.log.compaction_requests
                                         if remaining <= 0:
                                             result = {"status": "incomplete", "reason": "request_limit",
                                                       "error": details["message"] + " 本轮请求额度已耗尽。",
@@ -614,7 +628,10 @@ class RepairConversation:
                 result = {"status": "cancelled", "reason": "user_cancelled"}
             except Exception as error:
                 details = failed(error, stage)
-                result = {"status": "incomplete", "reason": details.get("failure_code", "error"),
+                reason = details.get("failure_code", "error")
+                if _run_policy is not None and "LALC request limit reached" in details["message"]:
+                    reason = "request_limit"
+                result = {"status": "incomplete", "reason": reason,
                           "error": details["message"], "diagnostics": details}
             finally:
                 try:

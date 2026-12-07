@@ -1,5 +1,20 @@
 """开发模式与入口的固定授权；历史消息不参与权限计算。"""
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RunAgentPolicy:
+    """评测发起方持有的当次 Run 配置，不回写普通用户设置。"""
+
+    enabled: bool
+    settings: dict
+    key: str
+    options: dict
+    isolated: bool = False
+    excluded_skills: frozenset[str] = frozenset()
+
+
 BASE_TOOLS = ("read", "edit", "asset_tree", "asset_directory", "asset_images",
               "action_contracts", "game_screenshot", "crop_asset", "add_component", "add_recovery_rule",
               "validate_and_publish", "trial_run", "list_runs", "read_run_log", "search_run_logs", "preview_crop", "remove_asset", "restore_asset",
@@ -20,7 +35,7 @@ ENTRY_TOOLS = {"gui": frozenset(BASE_TOOLS + GUI_TOOLS + PAGE_TOOLS), "cli": fro
 
 
 def allowed_tools(mode, entry, *, history_enabled=True, runtime_feedback_enabled=False, knowledge_enabled=True,
-                  manifest_reference_enabled=True):
+                  manifest_reference_enabled=True, isolated=False):
     """入口与模式取交集；CLI 不因保存了 Construct 对话而取得其权限。"""
     if mode not in MODE_TOOLS or entry not in ENTRY_TOOLS or entry in {"cli", "runtime"} and mode != "Repair":
         raise ValueError("CLI 仅能使用 Repair；无效的开发模式或入口。")
@@ -28,6 +43,8 @@ def allowed_tools(mode, entry, *, history_enabled=True, runtime_feedback_enabled
     allowed = ENTRY_TOOLS[entry] if entry == "runtime" else MODE_TOOLS[mode] & ENTRY_TOOLS[entry]
     if not manifest_reference_enabled:
         allowed = allowed - set(MANIFEST_REFERENCE_TOOLS)
+        if isolated:
+            allowed = allowed | {"restore_candidate"}
     if not history_enabled:
         allowed = allowed - set(HISTORY_TOOLS)
     if not knowledge_enabled:

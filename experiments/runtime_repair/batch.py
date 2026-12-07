@@ -105,8 +105,8 @@ def load_attempts(root: Path) -> dict[str, list[dict]]:
     return document["cells"]
 
 
-def record_attempt(root: Path, case_id: str, condition: str, result: dict) -> int:
-    """追加原始尝试；重跑只改变最新结果指针，旧尝试仍可查询。"""
+def record_attempt(root: Path, case_id: str, condition: str, result: dict, *, current: int | None = None) -> int:
+    """追加新尝试或更新同一次进行中的尝试，旧尝试仍可查询。"""
     root = Path(root)
     if (case_id, condition) not in schedule(load_plan(root)) or not isinstance(result, dict):
         raise ValueError("未知故障、条件或结果。")
@@ -114,7 +114,12 @@ def record_attempt(root: Path, case_id: str, condition: str, result: dict) -> in
         cells = load_attempts(root)
         key = f"{case_id}:{condition}"
         attempts = cells.setdefault(key, [])
-        attempts.append({**result, "recorded_at": datetime.now(timezone.utc).isoformat()})
+        if current is None:
+            attempts.append({**result, "recorded_at": datetime.now(timezone.utc).isoformat()})
+        else:
+            if current != len(attempts) or current < 1:
+                raise ValueError("只能更新当前尝试。")
+            attempts[-1].update(result)
         atomic_write_json(root / "attempts.json", {"version": 1, "cells": cells})
         return len(attempts)
 

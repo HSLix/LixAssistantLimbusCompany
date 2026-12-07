@@ -137,7 +137,7 @@ export default async function (pi) {
   pi.on("context", event => {
     const messages = [...history, ...event.messages];
     pendingBudget = conversationRound ? { role: "user", timestamp: Date.now(), content: [{ type: "text", text:
-      `LALC_REQUEST_BUDGET\n当前对话第 ${conversationRound} 轮；本轮模型请求第 ${requests + 1}/${roundLimit} 次（包含本次，还可请求 ${Math.max(0, roundLimit - requests - 1)} 次）。` }] } : undefined;
+      `LALC_REQUEST_BUDGET\n当前对话第 ${conversationRound} 轮；本轮模型请求第 ${budgetUsed() + 1}/${roundLimit} 次（包含本次，还可请求 ${Math.max(0, roundLimit - budgetUsed() - 1)} 次）。` }] } : undefined;
     if (pendingBudget) messages.push(pendingBudget);
     return { messages };
   });
@@ -176,10 +176,13 @@ export default async function (pi) {
   let requests = 0;
   const conversationRound = process.env.LALC_PI_CONVERSATION_ROUND;
   const roundLimit = Number(process.env.LALC_PI_ROUND_REQUEST_LIMIT || limit);
+  const countCompaction = process.env.LALC_PI_COUNT_COMPACTION_IN_BUDGET === "1";
+  const budgetUsed = () => requests + (countCompaction ? accounting.compactionRequests : 0);
   const api = openAICompletionsApi();
   // 新版 pi 重定向 console 和 stdout.write；协议事件显式写入原始 stdout 描述符。
   const emit = (type, fields) => writeSync(1, JSON.stringify({ type, ...fields }) + "\n");
   const accounting = { summarizing: false, compactionRequests: 0, guard: () => {}, prompt: currentPrompt,
+    budgetExhausted: () => countCompaction && budgetUsed() >= limit,
     systemState: () => ({ role: "system", content: currentPrompt(), toolsAdded: pi.getAllTools()
       .filter(tool => pi.getActiveTools().includes(tool.name))
       .map(({ name, description, parameters }) => ({ name, description, parameters })) }) };
@@ -234,7 +237,7 @@ export default async function (pi) {
           // 扩展事件中的异常会被 pi 捕获；上限必须在客户端回调里拒绝发送。
           const payloadBytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
           if (payloadBytes > 40 * 1024 * 1024) throw new Error(`LALC request body exceeds 40 MiB budget (${payloadBytes} bytes)`);
-          if (!summaryRequest && requests >= limit) throw new Error("LALC request limit reached");
+          if ((!summaryRequest || countCompaction) && budgetUsed() >= limit) throw new Error("LALC request limit reached");
           if (summaryRequest) accounting.compactionRequests++; else requests++;
           const requestNumber = summaryRequest ? accounting.compactionRequests : requests;
           const requestType = summaryRequest ? "lalc_compaction_request" : "lalc_request";

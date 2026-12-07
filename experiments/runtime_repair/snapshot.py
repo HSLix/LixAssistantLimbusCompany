@@ -148,10 +148,11 @@ def restore_snapshot(batch: Path, data_root: Path, *, confirmed: bool = False, a
         return _restore_snapshot(batch, data_root)
 
 
-def _restore_snapshot(batch: Path, data_root: Path) -> Path | None:
+def _restore_snapshot(batch: Path, data_root: Path, *, expected: dict[str, str] | None = None) -> Path | None:
     """持有游戏排他时交换资源，故障后保留唯一旧副本。"""
     batch, data_root = Path(batch), Path(data_root)
-    expected = _snapshot_index(batch)["files"]
+    if expected is None:
+        expected = _snapshot_index(batch)["files"]
     backup = batch / "resource-restores" / str(uuid.uuid4())
     backup.mkdir(parents=True)
     with WorkDirectory(dir=data_root / "work", prefix=".evaluation-restore-") as directory:

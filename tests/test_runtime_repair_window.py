@@ -33,9 +33,9 @@ def test_window_shows_latest_checkpoint_result(tmp_path: Path):
 
 def test_new_batch_selects_published_manifests_without_changing_default(tmp_path: Path, monkeypatch):
     app = QApplication.instance() or QApplication([])
-    ids = [f"00000000-0000-4000-8000-{number:012d}" for number in range(1, 4)]
+    ids = [f"00000000-0000-4000-8000-{number:012d}" for number in range(1, 5)]
     versions = [{"manifest_id": identity, "AdditionalMessage": summary}
-                for identity, summary in zip(ids, ("正常基线", "评测案例 C01", "评测案例 C02"))]
+                for identity, summary in zip(ids, ("正常基线", "评测案例 C01", "评测案例 C02", "专用恢复"))]
     monkeypatch.setattr("experiments.runtime_repair.window.ManifestManager.list_manifests", lambda self: versions)
     window = EvaluationWindow(tmp_path)
 
@@ -43,6 +43,7 @@ def test_new_batch_selects_published_manifests_without_changing_default(tmp_path
         dialog = app.activeModalWidget()
         assert isinstance(dialog, _NewBatchDialog)
         dialog.name.setText("night")
+        dialog.recovery.setCurrentIndex(3)
         for index in (1, 2):
             dialog.cases.item(index).setCheckState(Qt.CheckState.Checked)
         dialog._accept()
@@ -51,7 +52,7 @@ def test_new_batch_selects_published_manifests_without_changing_default(tmp_path
     window._new_batch()
     plan = load_plan(window.root)
     assert plan["baseline_manifest_id"] == ids[0]
-    assert plan["recovery_manifest_id"] == ids[0]
+    assert plan["recovery_manifest_id"] == ids[3]
     assert [case["id"] for case in plan["cases"]] == ["C01", "C02"]
     assert not (tmp_path / "manifests" / "default.json").exists()
     assert window.table.rowCount() == 10

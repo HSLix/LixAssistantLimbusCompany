@@ -64,6 +64,7 @@ class ApplicationService:
         recovery_choice: Callable[[str, str, tuple[str, ...]], str | None] | None = None,
         window_platform: Any | None = None,
         game_language: str = "en",
+        _batch_game_lock: ProcessLock | None = None,
     ) -> None:
         self.data_root = Path(data_root)
         self.page_resources = PageJsonResources(self.data_root / "page-resources")
@@ -88,6 +89,7 @@ class ApplicationService:
         self._activity: str | None = None
         self._activity_lock: ProcessLock | None = None
         self._run_lock: ProcessLock | None = None
+        self._batch_game_lock = _batch_game_lock
         self._gate: RunGate | None = None
         self._active_executor: WorkflowExecutor | None = None
         self._trace_path: Path | None = None
@@ -215,11 +217,19 @@ class ApplicationService:
             self._condition.wait_for(lambda: predicate(deepcopy(self._state)))
             return deepcopy(self._state)
 
+    def wait_for_run(self, run_id: int) -> dict[str, Any]:
+        """等待当前 Run 收尾，避免每次记录动作都复制完整 Trace。"""
+        with self._condition:
+            self._condition.wait_for(lambda: self._state["run_id"] != run_id or self._state["phase"] == "finished")
+            if self._state["run_id"] != run_id:
+                raise ValueError(f"Run {run_id} 已被替换。")
+            return self.status
+
     def start(
         self, logical_name: str | None, inputs: dict[str, Any], *, manifest_id: str | None = None,
         _developer_trial: bool = False, _trial_session_id: str | None = None,
         use_saved_config: bool = True, task_repetitions: dict[str, int] | None = None,
-        settings: dict[str, Any] | None = None,
+        settings: dict[str, Any] | None = None, _agent_policy=None,
     ) -> int:
         """同步校验启动请求，再在单一后台线程执行已捕获的 Manifest。"""
 
@@ -235,6 +245,8 @@ class ApplicationService:
                 raise StartError("run_already_active", "Another Run is already active.")
             if _developer_trial and (not (self._activity == "Agent" or remote_trial) or manifest_id is None):
                 raise StartError("trial_not_authorized", "Developer trial requires Agent activity and an explicit Manifest ID.")
+            if _agent_policy is not None and (_developer_trial or manifest_id is None):
+                raise StartError("evaluation_not_authorized", "评测需要显式选择已发布版本。")
             try:
                 locks.enter_context(self.manifest_manager.store_lock())
             except OSError as error:
@@ -260,7 +272,8 @@ class ApplicationService:
                 run_state = RunState(task_repetitions, settings)
                 normalized_inputs = WorkflowExecutor.prepare_inputs(component, inputs)
                 from .agent_settings import settings_document
-                options = settings_document(self.data_root)
+                options = (settings_document(self.data_root) if _agent_policy is None else
+                           {**_agent_policy.options, "automatic_repair_default": False})
                 idle_seconds = load_application_settings(self.data_root).get("input_idle_seconds")
             except (InputValidationError, OSError, TypeError, ValueError) as error:
                 raise StartError("inputs_invalid", str(error)) from error
@@ -273,11 +286,14 @@ class ApplicationService:
                 entry["remote_operation_id"] = remote.operation_id
             run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config)
             self._run_options = options
+            self._agent_policy = _agent_policy
             self._run_idle_seconds = idle_seconds
-            self._runtime_allowed = options["user_enabled"] and not _developer_trial
+            self._runtime_allowed = (options["user_enabled"] and not _developer_trial
+                                     if _agent_policy is None else _agent_policy.enabled)
             self._runtime_chat = None
             self._runtime_session_key = None
-            self._runtime_remaining = None
+            self._runtime_remaining = None if _agent_policy is None else _agent_policy.settings["max_requests"]
+            self._evaluation_publications = None if _agent_policy is None or not _agent_policy.isolated else set()
 
             self._thread = threading.Thread(
                 target=self._worker,
@@ -294,12 +310,13 @@ class ApplicationService:
         self, *, manifest_id: str | None = None,
         task_repetitions: dict[str, int] | None = None,
         settings: dict[str, Any] | None = None, _developer_trial: bool = False,
-        use_saved_config: bool = True, _trial_session_id: str | None = None,
+        use_saved_config: bool = True, _trial_session_id: str | None = None, _agent_policy=None,
     ) -> int:
         """只启动已发布 Manifest 的唯一 Python Plan，冻结两份输入快照。"""
         return self.start(None, {}, task_repetitions=task_repetitions, settings=settings,
                           use_saved_config=use_saved_config,
-                          manifest_id=manifest_id, _developer_trial=_developer_trial, _trial_session_id=_trial_session_id)
+                          manifest_id=manifest_id, _developer_trial=_developer_trial,
+                          _trial_session_id=_trial_session_id, _agent_policy=_agent_policy)
 
     def connect(self) -> dict[str, Any]:
         """检查唯一游戏窗口并留下截图与文字连接日志，不创建 Run。"""
@@ -672,7 +689,10 @@ class ApplicationService:
         """为直接运行与 Plan 建立同一个持久 Run 边界。"""
 
         remote = getattr(self, "_remote_mcp", None)
-        if self._activity_lock is None and not (remote and remote.game_lock and remote.in_operation):
+        if self._batch_game_lock is not None:
+            if self._batch_game_lock.file is None:
+                raise StartError("activity_busy", "评测尚未取得游戏排他权。")
+        elif self._activity_lock is None and not (remote and remote.game_lock and remote.in_operation):
             lock = ProcessLock("game")
             try:
                 lock.acquire()
@@ -902,9 +922,13 @@ class ApplicationService:
         except EnvironmentFailure as error:
             result = {**WorkflowExecutor._failure(logical_name, component, error.code, str(error)),
                       **_exception_fields(error)}
+            if self._agent_policy is not None:
+                result["environment_failure"] = True
         except (WindowError, OSError) as error:
             result = {**WorkflowExecutor._failure(logical_name, component, "execution_failed", str(error)),
                       **_exception_fields(error)}
+            if self._agent_policy is not None:
+                result["environment_failure"] = True
         except LedgerWriteError as error:
             result = {**WorkflowExecutor._failure(logical_name, component, "ledger_write_failed", str(error)),
                       **_exception_fields(error)}
@@ -946,13 +970,19 @@ class ApplicationService:
         from .developer_session import DeveloperSession
         from .agent_prompts import RUNTIME_REPAIR_REQUEST
         from .agent_settings import load_settings, FIELDS
+        policy = self._agent_policy
         context = {**context, "run_id": self._state["run_id"]}
+        if policy is not None and self._runtime_remaining <= 0:
+            return None
         if context["recovery_id"] != self._runtime_session_key:
             session = DeveloperSession.create(self, context["manifest_id"], entry="runtime", parent_run_id=context["run_id"])
             session.host.secrets = self.agent_secrets
             self._runtime_chat = session.conversation()
             self._runtime_session_key = context["recovery_id"]
-            self._runtime_remaining = load_settings(self.data_root, side="user")["max_requests"]
+            if policy is None:
+                self._runtime_remaining = load_settings(self.data_root, side="user")["max_requests"]
+            else:
+                self._runtime_chat.tools.recheck_manifest_ids = self._evaluation_publications
         chat = self._runtime_chat
         if self._runtime_remaining <= 0:
             return None
@@ -960,16 +990,18 @@ class ApplicationService:
         self._emit("agent_invoked", {"level": "warning", "session_id": chat.session.identity, **context})
         chat.tools.run_state = self._active_executor.run_state
         chat.tools.runtime_gate = self._gate
-        settings = load_settings(self.data_root, side="user")
+        settings = load_settings(self.data_root, side="user") if policy is None else policy.settings
         arguments = SimpleNamespace(**{field: settings[field] for field in FIELDS}, ask_api_key=False, pi="pi")
         prompt = RUNTIME_REPAIR_REQUEST + json.dumps(context, ensure_ascii=False)
+        evaluation_options = {} if policy is None else {"_run_policy": policy}
 
         async def run_round():
             self._runtime_loop = asyncio.get_running_loop()
             self._runtime_task = asyncio.current_task()
             try:
                 return await chat.run(prompt, arguments, request_limit=self._runtime_remaining,
-                                      on_feedback=self.on_runtime_feedback, parent_run_id=context["run_id"])
+                                      on_feedback=self.on_runtime_feedback, parent_run_id=context["run_id"],
+                                      **evaluation_options)
             finally:
                 self._runtime_task = None
 
@@ -978,6 +1010,8 @@ class ApplicationService:
         finally:
             self._runtime_loop = None
         self._runtime_remaining -= result.get("requests", 0)
+        if policy is not None:
+            self._runtime_remaining -= result.get("compaction_requests", 0)
         self._emit("runtime_agent_result", {"session_id": chat.session.identity,
                    "round": result.get("round"), "recovery_id": context["recovery_id"],
                    "requests_remaining": self._runtime_remaining, "result": result})
