@@ -33,6 +33,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows.ps1
 
 `LALC.BabelHelper.exe --optimize <已存在的工作目录>` 会实际测速并在 Windows 上写入系统 hosts，需要调用方已有管理员权限。助手在标准输出写一行 JSON。标准错误用于诊断；退出码 3 表示取消。重定向标准输入时，保持管道打开，发送 `cancel` 或关闭管道可在提交前取消操作。测速 CSV 放在调用方指定的工作目录。
 
+`LALC.BabelHelper.exe --dry-run <已存在的工作目录>` 执行相同的三路网络选址，只输出拟更新地址和保留原因，不写入系统 hosts；无需管理员权限。
+
 调用和权限由 LALC 的 `control.optimize_limbus_network` 负责。随包工具的来源、版本和许可见 `licenses/UPSTREAM.txt`。
 
 从源码运行 LALC 时，将仓库自带的 `babel_resources/lalcbabel-win-x64.zip` 保留在原位，并安装启用网络优化页面和任务。每次调用会校验归档摘要，自动更新仓库 `work/babel/` 中的助手并保留该目录；无需手动安装助手。归档缺失或校验失败时不会运行助手。更新归档时须同步更新 `src/lalc/limbus_network.py` 中的固定 SHA-256。

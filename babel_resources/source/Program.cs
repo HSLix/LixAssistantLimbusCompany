@@ -3,10 +3,10 @@ using System.Net.Sockets;
 using System.Text.Json;
 using LLC_BABEL.Models;
 
-if (args.Length != 2 || args[0] is not ("--optimize" or "--self-test") ||
+if (args.Length != 2 || args[0] is not ("--optimize" or "--dry-run" or "--self-test") ||
     !Directory.Exists(args[1]))
 {
-    Console.Error.WriteLine("Usage: LALC.BabelHelper --optimize|--self-test <existing work directory>");
+    Console.Error.WriteLine("Usage: LALC.BabelHelper --optimize|--dry-run|--self-test <existing work directory>");
     return 2;
 }
 
@@ -40,6 +40,16 @@ try
     candidates = await selection.RunAsync(ct);
 
     ct.ThrowIfCancellationRequested();
+    if (args[0] == "--dry-run")
+    {
+        var preview = new Dictionary<string, object>();
+        foreach (string key in new[] { "download_cdn", "game_api", "notice_api" })
+            preview[key] = candidates.TryGetValue(key, out var mappings)
+                ? (object)new { status = "would_update", addresses = mappings.Select(mapping => new { mapping.Domain, mapping.Ip }).ToArray() }
+                : new { status = "preserved", reason = selection.Reasons[key] };
+        WriteResult("dry_run", null, preview);
+        return 0;
+    }
     HashSet<string> changed = candidates.Count == 0 ? [] :
         await new HostsWriter().UpdateSelectedAsync(
             candidates.Values.SelectMany(mappings => mappings).ToArray(), Console.Error.WriteLine, ct);
