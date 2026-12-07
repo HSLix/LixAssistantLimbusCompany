@@ -249,6 +249,62 @@ def test_filter_retains_anchor_and_collapsed_text_is_searchable(log_page):
     assert expanded > collapsed
 
 
+def test_search_debounces_cancels_and_publishes_each_direction(log_page, monkeypatch):
+    """首条命中不等两侧扫描完成，继续输入后旧批次不能替换可见结果。"""
+    import lalc.run_log_gui as gui
+
+    _, page, _, until = log_page
+    page.view.scrollTo(page.model.index(20), page.view.ScrollHint.PositionAtTop)
+    origin = page.anchor()
+    older_batch, newer_batch, release = Event(), Event(), Event()
+    started = []
+
+    def read(root, identity, boundary, **options):
+        if options['keyword'] == '中文日志':
+            started.append(time.monotonic())
+            if options['limit'] > 1 and options.get('reverse', True):
+                older_batch.set()
+                assert release.wait(5)
+            if options['limit'] > 1 and not options.get('reverse', True):
+                newer_batch.set()
+                assert release.wait(5)
+        return read_page(root, identity, boundary, **options)
+
+    monkeypatch.setattr(gui, 'read_page', read)
+    try:
+        page.search.setText('中文')
+        assert page.debounce.isActive()
+        page.search.setText('中文日志')
+        typed = time.monotonic()
+        until(lambda: older_batch.is_set() and newer_batch.is_set())
+        assert started[0] - typed >= .98
+        assert page.loading
+        rows = page.model.rows[:]
+        assert len(rows) == 3
+        assert [row['offset'] for row in rows] == sorted((row['offset'] for row in rows), reverse=True)
+        assert rows[1]['offset'] == origin[0]
+
+        old_search = page.cancelled
+        page.search.setText('no match')
+        assert old_search.is_set() and page.debounce.isActive()
+        release.set()
+        until(lambda: not page.tasks)
+        assert page.debounce.isActive()
+        assert page.model.rows == rows and page.display_options['keyword'] == '中文日志'
+        until(lambda: not page.debounce.isActive() and not page.loading)
+        assert not page.model.rows and 'No matching logs' in page.status.text()
+    finally:
+        release.set()
+
+
+def test_highlight_ranges_follow_casefold_and_qt_offsets():
+    from lalc.run_log_gui import log_highlights
+
+    matches = log_highlights('🙂Straße SS', 'SS')
+    assert [(part.start, part.length) for part in matches] == [(6, 1), (9, 2)]
+    assert log_highlights('🙂Straße SS', 'SS', visible=6) == []
+
+
 def test_annotation_interface_scales_without_changing_original(monkeypatch):
     monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
     from PySide6.QtCore import QRectF
@@ -481,8 +537,13 @@ def test_collapsed_paint_matches_first_three_expanded_lines(log_page, text):
     assert toggle and not row['expanded']
     body = QRect(12, 32, 476, ceil(visible_height))
     assert painted().copy(body) == expanded.copy(body)
+    collapsed = painted()
+    page.display_options['keyword'] = 'HIDDEN' if '\n' in text else 'VISIBLE'
+    assert (painted() == collapsed) == ('\n' in text)
     page.toggle_details(page.model.index(0))
     assert row['expanded']
+    assert painted() != expanded
+    page.display_options['keyword'] = ''
     assert painted() == expanded
     page.toggle_details(page.model.index(0))
     assert painted().copy(body) == expanded.copy(body)

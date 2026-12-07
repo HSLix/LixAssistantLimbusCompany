@@ -358,6 +358,8 @@ def read_page(root: Path, run_id: int, boundary: tuple, *, start=0, end=None,
               limit=60, cancelled=None, translate=str) -> dict:
     """读取一批匹配项；稀疏搜索可扫描全区间，但不全量保存或解码。"""
     cancelled = cancelled or Event()
+    if cancelled.is_set():
+        return {"rows": [], "damaged": 0}
     path = trace_path(root, run_id)
     current = snapshot(root, run_id)
     if current[:2] != boundary[:2] or current[2] < boundary[2]:
@@ -366,6 +368,7 @@ def read_page(root: Path, run_id: int, boundary: tuple, *, start=0, end=None,
     rows, damaged = [], 0
     if not levels:
         return {"rows": rows, "damaged": damaged}
+    keyword = keyword.casefold()
     for a, b, raw in lines(path, start, end, reverse, cancelled):
         if cancelled.is_set():
             return {"rows": [], "damaged": damaged}
@@ -385,7 +388,7 @@ def read_page(root: Path, run_id: int, boundary: tuple, *, start=0, end=None,
             if level not in levels:
                 continue
             text = log_text(record) if repair_message is None else repair_message
-            if keyword.casefold() not in (str(record.get("logical_name", "")) + "\n" + text).casefold():
+            if keyword and keyword not in (str(record.get("logical_name", "")) + "\n" + text).casefold():
                 continue
             image = image_path(root, run_id, record)
             if images and image is None:

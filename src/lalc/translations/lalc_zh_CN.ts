@@ -2253,12 +2253,16 @@ Original pixel region: {2}</source>
       <translation>正在加载日志…</translation>
     </message>
     <message>
+      <source>Searching logs…</source>
+      <translation>正在搜索日志…</translation>
+    </message>
+    <message>
       <source>Damaged log records skipped</source>
       <translation>已跳过损坏的日志记录</translation>
     </message>
     <message>
-      <source>No matching logs</source>
-      <translation>没有符合条件的日志</translation>
+      <source>No matching logs with the current filters</source>
+      <translation>当前筛选条件下没有匹配的日志</translation>
     </message>
     <message>
       <source>Run started</source>

@@ -1,13 +1,15 @@
 """User GUI 运行日志页：固定读取快照、虚拟列表、按视口解码与稳定标注。"""
 
 from collections import OrderedDict
+from bisect import bisect_left, bisect_right
 from datetime import datetime
+from itertools import accumulate
 from threading import Event
 from pathlib import Path
 
-from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QRunnable, QRectF,
+from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPointF, QRunnable, QRectF,
                             QSize, Qt, QThreadPool, QTimer, QSignalBlocker, QEvent, Signal, Slot)
-from PySide6.QtGui import QColor, QImage, QPainter, QTextLayout, QTextOption, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QImage, QPainter, QTextCharFormat, QTextLayout, QTextOption, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QListView, QListWidget,
                                QListWidgetItem, QFileDialog, QMessageBox, QStyledItemDelegate, QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget, SpinBox,
@@ -24,6 +26,44 @@ from .run_log_sharing import list_logs, export_log, export_log_parts, import_log
 
 LOG_WINDOW = 40
 LOG_STEP = 20
+SEARCH_BATCH = 8
+
+
+def log_highlights(text: str, keyword: str, *, start=0, visible=None) -> list:
+    """按搜索的大小写折叠规则匹配，转换成 Qt 使用的 UTF-16 范围。"""
+    needle = keyword.casefold()
+    if not needle:
+        return []
+    if visible is not None:
+        # Python 字符数至多等于 UTF-16 单元数，额外保留可能跨行的命中尾部。
+        text = text[:visible - start + len(needle)]
+    folded = text.casefold()
+    hit = folded.find(needle)
+    if hit < 0:
+        return []
+    fold_offsets = list(accumulate((len(char.casefold()) for char in text), initial=0)) if len(folded) != len(text) else None
+    style = QTextCharFormat()
+    style.setBackground(QColor("#ffd166"))
+    style.setForeground(QColor("#242424"))
+    ranges = []
+    previous = 0
+    qt_end = start
+    while hit >= 0:
+        end = hit + len(needle)
+        left = bisect_right(fold_offsets, hit) - 1 if fold_offsets else hit
+        right = bisect_left(fold_offsets, end) if fold_offsets else end
+        if right > previous:
+            left = max(left, previous)
+            qt_start = qt_end + len(text[previous:left].encode('utf-16-le', 'surrogatepass')) // 2
+            if visible is not None and qt_start >= visible:
+                break
+            size = len(text[left:right].encode('utf-16-le', 'surrogatepass')) // 2
+            match = QTextLayout.FormatRange()
+            match.start, match.length, match.format = qt_start, size, style
+            ranges.append(match)
+            previous, qt_end = right, qt_start + size
+        hit = folded.find(needle, end)
+    return ranges
 
 
 def log_colors(level: str) -> tuple[str, str]:
@@ -90,6 +130,12 @@ class LogModel(QAbstractListModel):
         self.rows = rows
         self.endResetModel()
 
+    def extend(self, rows, *, older):
+        start = len(self.rows) if older else 0
+        self.beginInsertRows(QModelIndex(), start, start + len(rows) - 1)
+        self.rows[start:start] = rows
+        self.endInsertRows()
+
 
 class LogDelegate(QStyledItemDelegate):
     """绘制固定图片占位；解码只替换像素，展开文字才改变行高。"""
@@ -111,7 +157,6 @@ class LogDelegate(QStyledItemDelegate):
             if not line.isValid():
                 break
             line.setLineWidth(width)
-            from PySide6.QtCore import QPointF
             line.setPosition(QPointF(0, height))
             if count == 3 and not row.get("expanded"):
                 more = True
@@ -141,8 +186,18 @@ class LogDelegate(QStyledItemDelegate):
         record = row["record"]
         painter.save()
         painter.setClipRect(QRectF(rect.x(), rect.y(), max(0, rect.width() - 110), 22))
-        painter.drawText(rect.x(), rect.y() + 14,
-                         f"{log_time(record.get('recorded_at'))}  [{row['level'].upper()}]  {record.get('logical_name', '')}")
+        prefix = f"{log_time(record.get('recorded_at'))}  [{row['level'].upper()}]  "
+        name = str(record.get('logical_name', ''))
+        keyword = self.page.display_options['keyword']
+        matches = log_highlights(name, keyword, start=len(prefix))
+        if matches:
+            header = QTextLayout(prefix + name, option.font)
+            header.beginLayout()
+            line = header.createLine()
+            header.endLayout()
+            header.draw(painter, QPointF(rect.x(), rect.y() + 14 - line.ascent()), matches)
+        else:
+            painter.drawText(rect.x(), rect.y() + 14, prefix + name)
         painter.restore()
         painter.setPen(link)
         painter.drawText(QRectF(rect.right() - 105, rect.y(), 105, 22),
@@ -151,8 +206,9 @@ class LogDelegate(QStyledItemDelegate):
         layout, height, toggle, image_height = self.geometry(row, option.rect.width(), option.font)
         painter.save()
         painter.setClipRect(QRectF(rect.x(), rect.y() + 24, rect.width(), height))
-        from PySide6.QtCore import QPointF
-        layout.draw(painter, QPointF(rect.x(), rect.y() + 24))
+        visible = layout.lineAt(3).textStart() if toggle and not row.get('expanded') else None
+        matches = log_highlights(layout.text(), keyword.replace('\n', '\u2028'), visible=visible)
+        layout.draw(painter, QPointF(rect.x(), rect.y() + 24), matches)
         painter.restore()
         y = rect.y() + 24 + height
         if toggle:
@@ -232,6 +288,8 @@ class RunLogPage(QWidget):
         self.callbacks, self.tasks = {}, {}
         self.images, self.pending_images = OrderedDict(), set()
         self.loading, self.older_done, self.newer_done = False, False, True
+        self.filtering = False
+        self.search_origin = None
         self.pending_boundary = None
         self.manifest_boundary, self.manifest_cancelled = None, Event()
         layout = QVBoxLayout(self)
@@ -250,6 +308,7 @@ class RunLogPage(QWidget):
         self.only_images = CheckBox(tr("Images only"))
         filters.addWidget(self.only_images)
         self.only_images.toggled.connect(self.filter_changed)
+        self.display_options = self.options()
         self.new_logs = PushButton(tr("New logs · Go to latest"))
         self.new_logs.hide()
         self.new_logs.clicked.connect(self.accept_new)
@@ -346,9 +405,9 @@ class RunLogPage(QWidget):
         layout.addLayout(body, 1)
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
-        self.debounce.setInterval(250)
+        self.debounce.setTimerType(Qt.TimerType.PreciseTimer)
         self.debounce.timeout.connect(self.reload_filter)
-        self.search.textChanged.connect(self.filter_changed)
+        self.search.textChanged.connect(self.keyword_changed)
         self.view.viewport().installEventFilter(self)
         self.view.installEventFilter(self)
         self.destroyed.connect(lambda *_: self.cancelled.set())
@@ -371,13 +430,19 @@ class RunLogPage(QWidget):
         if done is None or (generation is not None and generation != self.generation):
             return
         if isinstance(result, Exception) and generation is not None:
-            if foreground:
+            if foreground and self.filtering:
+                self.invalidate()
+            elif foreground:
                 self.set_loading(False)
             self.status.setText(tr("Log unavailable") + ": " + str(result))
         else:
             done(result)
 
     def set_loading(self, loading):
+        if loading:
+            label = tr('Searching logs…') if self.filtering else tr('Loading logs…')
+            self.loading_label.setText(label)
+            self.loading_ring.setAccessibleName(label)
         if self.loading == loading:
             return
         self.loading = loading
@@ -393,6 +458,7 @@ class RunLogPage(QWidget):
         self.cancelled.set()
         self.cancelled = Event()
         self.generation += 1
+        self.filtering = False
         self.set_loading(False)
         self.pending_images.clear()
 
@@ -462,6 +528,7 @@ class RunLogPage(QWidget):
                 self.runs.setCurrentRow(0)
                 self.select_run(self.runs.item(0))
             elif not self.runs.count():
+                self.debounce.stop()
                 self.invalidate()
                 self.manifest_cancelled.set()
                 self.manifest_boundary = self.pending_boundary = None
@@ -647,7 +714,9 @@ class RunLogPage(QWidget):
         self.copy_details.show()
         self.copy_run_id.setVisible(entry['imported'])
         self.export_button.setEnabled(True)
-        self.debounce.stop()
+        restart_filter = self.filtering and not changed
+        if changed:
+            self.search_origin = None
         self.invalidate()
         old = self.boundary if not changed else None
         if changed:
@@ -675,13 +744,18 @@ class RunLogPage(QWidget):
                 self.manifest_cancelled.set()
                 self.manifest_boundary = None
                 self.copy_details.setEnabled(False)
-                self.load_reset()
+                if self.debounce.isActive():
+                    self.set_loading(False)
+                else:
+                    self.load_reset()
             else:
                 self.set_loading(False)
                 if change == "new":
                     self.pending_boundary = boundary
                     self.new_logs.show()
                 self.load_manifest_details(boundary)
+                if restart_filter and not self.debounce.isActive():
+                    self.reload_filter()
             self.view.viewport().update()
         self.submit(check, checked, foreground=True)
 
@@ -720,20 +794,31 @@ class RunLogPage(QWidget):
             self.pending_boundary = None
             self.new_logs.hide()
             self.invalidate()
-            self.load_reset()
+            if not self.debounce.isActive():
+                self.search_origin = None
+                self.load_reset()
 
     def options(self):
         return dict(levels=tuple(k for k, v in self.levels.items() if v.isChecked()),
                     keyword=self.search.text(), images=self.only_images.isChecked(), translate=tr)
 
-    def filter_changed(self, *_):
+    def keyword_changed(self, *_):
+        self.debounce.start(1000)
         if self.run_id is not None and self.boundary:
-            self.debounce.start()
+            self.invalidate()
+            self.status.clear()
+
+    def filter_changed(self, *_):
+        if self.run_id is not None and self.boundary and not self.debounce.isActive():
+            self.debounce.start(0)
+            self.invalidate()
 
     def reload_filter(self):
-        anchor = self.anchor()
+        if self.boundary is None:
+            return
+        self.search_origin = self.anchor() or self.search_origin
         self.invalidate()
-        self.load_reset(anchor)
+        self.load_filter(self.search_origin)
 
     def anchor(self):
         index = self.view.indexAt(self.view.viewport().rect().topLeft())
@@ -760,34 +845,114 @@ class RunLogPage(QWidget):
             offset = max(anchor[2], 40 - self.view.visualRect(index).height())
             bar.setValue(bar.value() - min(0, offset))
 
-    def load_reset(self, anchor=None):
-        """加载最新或锚点附近的一批；较旧侧无匹配才寻找较新项。"""
+    def load_reset(self):
+        """打开快照时从最新条目开始，有关键词则逐批交付结果。"""
+        options = self.options()
+        if options['keyword']:
+            self.load_filter(None)
+            return
         self.set_loading(True)
-        self.older_done, self.newer_done = False, anchor is None
-        root, identity, boundary, options, cancelled = self.read_root, self.trace_run_id, self.boundary, self.options(), self.cancelled
+        self.older_done, self.newer_done = False, True
+        root, identity, boundary, cancelled = self.read_root, self.trace_run_id, self.boundary, self.cancelled
         def load():
-            result = read_page(root, identity, boundary, end=anchor[1] if anchor else None,
-                               limit=LOG_WINDOW, cancelled=cancelled, **options)
-            if anchor and not result["rows"] and not cancelled.is_set():
-                result = read_page(root, identity, boundary, start=anchor[1], reverse=False, limit=1, cancelled=cancelled, **options)
-            return result
+            return read_page(root, identity, boundary, limit=LOG_WINDOW, cancelled=cancelled, **options)
         def shown(result):
+            self.display_options = options
             self.model.replace(result["rows"])
             self.images.clear()
             self.older_done = len(result["rows"]) < LOG_WINDOW
             self.report(result)
-            if anchor:
-                self.restore(anchor)
-            else:
-                self.view.scrollToTop()
+            self.view.scrollToTop()
             self.set_loading(False)
             if self.manifest_boundary is None:
                 self.load_manifest_details(boundary)
         self.submit(load, shown, foreground=True)
 
+    def load_filter(self, origin):
+        """两侧独立找首条并逐批填充窗口；浏览时仍可沿游标继续翻页。"""
+        self.filtering = True
+        self.set_loading(True)
+        root, identity, boundary = self.read_root, self.trace_run_id, self.boundary
+        options, cancelled = self.options(), self.cancelled
+        remaining = {True: LOG_WINDOW // 2, False: LOG_WINDOW // 2} if origin else {True: LOG_WINDOW}
+        self.older_done, self.newer_done = False, origin is None
+        published, damaged = False, 0
+        target = restored = None
+
+        def read(limit, done, **segment):
+            self.submit(lambda: read_page(root, identity, boundary, limit=limit, cancelled=cancelled,
+                                          **segment, **options), done, foreground=True)
+
+        def publish(added, older):
+            nonlocal published, target, restored
+            if published:
+                current = self.anchor()
+                if current != restored:
+                    target = current
+                self.model.extend(added, older=older)
+            else:
+                self.display_options = options
+                self.model.replace(added)
+                if target is None:
+                    row = added[0] if older else added[-1]
+                    target = row['offset'], row['end'], 0
+            self.restore(target)
+            restored = self.anchor()
+            published = True
+
+        def scan(older, cursor, limit):
+            def shown(result):
+                nonlocal damaged
+                added = result['rows']
+                damaged += result['damaged']
+                remaining[older] -= len(added)
+                exhausted = len(added) < limit
+                if older:
+                    self.older_done = exhausted
+                else:
+                    self.newer_done = exhausted
+                if exhausted or remaining[older] == 0:
+                    remaining.pop(older)
+                if added:
+                    publish(added, older)
+                if older in remaining:
+                    cursor_next = added[-1]['offset'] if older else added[0]['end']
+                    scan(older, cursor_next, min(SEARCH_BATCH, remaining[older]))
+                if not remaining:
+                    if not published:
+                        self.display_options = options
+                        self.model.replace([])
+                    self.report({'damaged': damaged})
+                    self.filtering = False
+                    self.set_loading(False)
+                    if self.manifest_boundary is None:
+                        self.load_manifest_details(boundary)
+
+            segment = dict(end=cursor) if older else dict(start=cursor, reverse=False)
+            read(limit, shown, **segment)
+
+        def from_origin(result):
+            nonlocal damaged, target
+            damaged += result['damaged']
+            if result['rows']:
+                target = origin
+                publish(result['rows'], True)
+                remaining[True] -= 1
+            scan(True, origin[0], 1)
+            scan(False, origin[1], 1)
+
+        if origin:
+            read(1, from_origin, start=origin[0], end=origin[1], reverse=False)
+        else:
+            scan(True, None, 1)
+
     def report(self, result):
-        self.status.setText(tr("Damaged log records skipped") if result["damaged"] else
-                            ("" if self.model.rows else tr("No matching logs")))
+        messages = []
+        if not self.model.rows:
+            messages.append(tr('No matching logs with the current filters'))
+        if result['damaged']:
+            messages.append(tr('Damaged log records skipped'))
+        self.status.setText(' · '.join(messages))
 
     def scrolled(self, *_):
         if self.loading or not self.model.rows or self.debounce.isActive():
@@ -802,7 +967,7 @@ class RunLogPage(QWidget):
         """双向补读并限制窗口大小，优先保留返回时可见的日志。"""
         self.set_loading(True)
         rows = self.model.rows
-        options = self.options()
+        options = self.display_options.copy()
         options.update(end=rows[-1]["offset"]) if older else options.update(start=rows[0]["end"], reverse=False)
         root, identity, boundary, cancelled = self.read_root, self.trace_run_id, self.boundary, self.cancelled
         def shown(result):
