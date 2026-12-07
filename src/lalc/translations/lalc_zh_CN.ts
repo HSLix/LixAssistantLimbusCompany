@@ -2233,6 +2233,18 @@ Original pixel region: {2}</source>
       <translation>搜索消息和组件名称</translation>
     </message>
     <message>
+      <source>View nearby</source>
+      <translation>查看附近</translation>
+    </message>
+    <message>
+      <source>← Return to search results</source>
+      <translation>← 返回搜索结果</translation>
+    </message>
+    <message>
+      <source>Close return bar</source>
+      <translation>关闭返回栏</translation>
+    </message>
+    <message>
       <source>Images only</source>
       <translation>仅图片</translation>
     </message>

@@ -249,6 +249,99 @@ def test_filter_retains_anchor_and_collapsed_text_is_searchable(log_page):
     assert expanded > collapsed
 
 
+@pytest.mark.parametrize('return_to_results', [True, False])
+def test_view_nearby_uses_clicked_result_and_keeps_one_return_point(log_page, return_to_results):
+    """从真实搜索结果鼠标跳转，覆盖一次返回和原地关闭。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    app, page, _, until = log_page
+    page.search.setText('中文日志 31')
+    until(lambda: not page.debounce.isActive() and not page.loading)
+    anchor = page.anchor()
+    index = page.model.index(5)
+    offset = page.model.rows[index.row()]['offset']
+    assert offset != anchor[0]
+    option = QStyleOptionViewItem()
+    option.initFrom(page.view)
+    option.rect = page.view.visualRect(index)
+    assert page.view.viewport().rect().contains(option.rect.center())
+    levels = page.options()['levels']
+    QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=page.delegate.nearby_rect(option).center().toPoint())
+
+    until(lambda: not page.loading)
+    assert page.search.text() == ''
+    assert page.options()['levels'] == levels
+    assert not page.only_images.isChecked()
+    assert page.return_bar.isVisible()
+    assert page.return_keyword.text() == '“中文日志 31”'
+    assert page.context_offset == offset
+    assert any('中文日志 31' not in row['text'] for row in page.model.rows)
+    target = next(i for i, row in enumerate(page.model.rows) if row['offset'] == offset)
+    center = page.view.visualRect(page.model.index(target)).center().y()
+    assert abs(center - page.view.viewport().rect().center().y()) <= 2
+
+    if return_to_results:
+        page.levels['debug'].setChecked(True)
+        QTest.mouseClick(page.return_bar.layout().itemAt(0).widget(), Qt.MouseButton.LeftButton)
+        until(lambda: not page.loading)
+        assert page.search.text() == '中文日志 31'
+        assert 'debug' in page.display_options['levels']
+        assert page.anchor() == anchor
+        assert page.model.rows[page.view.currentIndex().row()]['offset'] == offset
+        assert page.context_offset is None
+        assert page.nearby_focus == offset
+    else:
+        context_anchor = page.anchor()
+        QTest.mouseClick(page.return_bar.layout().itemAt(2).widget(), Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert page.search.text() == ''
+        assert page.anchor() == context_anchor
+        assert page.context_offset == offset
+
+    assert page.search_return is None
+    assert not page.return_bar.isVisible()
+
+    if return_to_results:
+        QTest.keyClick(page.view, Qt.Key.Key_Return)
+        until(lambda: not page.loading)
+        assert page.context_offset == offset and page.return_bar.isVisible()
+        page.search.setText('新搜索')
+        assert page.search_return is None
+        assert not page.return_bar.isVisible()
+
+
+def test_view_nearby_keeps_images_only_and_log_levels(log_page):
+    from PIL import Image
+
+    _, page, path, until = log_page
+    image = path.parent.parent / 'evidence' / '1' / '1.png'
+    image.parent.mkdir(parents=True)
+    Image.new('RGB', (64, 1)).save(image)
+    with path.open('a', encoding='utf-8') as stream:
+        for level, message, evidence_id in (
+            ('info', 'before', '1/1'), ('info', 'needle', '1/1'), ('info', 'text only', None),
+            ('debug', 'debug image', '1/1'), ('info', 'after', '1/1'),
+        ):
+            stream.write(json.dumps(dict(event='component_log', level=level, message=message,
+                                         evidence_id=evidence_id)) + '\n')
+    page.select_run(page.runs.item(0))
+    until(lambda: page.new_logs.isVisible())
+    page.accept_new()
+    until(lambda: not page.loading)
+    page.only_images.setChecked(True)
+    page.search.setText('needle')
+    until(lambda: not page.debounce.isActive() and not page.loading)
+    assert [row['text'] for row in page.model.rows] == ['needle']
+
+    page.show_nearby(page.model.index(0))
+    until(lambda: not page.loading)
+    assert page.only_images.isChecked()
+    assert [row['text'] for row in page.model.rows] == ['after', 'needle', 'before']
+
+
 def test_search_debounces_cancels_and_publishes_each_direction(log_page, monkeypatch):
     """首条命中不等两侧扫描完成，继续输入后旧批次不能替换可见结果。"""
     import lalc.run_log_gui as gui
@@ -537,9 +630,9 @@ def test_collapsed_paint_matches_first_three_expanded_lines(log_page, text):
     assert toggle and not row['expanded']
     body = QRect(12, 32, 476, ceil(visible_height))
     assert painted().copy(body) == expanded.copy(body)
-    collapsed = painted()
+    collapsed = painted().copy(body)
     page.display_options['keyword'] = 'HIDDEN' if '\n' in text else 'VISIBLE'
-    assert (painted() == collapsed) == ('\n' in text)
+    assert (painted().copy(body) == collapsed) == ('\n' in text)
     page.toggle_details(page.model.index(0))
     assert row['expanded']
     assert painted() != expanded

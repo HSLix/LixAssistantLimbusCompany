@@ -9,11 +9,12 @@ from pathlib import Path
 
 from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPointF, QRunnable, QRectF,
                             QSize, Qt, QThreadPool, QTimer, QSignalBlocker, QEvent, Signal, Slot)
-from PySide6.QtGui import QColor, QImage, QPainter, QTextCharFormat, QTextLayout, QTextOption, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTextCharFormat, QTextLayout, QTextOption, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QListView, QListWidget,
-                               QListWidgetItem, QFileDialog, QMessageBox, QStyledItemDelegate, QVBoxLayout, QWidget)
+                               QListWidgetItem, QFileDialog, QMessageBox, QSizePolicy, QStyle, QStyledItemDelegate,
+                               QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget, SpinBox,
-                            IndeterminateProgressRing, isDarkTheme, qconfig)
+                            IndeterminateProgressRing, isDarkTheme, qconfig, setCustomStyleSheet)
 
 from .work_files import WorkDirectory
 from .appearance import DARK_ACCENT
@@ -174,6 +175,10 @@ class LogDelegate(QStyledItemDelegate):
         _, height, toggle, image_height = self.geometry(row, self.page.view.viewport().width(), option.font)
         return QSize(100, int(52 + height + (26 if toggle else 0) + image_height + (24 if row["image"] else 0)))
 
+    def nearby_rect(self, option):
+        width = option.fontMetrics.horizontalAdvance(tr("View nearby")) + 12
+        return QRectF(option.rect.right() - 117 - width, option.rect.y() + 8, width, 22)
+
     def paint(self, painter, option, index):
         row = self.page.model.rows[index.row()]
         rect = option.rect.adjusted(12, 8, -12, -8)
@@ -182,13 +187,18 @@ class LogDelegate(QStyledItemDelegate):
         background, foreground = log_colors(row["level"])
         link = QColor(DARK_ACCENT if isDarkTheme() else "#006873")
         painter.fillRect(option.rect.adjusted(4, 4, -4, -4), QColor(background))
+        if row["offset"] == self.page.context_offset:
+            painter.setPen(QPen(link, 2))
+            painter.drawRect(option.rect.adjusted(5, 5, -5, -5))
         painter.setPen(QColor(foreground))
         record = row["record"]
         painter.save()
-        painter.setClipRect(QRectF(rect.x(), rect.y(), max(0, rect.width() - 110), 22))
+        keyword = self.page.display_options['keyword']
+        nearby = self.nearby_rect(option) if keyword else None
+        header_end = nearby.left() if nearby is not None else rect.right() - 105
+        painter.setClipRect(QRectF(rect.x(), rect.y(), max(0, header_end - rect.x() - 5), 22))
         prefix = f"{log_time(record.get('recorded_at'))}  [{row['level'].upper()}]  "
         name = str(record.get('logical_name', ''))
-        keyword = self.page.display_options['keyword']
         matches = log_highlights(name, keyword, start=len(prefix))
         if matches:
             header = QTextLayout(prefix + name, option.font)
@@ -202,6 +212,11 @@ class LogDelegate(QStyledItemDelegate):
         painter.setPen(link)
         painter.drawText(QRectF(rect.right() - 105, rect.y(), 105, 22),
                          Qt.AlignmentFlag.AlignRight, tr("Copy details"))
+        if nearby is not None:
+            painter.drawText(nearby, Qt.AlignmentFlag.AlignCenter, tr("View nearby"))
+            if (row["offset"] == self.page.nearby_focus
+                    and option.state & QStyle.StateFlag.State_HasFocus):
+                painter.drawRect(nearby.adjusted(1, 1, -1, -1))
         painter.setPen(QColor(foreground))
         layout, height, toggle, image_height = self.geometry(row, option.rect.width(), option.font)
         painter.save()
@@ -243,6 +258,9 @@ class LogDelegate(QStyledItemDelegate):
         if (option.rect.right() - 117 <= event.position().x() <= option.rect.right() - 12
                 and 8 <= event.position().y() - option.rect.y() < 30):
             self.page.copy_log(index)
+            return True
+        if self.page.display_options['keyword'] and self.nearby_rect(option).contains(event.position()):
+            self.page.show_nearby(index)
             return True
         row = model.rows[index.row()]
         _, height, toggle, _ = self.geometry(row, option.rect.width(), option.font)
@@ -290,6 +308,8 @@ class RunLogPage(QWidget):
         self.loading, self.older_done, self.newer_done = False, False, True
         self.filtering = False
         self.search_origin = None
+        self.search_return = self.context_offset = self.nearby_focus = None
+        self.setting_search = False
         self.pending_boundary = None
         self.manifest_boundary, self.manifest_cancelled = None, Event()
         layout = QVBoxLayout(self)
@@ -350,10 +370,16 @@ class RunLogPage(QWidget):
         self.view.setModel(self.model)
         self.delegate = LogDelegate(self)
         self.view.setItemDelegate(self.delegate)
+        self.view.selectionModel().currentChanged.connect(self.clear_nearby_focus)
+        self.model.modelAboutToBeReset.connect(self.clear_nearby_focus)
         self.view.activated.connect(self.toggle_details)
         self.copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.view)
         self.copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.copy_shortcut.activated.connect(lambda: self.copy_log(self.view.currentIndex()))
+        self.nearby_shortcut = QShortcut(self.view)
+        self.nearby_shortcut.setKeys([QKeySequence('Shift+Return'), QKeySequence('Shift+Enter')])
+        self.nearby_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self.nearby_shortcut.activated.connect(lambda: self.show_nearby(self.view.currentIndex()))
         self.view.verticalScrollBar().valueChanged.connect(self.scrolled)
         detail_card = CardWidget()
         details = QVBoxLayout(detail_card)
@@ -384,6 +410,31 @@ class RunLogPage(QWidget):
         self.run_metadata.setWordWrap(True)
         self.run_metadata.hide()
         self.details_toggle.toggled.connect(self.show_run_details)
+        self.return_bar = QWidget()
+        self.return_bar.setObjectName('log-search-return')
+        self.return_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        setCustomStyleSheet(
+            self.return_bar,
+            '#log-search-return { background: #edf6f4; border-radius: 4px; }',
+            '#log-search-return { background: #273c39; border-radius: 4px; }',
+        )
+        return_layout = QHBoxLayout(self.return_bar)
+        return_layout.setContentsMargins(5, 3, 5, 3)
+        return_button = PushButton(tr('← Return to search results'))
+        return_button.clicked.connect(self.return_to_search)
+        return_layout.addWidget(return_button)
+        self.return_keyword = BodyLabel()
+        self.return_keyword.setTextFormat(Qt.TextFormat.PlainText)
+        self.return_keyword.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        return_layout.addWidget(self.return_keyword, 1)
+        close_return = PushButton('×')
+        close_return.setFixedWidth(32)
+        close_return.setToolTip(tr('Close return bar'))
+        close_return.setAccessibleName(tr('Close return bar'))
+        close_return.clicked.connect(self.dismiss_search_return)
+        return_layout.addWidget(close_return)
+        self.return_bar.hide()
+        details.addWidget(self.return_bar)
         details.addWidget(self.run_metadata)
         details.addWidget(self.view, 1)
         feedback = QHBoxLayout()
@@ -461,6 +512,7 @@ class RunLogPage(QWidget):
         self.filtering = False
         self.set_loading(False)
         self.pending_images.clear()
+        self.clear_nearby_focus()
 
     def copy_log(self, index):
         """复制单条日志的完整文字，折叠和图片解码状态不影响正文。"""
@@ -533,6 +585,7 @@ class RunLogPage(QWidget):
                 self.manifest_cancelled.set()
                 self.manifest_boundary = self.pending_boundary = None
                 self.new_logs.hide()
+                self.clear_nearby()
                 self.model.replace([])
                 self.run_id = self.trace_run_id = self.selected_key = self.boundary = None
                 self.run_title.clear()
@@ -554,6 +607,12 @@ class RunLogPage(QWidget):
         """滚动条无法继续移动时，也能用滚轮和键盘请求相邻记录。"""
         view = getattr(self, 'view', None)
         if view is not None and (watched is view or watched is view.viewport()):
+            if event.type() == QEvent.Type.MouseButtonPress:
+                self.clear_nearby_focus()
+            elif (self.nearby_focus is not None and event.type() == QEvent.Type.KeyPress
+                  and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+                self.show_nearby(view.currentIndex())
+                return True
             if not self.loading and self.model.rows and not self.debounce.isActive():
                 if event.type() == QEvent.Type.Wheel:
                     delta = event.angleDelta().y() or event.pixelDelta().y()
@@ -717,6 +776,7 @@ class RunLogPage(QWidget):
         restart_filter = self.filtering and not changed
         if changed:
             self.search_origin = None
+            self.clear_nearby()
         self.invalidate()
         old = self.boundary if not changed else None
         if changed:
@@ -737,6 +797,8 @@ class RunLogPage(QWidget):
             return boundary, "new" if result["rows"] else "same"
         def checked(value):
             boundary, change = value
+            if change == "reset":
+                self.clear_nearby()
             if change == "reset" or (not self.model.rows and not self.older_done):
                 self.boundary = boundary
                 self.pending_boundary = None
@@ -803,10 +865,61 @@ class RunLogPage(QWidget):
                     keyword=self.search.text(), images=self.only_images.isChecked(), translate=tr)
 
     def keyword_changed(self, *_):
+        if self.setting_search:
+            return
+        self.clear_nearby()
         self.debounce.start(1000)
         if self.run_id is not None and self.boundary:
             self.invalidate()
             self.status.clear()
+
+    def show_nearby(self, index):
+        """以实际点击的条目读取前后日志，同时保留一个搜索返回点。"""
+        keyword = self.display_options['keyword']
+        if not index.isValid() or not self.boundary or not keyword or self.options() != self.display_options:
+            return
+        row = self.model.rows[index.row()]
+        self.search_return = keyword, self.anchor(), row['offset']
+        self.context_offset = row['offset']
+        self.return_keyword.setText(f'“{keyword}”')
+        self.return_keyword.setToolTip(self.return_keyword.text())
+        self.return_bar.show()
+        self.change_search_at('', (row['offset'], row['end'], 0), center=True)
+
+    def return_to_search(self):
+        """恢复搜索词和阅读位置，使用返回时的其他筛选条件。"""
+        if self.search_return is None:
+            return
+        keyword, anchor, offset = self.search_return
+        self.clear_nearby()
+        self.view.setFocus()
+        self.change_search_at(keyword, anchor, focus_offset=offset)
+
+    def dismiss_search_return(self):
+        self.search_return = None
+        self.return_bar.hide()
+
+    def clear_nearby_focus(self, *_):
+        if self.nearby_focus is not None:
+            self.nearby_focus = None
+            self.view.viewport().update()
+
+    def clear_nearby(self):
+        self.dismiss_search_return()
+        self.context_offset = None
+        self.view.viewport().update()
+
+    def change_search_at(self, keyword, origin, **position):
+        """显式导航绕过输入防抖，避免按旧视口重新发起筛选。"""
+        self.debounce.stop()
+        self.setting_search = True
+        try:
+            self.search.setText(keyword)
+        finally:
+            self.setting_search = False
+        self.search_origin = origin
+        self.invalidate()
+        self.load_filter(origin, **position)
 
     def filter_changed(self, *_):
         if self.run_id is not None and self.boundary and not self.debounce.isActive():
@@ -829,7 +942,7 @@ class RunLogPage(QWidget):
         row = self.model.rows[index.row()]
         return row["offset"], row["end"], self.view.visualRect(index).top()
 
-    def restore(self, anchor):
+    def restore(self, anchor, *, center=False):
         """同步排版并恢复阅读位置；程序定位不触发相邻页读取。"""
         if anchor is None:
             return
@@ -839,8 +952,13 @@ class RunLogPage(QWidget):
                 return
             i = min(range(len(self.model.rows)), key=lambda n: abs(self.model.rows[n]["offset"] - anchor[0]))
             index = self.model.index(i)
-            self.view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtTop)
             bar = self.view.verticalScrollBar()
+            if center:
+                row_center = self.view.visualRect(index).center().y()
+                viewport_center = self.view.viewport().rect().center().y()
+                bar.setValue(bar.value() + row_center - viewport_center)
+                return
+            self.view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtTop)
             # 收起跨越屏幕的长项时，旧偏移可能超过新高度，至少保留该项的一部分。
             offset = max(anchor[2], 40 - self.view.visualRect(index).height())
             bar.setValue(bar.value() - min(0, offset))
@@ -868,7 +986,7 @@ class RunLogPage(QWidget):
                 self.load_manifest_details(boundary)
         self.submit(load, shown, foreground=True)
 
-    def load_filter(self, origin):
+    def load_filter(self, origin, *, center=False, focus_offset=None):
         """两侧独立找首条并逐批填充窗口；浏览时仍可沿游标继续翻页。"""
         self.filtering = True
         self.set_loading(True)
@@ -884,11 +1002,12 @@ class RunLogPage(QWidget):
                                           **segment, **options), done, foreground=True)
 
         def publish(added, older):
-            nonlocal published, target, restored
+            nonlocal published, target, restored, center
             if published:
                 current = self.anchor()
                 if current != restored:
                     target = current
+                    center = False
                 self.model.extend(added, older=older)
             else:
                 self.display_options = options
@@ -896,7 +1015,7 @@ class RunLogPage(QWidget):
                 if target is None:
                     row = added[0] if older else added[-1]
                     target = row['offset'], row['end'], 0
-            self.restore(target)
+            self.restore(target, center=center)
             restored = self.anchor()
             published = True
 
@@ -922,6 +1041,15 @@ class RunLogPage(QWidget):
                     if not published:
                         self.display_options = options
                         self.model.replace([])
+                    if focus_offset is not None and self.view.hasFocus() and self.anchor() == restored:
+                        for i, row in enumerate(self.model.rows):
+                            if row['offset'] == focus_offset:
+                                with QSignalBlocker(self.view.verticalScrollBar()):
+                                    self.view.setCurrentIndex(self.model.index(i))
+                                    self.restore(restored)
+                                self.nearby_focus = focus_offset
+                                self.view.viewport().update()
+                                break
                     self.report({'damaged': damaged})
                     self.filtering = False
                     self.set_loading(False)
