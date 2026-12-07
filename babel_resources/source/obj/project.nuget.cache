@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "dgSpecHash": "ZR3j4XrQ7WA=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\l0123\\Documents\\Project\\LixAssistantLimbusCompany\\babel_resources\\source\\LALC.BabelHelper.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\l0123\\.nuget\\packages\\microsoft.netcore.app.runtime.win-x64\\10.0.15\\microsoft.netcore.app.runtime.win-x64.10.0.15.nupkg.sha512",
+    "C:\\Users\\l0123\\.nuget\\packages\\microsoft.windowsdesktop.app.runtime.win-x64\\10.0.15\\microsoft.windowsdesktop.app.runtime.win-x64.10.0.15.nupkg.sha512",
+    "C:\\Users\\l0123\\.nuget\\packages\\microsoft.aspnetcore.app.runtime.win-x64\\10.0.15\\microsoft.aspnetcore.app.runtime.win-x64.10.0.15.nupkg.sha512"
+  ],
+  "logs": []
+}

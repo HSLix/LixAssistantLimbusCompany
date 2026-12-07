@@ -368,7 +368,13 @@
         "mirror/gift/rupture/gift_44065d1808291ffbd319": "default",
         "mirror/gift/burn/gift_7bb814e657fe746e523e": "default",
         "mirror/gift/rupture/gift_06269e9db39442f375f9": "default",
-        "mirror/gift/bleed/gift_309f1e93296cbc7f2c4f": "default"
+        "mirror/gift/bleed/gift_309f1e93296cbc7f2c4f": "default",
+        "mirror/gift/poise/gift_e7de6a16d8a5907cd08d": "default",
+        "mirror/gift/poise/gift_edfa8c0d08f080b984af": "default",
+        "mirror/gift/poise/gift_3baf4cf7c7ac96f0a90d": "default",
+        "mirror/gift/keywordless/gift_adda5fd349d9015b16a8": "default",
+        "mirror/gift/tremor/gift_473ac63170a6e075c6d9": "default",
+        "mirror/gift/keywordless/gift_73e8d5c42a0d75a6cfbf": "default"
       }
     },
     "star_levels": {
@@ -688,7 +694,11 @@
         "mirror/theme_pack/由子弹画下的句点": "default",
         "mirror/theme_pack/经验记忆": "avoid",
         "mirror/theme_pack/重新开园的拉_曼却领": "default",
-        "mirror/theme_pack/魅惑_彷徨_猜疑": "default"
+        "mirror/theme_pack/魅惑_彷徨_猜疑": "default",
+        "mirror/theme_pack/storefront_campout": "avoid",
+        "mirror/theme_pack/an_anarchy_of_colors": "avoid",
+        "mirror/theme_pack/line_4_-_section_3": "default",
+        "mirror/theme_pack/twining_threads": "avoid"
       },
       "bindings": {
         "mirror/theme_pack/20区的奇迹": "1103",
@@ -883,7 +893,11 @@
         "mirror/theme_pack/由子弹画下的句点": "1114",
         "mirror/theme_pack/经验记忆": "1128",
         "mirror/theme_pack/重新开园的拉_曼却领": "1019",
-        "mirror/theme_pack/魅惑_彷徨_猜疑": "1024"
+        "mirror/theme_pack/魅惑_彷徨_猜疑": "1024",
+        "mirror/theme_pack/storefront_campout": "1028",
+        "mirror/theme_pack/an_anarchy_of_colors": "1029",
+        "mirror/theme_pack/line_4_-_section_3": "1111",
+        "mirror/theme_pack/twining_threads": "1126"
       },
       "auto_update": true
     }
