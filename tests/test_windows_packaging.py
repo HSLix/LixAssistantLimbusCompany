@@ -31,6 +31,17 @@ def test_prepare_snapshot_omits_network_page_when_absent_from_data_directory(pre
         assert ("pages", build.PAGE_FILENAME) not in {(obj["kind"], obj["id"]) for obj in objects}
 
 
+def test_workflow_snapshot_paths_are_independent_of_manifest_id(prepared_resources):
+    archive, _ = prepared_resources
+    workflow = archive.with_suffix("") / "workflow"
+    with zipfile.ZipFile(archive) as package:
+        objects = json.loads(package.read("sharing.json"))["objects"]
+        number, obj = next((number, obj) for number, obj in enumerate(objects) if obj["kind"] == "workflow")
+        assert {path.relative_to(workflow).as_posix() for path in workflow.rglob("*") if path.is_file()} == set(obj["files"])
+        for name in obj["files"]:
+            assert (workflow / name).read_bytes() == package.read(f"objects/{number}/{name}")
+
+
 @pytest.fixture
 def prepared_resources(tmp_path, monkeypatch, source):
     monkeypatch.setattr("lalc.file_content.available_memory", lambda: 8 * 1024**3)

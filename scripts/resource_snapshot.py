@@ -17,7 +17,9 @@ SNAPSHOT = "default-resources"
 
 
 def object_path(obj):
-    """对象目录由类别和身份确定，不受分享包编号变化影响。"""
+    """唯一的 Workflow 使用固定目录，其余对象按类别和身份定位。"""
+    if obj["kind"] == "workflow":
+        return Path("workflow")
     identity = sha256(obj["id"].encode("utf-8")).hexdigest()
     return Path(obj["kind"]) / identity
 
@@ -74,6 +76,8 @@ def assemble_snapshot(snapshot, archive):
     version = index["version"]
     parse_resource_version(version)
     entries = index["objects"]
+    if sum(isinstance(obj, dict) and obj.get("kind") == "workflow" for obj in entries) != 1:
+        raise ValueError("默认资源快照需要一个 Workflow。")
     expected = {"snapshot.json"}
     with WorkDirectory(dir=archive.parent, prefix=".resource-assemble-") as work:
         pending = Path(work) / archive.name

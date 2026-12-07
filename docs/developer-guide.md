@@ -18,6 +18,8 @@
 
 在存有正式资源的 Windows 机器上运行仓库根目录的 `prepare_resource_snapshot.cmd`。脚本从 `%LOCALAPPDATA%\LALC` 导出并校验完整资源，然后更新 `packaging/default-resources/` 快照。目录包含资源文件与记录导出时间、对象和文件摘要的 `snapshot.json`。把整个目录的新增、修改和删除一起提交并推送。每次准备会替换完整快照，目录中的手工修改不会保留；导出失败时保留旧快照。
 
+快照中的 Workflow Manifest 位于 `workflow/manifests/`，组件位于固定的 `workflow/components/`。发布新 Manifest 时，共用的组件继续使用原路径。
+
 首次使用新流程时，运行该命令生成快照并提交；旧版 ZIP 不会自动迁移。快照缺失时构建仅发出醒目警告并生成纯框架包，快照存在但不完整、内容不符或无效时构建停止。
 
 默认包包括最新已发布 Workflow、Assets、已安装扩展页面和 Skills，以及镜牢已保存的饰品配置、星光强化和主题包配置。缺少的内置 Skill 使用程序随附版本。已有用户可在导入预览中分别勾选这三组，导入会保留该页面的其他字段。Agent 对话历史和其他页面配置留在本机。
