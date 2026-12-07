@@ -599,16 +599,21 @@ class RemoteWorkbench:
         finally:
             request.close()
 
+    def validate_and_publish(self, summary: str, *, tools, op):
+        """用非空 summary 覆盖 Candidate 发布说明，再校验并发布；不改变 Default。"""
+        tools.write_publish_summary(summary)
+        result = self.host.manager.publish(self.host.candidate / "manifest.json", manifest_id=op["manifest_id"])
+        if result.ok:
+            self._record_publish(op["manifest_id"], op["workspace"])
+        value = {"ok": result.ok, "manifest_id": result.loaded.manifest_id if result.ok else None,
+                 "errors": [e.as_dict() for e in result.errors]}
+        return {**RepairTools.text(value), "isError": not result.ok}
+
     def _execute(self, name, arguments, tools, op):
         if name in {"read", "edit", "list_skills"}:
             return getattr(self, name)(**arguments)
         if name == "validate_and_publish":
-            result = self.host.manager.publish(self.host.candidate / "manifest.json", manifest_id=op["manifest_id"])
-            if result.ok:
-                self._record_publish(op["manifest_id"], op["workspace"])
-            value = {"ok": result.ok, "manifest_id": result.loaded.manifest_id if result.ok else None,
-                     "errors": [e.as_dict() for e in result.errors]}
-            return {**RepairTools.text(value), "isError": not result.ok}
+            return self.validate_and_publish(arguments.get("summary"), tools=tools, op=op)
         if name == "replace_candidate":
             return self.replace_candidate(**arguments, tools=tools, op=op)
         if name == "trial_run":

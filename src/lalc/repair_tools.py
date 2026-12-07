@@ -415,17 +415,21 @@ class RepairTools:
         """创建普通 Component 并登记；角色由实际源码决定。"""
         return self.add_source("components", filename, logical_name, source)
 
+    def write_publish_summary(self, summary):
+        """校验发布说明，并在发布前覆盖草稿中的旧说明。"""
+        if not isinstance(summary, str) or not summary.strip():
+            raise ValueError('发布必须提供非空 summary；用户明确要求不写附加信息时传入字符串 "None"。')
+        from .runtime import atomic_write_json
+        path = self.host.candidate / "manifest.json"
+        value, errors = self.host.manager._read_json(path)
+        if not errors and isinstance(value, dict):
+            value["AdditionalMessage"] = summary.strip()
+            atomic_write_json(path, value)
+
     def publish(self, summary=None):
         """在当前 Agent 活动中完整校验并保存不可变版本，不改变 Default。"""
         if self.require_publish_summary or self.run_state is not None:
-            if not isinstance(summary, str) or not summary.strip():
-                raise ValueError('发布必须提供非空 summary；用户明确要求不写附加信息时传入字符串 "None"。')
-            from .runtime import atomic_write_json
-            path = self.host.candidate / "manifest.json"
-            value, errors = self.host.manager._read_json(path)
-            if not errors and isinstance(value, dict):
-                value["AdditionalMessage"] = summary.strip()
-                atomic_write_json(path, value)
+            self.write_publish_summary(summary)
         result = self.host.manager.publish(self.host.candidate / "manifest.json")
         if not result.ok:
             return {**self.text({"ok": False, "errors": [error.as_dict() for error in result.errors]}),

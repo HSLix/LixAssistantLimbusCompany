@@ -87,6 +87,9 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "replace_candidate")
     assert set(schema["required"]) == {"manifest_id", "reason", "control_token", "operation_id"}
     assert "tools" not in schema["properties"] and "op" not in schema["properties"]
+    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "validate_and_publish")
+    assert set(schema["required"]) == set(schema["properties"]) == {"summary", "control_token", "operation_id"}
+    assert schema["properties"]["summary"]["type"] == "string"
 
 
 @pytest.mark.parametrize("name", ["list_manifests", "read_manifest", "add_component"])
@@ -214,7 +217,7 @@ def test_manifest_switch_requires_fresh_approval_and_resets_candidate(remote):
 
     token = acquired(remote)
     source = remote.check()["source_manifest_id"]
-    published = perform(remote, token, "validate_and_publish", {})["result"]["details"]["manifest_id"]
+    published = perform(remote, token, "validate_and_publish", {"summary": "用于切换的版本"})["result"]["details"]["manifest_id"]
     draft = remote.host.candidate / "steps.total.py"
     original = draft.read_text()
     draft.write_text(original + "\n# unpublished\n")
@@ -299,10 +302,30 @@ def test_read_edit_boundaries_and_atomic_error(remote, tmp_path):
         remote.invoke("read", {"path": "link.txt"}, token)
 
 
+def test_publish_requires_and_replaces_summary(remote):
+    token = acquired(remote)
+    path = remote.host.candidate / "manifest.json"
+    candidate = json.loads(path.read_text(encoding="utf-8"))
+    candidate["AdditionalMessage"] = "旧版本说明"
+    path.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
+    before = remote.host.manager.list_manifests()
+
+    for arguments in ({}, {"summary": " \t "}, {"summary": None}):
+        failed = perform(remote, token, "validate_and_publish", arguments)
+        assert failed["status"] == "failed" and "summary" in failed["error"]
+    assert remote.host.manager.list_manifests() == before
+    assert json.loads(path.read_text(encoding="utf-8")) == candidate
+
+    saved = perform(remote, token, "validate_and_publish", {"summary": " 评测案例 C01 "})
+    manifest_id = saved["result"]["details"]["manifest_id"]
+    assert remote.host.manager.load(manifest_id).loaded.manifest["AdditionalMessage"] == "评测案例 C01"
+    assert json.loads(path.read_text(encoding="utf-8"))["AdditionalMessage"] == "评测案例 C01"
+
+
 def test_publish_and_trial_are_deduplicated_and_queryable(remote):
     token = acquired(remote)
     identity = str(uuid.uuid4())
-    args = {}
+    args = {"summary": "测试发布和试运行"}
     remote.invoke("validate_and_publish", args, token, identity)
     published = wait_operation(remote, identity)
     manifest_id = published["result"]["details"]["manifest_id"]
@@ -381,7 +404,7 @@ def test_restart_recovers_publish_evidence_without_replay(remote):
     from lalc.runtime import atomic_write_json
 
     token = acquired(remote)
-    op = perform(remote, token, "validate_and_publish", {})
+    op = perform(remote, token, "validate_and_publish", {"summary": "测试中断恢复"})
     workspace = remote.check()
     workspace["last_published_manifest_id"] = None  # 模拟发布落盘后、工作台编号更新前中断。
     atomic_write_json(remote.path / "workspace.json", workspace)

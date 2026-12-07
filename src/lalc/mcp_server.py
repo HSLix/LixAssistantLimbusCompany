@@ -90,7 +90,7 @@ def tool_catalog():
     special = {
         "read": RemoteWorkbench.read, "edit": RemoteWorkbench.edit, "list_skills": RemoteWorkbench.list_skills,
         "replace_candidate": RemoteWorkbench.replace_candidate,
-        "validate_and_publish": RepairTools.publish,
+        "validate_and_publish": RemoteWorkbench.validate_and_publish,
         "page_list": PageDrafts.list, "page_read": PageDrafts.read, "page_create": PageDrafts.create,
         "page_update": RepairTools.page_update,
         "knowledge_list": KnowledgeLibrary.list, "knowledge_read": KnowledgeLibrary.read,
@@ -108,7 +108,8 @@ def tool_catalog():
         properties, required = {}, []
         if function:
             for parameter in inspect.signature(function).parameters.values():
-                if (parameter.name == "self" or name == "replace_candidate" and parameter.name in {"tools", "op"}
+                if (parameter.name == "self"
+                        or name in {"replace_candidate", "validate_and_publish"} and parameter.name in {"tools", "op"}
                         or parameter.kind in {parameter.VAR_KEYWORD, parameter.VAR_POSITIONAL}):
                     continue
                 properties[parameter.name] = parameter_schema(parameter.name, parameter.default, name, parameter.annotation)
