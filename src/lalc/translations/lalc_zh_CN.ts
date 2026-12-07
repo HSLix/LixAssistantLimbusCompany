@@ -2445,7 +2445,7 @@ Original pixel region: {2}</source>
     <message><source>Image unavailable: {0}</source><translation>图片不可用：{0}</translation></message>
 <message><source>Skills</source><translation>Skills</translation></message>
 <message><source>Choose Replace all conflicts or Skip all conflicts for Assets / Skills.</source><translation>请为冲突的 识别素材／Skill 选择全部覆盖或全部跳过。</translation></message>
-<message><source>Allow querying published Manifests</source><translation>允许查询已发布 Manifest</translation></message>
+<message><source>Allow querying published Manifests and restoring the Candidate</source><translation>允许查询已发布 Manifest 和恢复 Candidate 草稿</translation></message>
 <message><source>Allow searching Agent history</source><translation>允许检索历史 Agent 记录</translation></message>
 <message><source>Allow viewing logs from other runs</source><translation>允许查看其他 Run 的日志</translation></message>
 <message><source>Automatically use the repaired version after normal completion</source><translation>运行成功后自动使用修复版本</translation></message>

@@ -877,7 +877,7 @@ class SettingsPage(QWidget):
         self.revision = 0
         layout = QVBoxLayout(self)
         self.global_controls = {}
-        option_labels = ({"manifest_reference_enabled": tr('Allow querying published Manifests'),
+        option_labels = ({"manifest_reference_enabled": tr('Allow querying published Manifests and restoring the Candidate'),
                           "history_enabled": tr('Allow searching Agent history'),
                           "other_run_logs_enabled": tr('Allow viewing logs from other runs'),
                           "knowledge_enabled": tr('Allow querying external knowledge')} if side == "developer" else {

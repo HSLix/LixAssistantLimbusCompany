@@ -92,6 +92,24 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     assert schema["properties"]["summary"]["type"] == "string"
 
 
+def test_restore_candidate_uses_remote_baseline_without_approval(remote):
+    from lalc.developer import candidate_files
+    from lalc.mcp_server import tool_catalog
+
+    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "restore_candidate")
+    assert set(schema["required"]) == set(schema["properties"]) == {"control_token", "operation_id"}
+    token = acquired(remote)
+    candidate = remote.host.candidate
+    baseline = candidate_files(candidate)
+    workspace = remote.check()
+    (candidate / "extra.py").write_text("# unpublished", encoding="utf-8")
+    result = perform(remote, token, "restore_candidate", {})
+    assert result["status"] == "finished"
+    assert result["result"]["details"]["changed"]
+    assert remote.check() == workspace
+    assert candidate_files(candidate) == baseline
+
+
 @pytest.mark.parametrize("name", ["list_manifests", "read_manifest", "add_component"])
 def test_tool_results_expand_log_references_before_mcp_transport(remote, monkeypatch, name):
     """长文本、图片及字面标记经真实工具日志存储后仍完整返回，覆盖立即与异步路径。"""
@@ -530,7 +548,7 @@ def test_existing_privacy_switches_are_enforced_at_acquisition(remote, monkeypat
     monkeypatch.setattr(agent_settings, "settings_document", lambda root: {
         **original(root), "history_enabled": False, "knowledge_enabled": False, "manifest_reference_enabled": False})
     token = acquired(remote)
-    for name in ("list_game_versions", "knowledge_list", "list_manifests", "search_manifest_source"):
+    for name in ("list_game_versions", "knowledge_list", "list_manifests", "search_manifest_source", "restore_candidate"):
         with pytest.raises(ValueError, match="关闭"):
             remote.invoke(name, {}, token)
     assert remote.invoke("read", {"path": "manifest.json"}, token)

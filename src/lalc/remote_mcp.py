@@ -25,7 +25,7 @@ from .runtime import atomic_write_json, staging_directory
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
-    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "replace_candidate",
+    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
     "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid", "knowledge_git",

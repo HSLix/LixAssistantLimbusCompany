@@ -14,6 +14,62 @@ from lalc.runtime import UserInterruption
 from test_agent_repair import host_for
 
 
+@pytest.mark.parametrize(("mode", "entry", "blank"), [
+    ("Construct", "gui", True), ("Repair", "gui", False),
+    ("Repair", "cli", False), ("Repair", "runtime", False),
+])
+def test_restore_candidate_uses_opening_snapshot(tmp_path, mode, entry, blank):
+    from lalc.agent_log import read_json
+    from lalc.agent_policy import allowed_tools
+    from lalc.developer import candidate_files
+    from lalc.developer_session import DeveloperSession
+
+    host, saved = host_for(tmp_path)
+    session = DeveloperSession.create(host.service, None if blank else saved.manifest_id, mode=mode, entry=entry)
+    tools = session.conversation().tools
+    candidate = session.host.candidate
+    opening = candidate_files(candidate)
+    assert not blank or opening.keys() == {"manifest.json", "plan.py"}
+    manifests = host.manager.list_manifests()
+    (candidate / "manifest.json").write_text("invalid draft", encoding="utf-8")
+    missing = next(name for name in opening if name.endswith(".py"))
+    (candidate / missing).unlink()
+    (candidate / "added.py").write_text("# new draft", encoding="utf-8")
+    dirty = candidate_files(candidate)
+
+    apis = frozenset(allowed_tools(mode, entry, manifest_reference_enabled=False))
+    tools.allowed = apis
+    assert {"read_manifest", "restore_candidate"}.isdisjoint(apis)
+    assert read_json(tools.call("restore_candidate", {}))["isError"]
+    assert candidate_files(candidate) == dirty
+
+    tools.allowed = frozenset(allowed_tools(mode, entry))
+    result = read_json(tools.call("restore_candidate", {}))
+    assert result["details"] == {"restored": True, "changed": True, "files": sorted(opening)}
+    assert candidate_files(candidate) == opening
+    assert missing in tools.created_files and "added.py" in tools.deleted_files
+    assert not read_json(tools.call("restore_candidate", {}))["details"]["changed"]
+    assert host.manager.list_manifests() == manifests
+
+
+def test_restore_candidate_keeps_old_draft_if_commit_and_rollback_fail(tmp_path, monkeypatch):
+    host, _ = host_for(tmp_path)
+    candidate = host.candidate
+    (candidate / "extra.py").write_text("# keep this draft", encoding="utf-8")
+    replace = type(candidate).replace
+
+    def fail_restore(path, target):
+        if target == candidate:
+            raise OSError("replace failed")
+        return replace(path, target)
+
+    monkeypatch.setattr(type(candidate), "replace", fail_restore)
+    with host.candidate_lock(), pytest.raises(OSError, match="旧 Candidate 保留于"):
+        host.restore_candidate(lambda: None)
+    retained, = candidate.parent.glob(".lalc-restore-*-previous")
+    assert (retained / "extra.py").read_text(encoding="utf-8") == "# keep this draft"
+
+
 def test_publish_trial_uses_saved_version_and_retained_logs(tmp_path, monkeypatch):
     host, original = host_for(tmp_path)
     monkeypatch.setattr(host.service, "_start_session", lambda: None)

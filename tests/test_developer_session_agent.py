@@ -581,6 +581,24 @@ def test_gui_references_are_shared_readonly_tools_and_survive_cli_resume(convers
     assert 'references inspected' in json.dumps(state['calls'][-1])
 
 
+def test_pi_can_edit_a_missing_baseline_file_after_restore(conversation):
+    chat, options, state = conversation
+    source = chat.host.manager.default_manifest_id()
+    session = DeveloperSession.create(chat.host.service, source, mode='Repair', entry='gui')
+    chat = session.conversation()
+    candidate = session.host.candidate
+    step = candidate / 'steps.total.py'
+    step.unlink()
+    (candidate / 'old_draft.py').write_text('# unpublished', encoding='utf-8')
+    script(state, [tool('restore_candidate', {}),
+                   tool('edit', {'path': 'steps.total.py', 'oldText': 'if value > 0', 'newText': 'if value >= 0'}),
+                   answer('restored and edited')])
+    result = asyncio.run(chat.run('restore and continue editing', options))
+    assert result['status'] == 'completed', result
+    assert 'if value >= 0' in step.read_text(encoding='utf-8')
+    assert not (candidate / 'old_draft.py').exists()
+
+
 def test_blank_construct_adds_task_publishes_and_trials_plan(conversation, monkeypatch):
     chat, options, state = conversation
     session = DeveloperSession.create(chat.host.service, None, mode='Construct', entry='gui')

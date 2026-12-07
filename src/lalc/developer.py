@@ -194,6 +194,44 @@ class DeveloperHost:
         metadata = json.loads(self.metadata.read_text(encoding="utf-8"))
         return {name: base64.b64decode(content) for name, content in metadata["files"].items()}
 
+    def restore_candidate(self, checkpoint):
+        """在调用方持有 Candidate 锁时还原开局快照；回滚失败保留旧草稿。"""
+        from .page_packages import _relative
+
+        before = candidate_files(self.candidate)
+        if self.metadata.is_symlink():
+            raise ValueError("Candidate 基线不能是符号链接。")
+        metadata = json.loads(self.metadata.read_text(encoding="utf-8"))
+        if self.session and self.session.check()["source_manifest_id"] != metadata["manifest_id"]:
+            raise ValueError("Candidate 来源与固定基线不一致。")
+        baseline = {name: base64.b64decode(content, validate=True) for name, content in metadata["files"].items()}
+        if "manifest.json" not in baseline:
+            raise ValueError("Candidate 基线缺少 manifest.json。")
+        for name in baseline:
+            _relative(name)
+        checkpoint()
+        if before != baseline:
+            with staging_directory(self.candidate.parent, prefix=".lalc-restore-") as prepared:
+                for name, content in baseline.items():
+                    path = prepared / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("xb") as stream:
+                        stream.write(content)
+                checkpoint()
+                # 旧副本在自动清理范围之外，回滚失败时仍可找回。
+                backup = prepared.with_name(prepared.name + "-previous")
+                self.candidate.replace(backup)
+                try:
+                    prepared.replace(self.candidate)
+                except BaseException:
+                    try:
+                        backup.replace(self.candidate)
+                    except OSError as error:
+                        raise OSError(f"恢复失败，旧 Candidate 保留于 {backup}") from error
+                    raise
+                shutil.rmtree(backup, ignore_errors=True)
+        return before, baseline
+
     def diff(self) -> str:
         with self.candidate_activity("Candidate Diff"):
             return file_diff(self.baseline(), candidate_files(self.candidate))

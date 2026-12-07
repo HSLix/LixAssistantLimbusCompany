@@ -84,6 +84,7 @@ class RepairTools:
                        "list_manifests": self.list_manifests, "read_manifest": self.read_manifest,
                        "read_manifest_source": self.read_manifest_source,
                        "search_manifest_source": self.search_manifest_source,
+                       "restore_candidate": self.restore_candidate,
                        "knowledge_list": self.knowledge_list, "knowledge_read": self.knowledge_read,
                        "knowledge_search_literal": self.knowledge_search_literal,
                        "knowledge_search_hybrid": self.knowledge_search_hybrid, "knowledge_git": self.knowledge_git,
@@ -365,6 +366,15 @@ class RepairTools:
 
     def read_manifest(self, manifest_id, offset=0, limit=50):
         return self.text(ManifestReference(self.host.manager).structure(manifest_id, offset, limit))
+
+    def restore_candidate(self):
+        """覆盖当前 Candidate 的未发布修改，恢复开局快照；空白开局恢复初始模板。"""
+        if self.host is None:
+            raise ValueError("没有可恢复的 Candidate。")
+        before, baseline = self.host.restore_candidate(self.checkpoint)
+        self.created_files.update(baseline.keys() - before.keys())
+        self.deleted_files.update(before.keys() - baseline.keys())
+        return self.text({"restored": True, "changed": before != baseline, "files": sorted(baseline)})
 
     def read_manifest_source(self, manifest_id, section, logical_name, offset=0, limit=100):
         """按逻辑名分页读取指定 Manifest 的已校验源码。可先用 search_manifest_source 定位命中行。"""
