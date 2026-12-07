@@ -2233,6 +2233,22 @@ Original pixel region: {2}</source>
       <translation>搜索消息和组件名称</translation>
     </message>
     <message>
+      <source>Startup workflow version filter</source>
+      <translation>启动工作流版本筛选</translation>
+    </message>
+    <message>
+      <source>Startup version · {0}</source>
+      <translation>启动版本 · {0}</translation>
+    </message>
+    <message>
+      <source>Search version ID or release notes</source>
+      <translation>搜索版本 ID 或发布说明</translation>
+    </message>
+    <message>
+      <source>No run logs for this startup version</source>
+      <translation>没有与此启动版本匹配的运行日志</translation>
+    </message>
+    <message>
       <source>View nearby</source>
       <translation>查看附近</translation>
     </message>

@@ -189,7 +189,7 @@ class ManifestSourceBox(ComboBox):
                 tooltip = '<br>'.join(escape(line) for line in notes.splitlines())
                 item.setToolTip(f'<qt>{tooltip}<br>{escape(text)}</qt>')
             else:
-                item.setToolTip(text)
+                item.setToolTip(f'<qt>{escape(text)}</qt>')
             self.results.addItem(item)
         count = self.results.count()
         self.empty.setVisible(count == 0)

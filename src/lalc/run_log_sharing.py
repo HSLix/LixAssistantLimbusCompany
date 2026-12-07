@@ -100,20 +100,35 @@ def imported_logs(root, *, keys=None, assign_missing=True, check=lambda: None):
                  original_run_id=data['run_id'], imported=True) for folder, data in entries.items()]
 
 
-def start_time(root, run_id):
-    """使用首条有效事件时间；缺失时不伪造运行时间。"""
+def _run_start(root, run_id):
+    """从开头读取启动版本与首个有效事件时间，兼容没有启动事件的片段。"""
+    base_manifest_id = None
+    first_record = True
     with trace_path(root, run_id).open('rb') as stream:
         for raw in stream:
             checkpoint()
             require_memory(len(raw) * 12)
+            if not raw.strip():
+                continue
             try:
-                value = json.loads(raw).get('recorded_at')
+                record = json.loads(raw)
+                if first_record and raw.endswith(b'\n') and record.get('event') == 'run_started':
+                    identity = record.get('base_manifest_id')
+                    if isinstance(identity, str) and identity:
+                        base_manifest_id = identity
+                value = record.get('recorded_at')
                 stamp = datetime.fromisoformat(value)
                 if stamp.tzinfo is not None:
-                    return value
+                    return value, base_manifest_id
             except (ValueError, TypeError, AttributeError):
-                continue
-    return None
+                pass
+            first_record = False
+    return None, base_manifest_id
+
+
+def start_time(root, run_id):
+    """使用首条有效事件时间；缺失时不伪造运行时间。"""
+    return _run_start(root, run_id)[0]
 
 
 def list_logs(root, *, keys=None, read_start=True, assign_missing=True):
@@ -125,16 +140,16 @@ def list_logs(root, *, keys=None, read_start=True, assign_missing=True):
             if keys is not None and identity not in keys:
                 continue
             try:
-                started_at = start_time(root, identity) if read_start else None
+                started_at, base = _run_start(root, identity) if read_start else (None, None)
             except (FileNotFoundError, ValueError):
                 # 另一窗口可能刚提交清理，重新枚举时不保留已消失的行。
                 continue
             result.append(dict(key=identity, root=root, run_id=identity, imported=False,
-                               started_at=started_at))
+                               started_at=started_at, base_manifest_id=base))
     for entry in imported_logs(root, keys=keys, assign_missing=assign_missing):
         try:
-            started_at = start_time(entry['root'], entry['original_run_id']) if read_start else None
-            result.append({**entry, 'started_at': started_at})
+            started_at, base = _run_start(entry['root'], entry['original_run_id']) if read_start else (None, None)
+            result.append({**entry, 'started_at': started_at, 'base_manifest_id': base})
         except (OSError, ValueError):
             continue
     def order(item):

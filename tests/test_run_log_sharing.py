@@ -463,6 +463,64 @@ def test_gui_run_list_loads_ten_at_a_time_and_resets_source(log_page, tmp_path):
     assert keys() == list(range(26, 16, -1))
 
 
+def test_gui_filters_run_records_by_startup_version(log_page, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _, page, trace, until = log_page
+    base = '9c8274ea-1b38-4685-8640-baa90239f6ab'
+    other = 'cb5f5913-1749-4591-91be-56a80e036276'
+    def write(identity, day, *events):
+        stamp = f'2026-11-{day:02}T12:00:00Z'
+        trace.with_name(f'{identity}.jsonl').write_text(
+            ''.join(json.dumps(dict(event, recorded_at=stamp)) + '\n' for event in events),
+            encoding='utf-8')
+
+    write(1, 6, dict(event='run_started', base_manifest_id=base),
+          dict(event='working_manifest_selected', manifest_id=other),
+          dict(event='run_finished', working_manifest_id=other))
+    write(2, 7, dict(event='run_started', base_manifest_id=other))
+    write(3, 8, dict(event='working_manifest_selected', manifest_id=base),
+          dict(event='run_finished', working_manifest_id=base))
+    imported = {}
+    for identity in (1, 3):
+        archive = tmp_path / f'log-{identity}.zip'
+        export_log(tmp_path, identity, archive)
+        imported[identity] = import_log(tmp_path, archive)
+    page.list_manifests = lambda: [dict(manifest_id=base, AdditionalMessage='Mirror update')]
+    page.refresh_runs()
+    until(lambda: page.runs.count() == 5 and not page.loading)
+    box = page.manifest_filter
+    keys = lambda: {entry['key'] for entry in page.run_entries}
+    assert box.count() == 3 and box.currentData() is None
+
+    QTest.mouseClick(box, Qt.MouseButton.LeftButton)
+    box.search.setText('MIRROR')
+    assert box.results.count() == 1 and box.results.item(0).text() == base
+    QTest.keyClick(box.search, Qt.Key.Key_Return)
+    assert box.currentData() == base and keys() == {1, imported[1]}
+    assert base[:8] in box.text()
+    page.source_filter.setCurrentItem('imported')
+    until(lambda: keys() == {imported[1]} and not page.loading)
+
+    QTest.mouseClick(box, Qt.MouseButton.LeftButton)
+    box.search.setText(other[:8])
+    assert box.results.count() == 1 and box.results.item(0).text() == other
+    QTest.keyClick(box.search, Qt.Key.Key_Return)
+    assert box.currentData() == other and not keys() and page.run_id is None
+    assert 'No run logs for this startup version' == page.status.text()
+    QTest.mouseClick(box, Qt.MouseButton.LeftButton)
+    box.results.setCurrentRow(0)
+    QTest.keyClick(box.search, Qt.Key.Key_Return)
+    assert box.currentData() is None and keys() == {imported[1], imported[3]}
+
+    box.setCurrentIndex(box.findData(base))
+    page.open_log(3)
+    until(lambda: page.selected_key == 3 and not page.loading)
+    assert box.currentData() is None and page.source_mode == 'all'
+    assert keys() == {1, 2, 3, imported[1], imported[3]}
+
+
 def test_gui_run_list_without_scrollbar_accepts_wheel_and_keyboard(log_page, tmp_path):
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QKeyEvent, QWheelEvent

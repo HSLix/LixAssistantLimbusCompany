@@ -802,7 +802,7 @@ class UserWindow(MainWindow):
         self.navigationInterface.addItemHeader(tr('GENERAL'))
         self.addSubInterface(dashboard, FluentIcon.HOME, tr('Dashboard'))
         from .run_log_gui import RunLogPage
-        self.log_page = RunLogPage(service.data_root, self)
+        self.log_page = RunLogPage(service.data_root, self, list_manifests=self.host.manager.list_manifests)
         self.addSubInterface(self.log_page, FluentIcon.DOCUMENT, tr('Logs'))
         settings = QWidget()
         settings.setObjectName("general-settings-content")

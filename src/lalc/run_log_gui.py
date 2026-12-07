@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from bisect import bisect_left, bisect_right
 from datetime import datetime
+from html import escape
 from itertools import accumulate
 from threading import Event
 from pathlib import Path
@@ -21,6 +22,7 @@ from .appearance import DARK_ACCENT
 from .file_content import FileContent, image_preview
 from .i18n import tr
 from .image_annotations import action_annotations, paint_annotations
+from .manifest_source_gui import ManifestSourceBox
 from .run_logs import image_metadata, read_page, run_manifest_ids, snapshot
 from .run_log_sharing import list_logs, export_log, export_log_parts, import_logs, save_log_archive
 
@@ -175,9 +177,16 @@ class LogDelegate(QStyledItemDelegate):
         _, height, toggle, image_height = self.geometry(row, self.page.view.viewport().width(), option.font)
         return QSize(100, int(52 + height + (26 if toggle else 0) + image_height + (24 if row["image"] else 0)))
 
+    @staticmethod
+    def action_rect(option, text, right):
+        width = option.fontMetrics.horizontalAdvance(text) + 12
+        return QRectF(right - width, option.rect.y() + 8, width, 22)
+
+    def copy_rect(self, option):
+        return self.action_rect(option, tr("Copy details"), option.rect.right() - 6)
+
     def nearby_rect(self, option):
-        width = option.fontMetrics.horizontalAdvance(tr("View nearby")) + 12
-        return QRectF(option.rect.right() - 117 - width, option.rect.y() + 8, width, 22)
+        return self.action_rect(option, tr("View nearby"), self.copy_rect(option).left() - 6)
 
     def paint(self, painter, option, index):
         row = self.page.model.rows[index.row()]
@@ -194,8 +203,9 @@ class LogDelegate(QStyledItemDelegate):
         record = row["record"]
         painter.save()
         keyword = self.page.display_options['keyword']
+        copy = self.copy_rect(option)
         nearby = self.nearby_rect(option) if keyword else None
-        header_end = nearby.left() if nearby is not None else rect.right() - 105
+        header_end = nearby.left() if nearby is not None else copy.left()
         painter.setClipRect(QRectF(rect.x(), rect.y(), max(0, header_end - rect.x() - 5), 22))
         prefix = f"{log_time(record.get('recorded_at'))}  [{row['level'].upper()}]  "
         name = str(record.get('logical_name', ''))
@@ -210,8 +220,7 @@ class LogDelegate(QStyledItemDelegate):
             painter.drawText(rect.x(), rect.y() + 14, prefix + name)
         painter.restore()
         painter.setPen(link)
-        painter.drawText(QRectF(rect.right() - 105, rect.y(), 105, 22),
-                         Qt.AlignmentFlag.AlignRight, tr("Copy details"))
+        painter.drawText(copy, Qt.AlignmentFlag.AlignCenter, tr("Copy details"))
         if nearby is not None:
             painter.drawText(nearby, Qt.AlignmentFlag.AlignCenter, tr("View nearby"))
             if (row["offset"] == self.page.nearby_focus
@@ -255,8 +264,7 @@ class LogDelegate(QStyledItemDelegate):
         from PySide6.QtCore import QEvent
         if event.type() != QEvent.Type.MouseButtonRelease or event.button() != Qt.MouseButton.LeftButton:
             return False
-        if (option.rect.right() - 117 <= event.position().x() <= option.rect.right() - 12
-                and 8 <= event.position().y() - option.rect.y() < 30):
+        if self.copy_rect(option).contains(event.position()):
             self.page.copy_log(index)
             return True
         if self.page.display_options['keyword'] and self.nearby_rect(option).contains(event.position()):
@@ -294,12 +302,14 @@ class _Preview(QWidget):
 
 class RunLogPage(QWidget):
     """只在选择运行时检查更新；分页与条件变化保持阅读锚点。"""
-    def __init__(self, root, parent=None):
+    def __init__(self, root, parent=None, *, list_manifests=tuple):
         super().__init__(parent)
         self.setObjectName("run-logs")
         self.root, self.run_id, self.boundary = root, None, None
         self.trace_run_id = None
         self.read_root, self.selected_key, self.entries = root, None, {}
+        self.list_manifests = list_manifests
+        self.all_run_entries = []
         self.run_entries = []
         self.cancelled = Event()
         self.generation, self.serial = 0, 0
@@ -359,6 +369,15 @@ class RunLogPage(QWidget):
         self.source_filter.setCurrentItem('all')
         self.source_filter.currentItemChanged.connect(self.select_source)
         side.addWidget(self.source_filter)
+        self.manifest_filter = ManifestSourceBox()
+        self.manifest_filter.addItem(tr('All versions'), userData=None)
+        self.manifest_filter.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.manifest_filter.search.setPlaceholderText(tr('Search version ID or release notes'))
+        self.manifest_filter.search.setAccessibleName(self.manifest_filter.search.placeholderText())
+        self.manifest_filter.results.setAccessibleName(tr('Startup workflow version filter'))
+        self.update_manifest_filter_label()
+        self.manifest_filter.currentIndexChanged.connect(self.select_manifest)
+        side.addWidget(self.manifest_filter)
         side.addWidget(self.runs, 1)
         body.addWidget(sidebar)
         self.view = QListView()
@@ -544,58 +563,98 @@ class RunLogPage(QWidget):
 
     def open_log(self, key):
         """从数据盘点定位选定的本机运行或导入副本。"""
-        self.source_filter.setCurrentItem('all')
+        with QSignalBlocker(self.source_filter), QSignalBlocker(self.manifest_filter):
+            self.source_filter.setCurrentItem('all')
+            self.manifest_filter.setCurrentIndex(0)
         self.source_mode = 'all'
+        self.update_manifest_filter_label()
         self.refresh_runs(preferred=key)
 
+    def update_manifest_filter_label(self):
+        """以短 ID 显示生效的启动版本，悬停可查看完整 ID。"""
+        identity = self.manifest_filter.currentData()
+        label = tr('Startup version · {0}').format(identity[:8]) if identity else tr('Startup workflow version filter')
+        self.manifest_filter.setText(label)
+        self.manifest_filter.setAccessibleName(label)
+        self.manifest_filter.setToolTip(f'<qt>{escape(identity)}</qt>' if identity else label)
+
+    def select_manifest(self, *_):
+        """只重筛已加载的运行清单，优先保留仍匹配的运行。"""
+        self.update_manifest_filter_label()
+        self.show_run_entries(preferred=self.selected_key)
+
     def refresh_runs(self, *_, preferred=None):
-        """按来源过滤并按首个可用事件时间排序。"""
-        source = self.source_mode
+        """后台读取完整运行清单，并为有留存版本的日志补充发布说明。"""
         initial = self.selected_key is None
         if initial:
             self.set_loading(True)
         self.listing_serial = getattr(self, 'listing_serial', 0) + 1
         serial = self.listing_serial
-        def shown(entries):
+
+        def load():
+            entries = list_logs(self.root)
+            identities = dict.fromkeys(entry['base_manifest_id'] for entry in entries if entry['base_manifest_id'])
+            notes = {version['manifest_id']: version['AdditionalMessage'] for version in self.list_manifests()
+                     if version['manifest_id'] in identities} if identities else {}
+            return entries, [dict(manifest_id=identity, AdditionalMessage=notes.get(identity, ''))
+                             for identity in identities]
+
+        def shown(result):
             if serial != self.listing_serial:
                 return
-            self.run_entries = [entry for entry in entries
-                                if source == 'all' or entry['imported'] == (source == 'imported')]
-            self.entries = {}
-            self.runs.clear()
-            self.append_runs()
-            target = next((entry for entry in self.run_entries if entry['key'] == preferred), None)
-            if target is not None:
-                item = next((self.runs.item(row) for row in range(self.runs.count())
-                             if self.runs.item(row).data(Qt.ItemDataRole.UserRole) == preferred), None)
-                if item is not None:
-                    self.runs.setCurrentItem(item)
-                else:
-                    self.runs.setCurrentRow(-1)
-                    self.entries[preferred] = target
-                    item = QListWidgetItem()
-                    item.setData(Qt.ItemDataRole.UserRole, preferred)
-                self.select_run(item)
-            elif self.runs.count() and self.runs.currentRow() < 0:
-                self.runs.setCurrentRow(0)
-                self.select_run(self.runs.item(0))
-            elif not self.runs.count():
-                self.debounce.stop()
-                self.invalidate()
-                self.manifest_cancelled.set()
-                self.manifest_boundary = self.pending_boundary = None
-                self.new_logs.hide()
-                self.clear_nearby()
-                self.model.replace([])
-                self.run_id = self.trace_run_id = self.selected_key = self.boundary = None
-                self.run_title.clear()
-                self.details_toggle.setChecked(False)
-                self.details_toggle.hide()
-                self.copy_details.hide()
-                self.copy_run_id.hide()
-                self.export_button.setEnabled(False)
-                self.status.setText(tr('No run logs'))
-        self.submit(lambda: list_logs(self.root), shown, foreground=initial)
+            if isinstance(result, Exception):
+                if self.selected_key is None:
+                    self.set_loading(False)
+                self.status.setText(tr('Log unavailable') + ': ' + str(result))
+                return
+            self.all_run_entries, versions = result
+            self.manifest_filter.set_manifests(versions)
+            self.update_manifest_filter_label()
+            self.show_run_entries(preferred=preferred)
+
+        self.submit(load, shown, independent=True)
+
+    def show_run_entries(self, *, preferred=None):
+        """组合来源和启动版本条件，再分页渲染运行列表。"""
+        source = self.source_mode
+        identity = self.manifest_filter.currentData()
+        self.run_entries = [entry for entry in self.all_run_entries
+                            if (source == 'all' or entry['imported'] == (source == 'imported'))
+                            and (identity is None or entry['base_manifest_id'] == identity)]
+        self.entries = {}
+        self.runs.clear()
+        self.append_runs()
+        target = next((entry for entry in self.run_entries if entry['key'] == preferred), None)
+        if target is not None:
+            item = next((self.runs.item(row) for row in range(self.runs.count())
+                         if self.runs.item(row).data(Qt.ItemDataRole.UserRole) == preferred), None)
+            if item is not None:
+                self.runs.setCurrentItem(item)
+            else:
+                self.runs.setCurrentRow(-1)
+                self.entries[preferred] = target
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.UserRole, preferred)
+            self.select_run(item)
+        elif self.runs.count() and self.runs.currentRow() < 0:
+            self.runs.setCurrentRow(0)
+            self.select_run(self.runs.item(0))
+        elif not self.runs.count():
+            self.debounce.stop()
+            self.invalidate()
+            self.manifest_cancelled.set()
+            self.manifest_boundary = self.pending_boundary = None
+            self.new_logs.hide()
+            self.clear_nearby()
+            self.model.replace([])
+            self.run_id = self.trace_run_id = self.selected_key = self.boundary = None
+            self.run_title.clear()
+            self.details_toggle.setChecked(False)
+            self.details_toggle.hide()
+            self.copy_details.hide()
+            self.copy_run_id.hide()
+            self.export_button.setEnabled(False)
+            self.status.setText(tr('No run logs for this startup version') if identity else tr('No run logs'))
 
     def runs_scrolled(self, value):
         """用户滚到列表底部时追加下一批，不切换右侧运行。"""
@@ -682,9 +741,7 @@ class RunLogPage(QWidget):
             return
         try:
             keys = sharing_task(self, lambda: import_logs(self.root, paths))
-            self.source_filter.setCurrentItem('all')
-            self.source_mode = 'all'
-            self.refresh_runs(preferred=keys[0])
+            self.open_log(keys[0])
             QMessageBox.information(self, tr('Import log'), tr('Log imported successfully'))
         except InterruptedError:
             pass
