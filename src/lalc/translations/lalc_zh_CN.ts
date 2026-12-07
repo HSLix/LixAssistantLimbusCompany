@@ -1933,8 +1933,8 @@ Original pixel region: {2}</source>
       <translation>未核验的页面</translation>
     </message>
     <message>
-      <source>Pages were installed. Reload the application manually to use them.</source>
-      <translation>页面已安装，请手动重载应用后使用。</translation>
+      <source>Pages were installed. Restart the application to use them.</source>
+      <translation>扩展页面已安装，重启应用后即可使用。</translation>
     </message>
     <message>
       <source>Import failed</source>
@@ -2110,8 +2110,9 @@ Original pixel region: {2}</source>
     </message>
     <message>
       <source>Restart now</source>
-      <translation>现在重启</translation>
+      <translation>立即重启</translation>
     </message>
+    <message><source>Restart later</source><translation>稍后重启</translation></message>
     <message>
       <source>Finishing current operations before restarting LALC…</source>
       <translation>正在结束当前操作，随后重启 LALC…</translation>

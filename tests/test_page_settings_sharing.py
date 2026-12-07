@@ -133,7 +133,7 @@ def test_gui_defaults_conflict_details_recheck_and_commit(window, tmp_path, monk
         dialog = ImportDialog(window, package)
         changed = []
         window.imported_page_settings = lambda ids: changed.append(ids)
-        monkeypatch.setattr("lalc.sharing_gui.QMessageBox.information", lambda *args: None)
+        monkeypatch.setattr("lalc.sharing_gui.QMessageBox.exec", lambda self: 0)
         try:
             assert not dialog.selected
             assert dialog.only_missing_settings.isChecked()
@@ -198,7 +198,6 @@ def test_grouped_export_and_import_from_gui(window, tmp_path, monkeypatch):
              "star_levels": {"guidance": 1, "other": 1}, "star_selected": ["guidance"], "private": "keep"}
     store = UserSettings(window.service.data_root)
     store.save("pages", "mirror.settings", local)
-    monkeypatch.setattr("lalc.sharing_gui.QMessageBox.information", lambda *args: None)
     window.imported_page_settings = lambda ids: None
     with closing(SharingPackage(archive)) as package:
         document = page_settings_groups("mirror.settings", package.files(package.objects[0]))

@@ -72,7 +72,7 @@ def visit_all(dialog):
     dialog.trust.setChecked(True)
 
 
-@pytest.mark.parametrize("action", ["details", "import"])
+@pytest.mark.parametrize("action", ["details", "import", "restart"])
 def test_official_download_uses_summary_then_details_or_quick_import(window, source, tmp_path, monkeypatch, action):
     from hashlib import sha256
     from lalc.default_resources import export_default_resources, viewed_resource_packages
@@ -107,16 +107,31 @@ def test_official_download_uses_summary_then_details_or_quick_import(window, sou
     if action == "details":
         monkeypatch.setattr(ResourceImportDialog, "exec", lambda dialog: QDialog.DialogCode.Accepted)
     else:
+        staged = []
         def submit(dialog):
             assert dialog.commit.text() == "Import and install extension pages"
             assert dialog.commit.isEnabled()
+            staged.append(dialog.package.root)
             dialog.submit()
             return QDialog.DialogCode.Rejected
         monkeypatch.setattr(ResourceImportDialog, "exec", submit)
         monkeypatch.setattr(QMessageBox, "question", lambda *args: pytest.fail("快捷导入不重复询问"))
-        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        exec_message = QMessageBox.exec
+        def choose_restart(dialog):
+            buttons = {button.text(): button for button in dialog.buttons()}
+            assert set(buttons) == {"Restart now", "Restart later"}
+            assert dialog.defaultButton() is buttons["Restart later"]
+            choice = "Restart now" if action == "restart" else "Restart later"
+            QTimer.singleShot(0, buttons[choice].click)
+            return exec_message(dialog)
+        monkeypatch.setattr(QMessageBox, "exec", choose_restart)
         monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(args[-1]))
         window.imported_page_settings = lambda ids: seen.append(ids)
+        def request_reload():
+            assert not window.service.state["activity"]
+            assert all(not path.exists() for path in staged)
+            seen.append("restart")
+        window.coordinator = SimpleNamespace(request_reload=request_reload)
         put_asset(window.service.data_root, "ui", png("blue"))
         copytree(manager.manifests_dir, window.host.manager.manifests_dir, dirs_exist_ok=True)
         manifest_file, = manager.manifests_dir.glob("*.json")
@@ -129,7 +144,7 @@ def test_official_download_uses_summary_then_details_or_quick_import(window, sou
         assert not (window.service.data_root / "assets").exists()
         assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == local
     else:
-        assert seen == [{"mirror.settings"}]
+        assert seen == ([{"mirror.settings"}, "restart"] if action == "restart" else [{"mirror.settings"}])
         assert (window.service.data_root / "pages/mirror/page.py").is_file()
         assert not marker.exists()
         assert [path.read_bytes() for path in (window.service.data_root / "assets/ui").glob("*.png")] == [png("red")]
@@ -375,7 +390,7 @@ def test_same_page_stays_out_of_default_install(window, source, tmp_path, monkey
 
         dialog.trust.setChecked(True)
         monkeypatch.setattr(QMessageBox, "question", confirm)
-        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
         dialog.submit()
         assert len(prompts) == 1 and "new.py" in prompts[0] and "sample.py" not in prompts[0]
         assert [entry["id"] for entry in dialog.result_data["completed"]] == ["new.py"]
@@ -409,7 +424,7 @@ def test_unreviewed_confirmation_cancel_then_explicit_install(window, source, tm
         assert "sample.py" in prompts[0]
         assert not (window.service.data_root / "pages").exists()
         monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
-        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
         dialog.submit()
         assert dialog.result_data["failed"] is None
         assert (window.service.data_root / "pages/sample/page.py").exists()
@@ -435,7 +450,7 @@ def test_review_approval_does_not_install_until_import_selected(window, source, 
         assert dialog.reviewed and not (window.service.data_root / "pages").exists()
         dialog.trust.setChecked(True)
         monkeypatch.setattr(QMessageBox, "question", lambda *args: pytest.fail("已 Review 页面不应提示未 Review"))
-        monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
         dialog.submit()
         assert dialog.result_data["failed"] is None
         assert (window.service.data_root / "pages/sample/page.py").read_text(encoding="utf-8") == SOURCE
