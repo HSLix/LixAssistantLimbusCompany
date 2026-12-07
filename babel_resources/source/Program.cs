@@ -64,7 +64,7 @@ try
             targets[key] = new { status = mappings.Any(mapping => changed.Contains(mapping.Domain))
                 ? "updated" : "unchanged" };
     }
-    bool noBetter = selection.Reasons.Values.Any(reason => reason == "no_better_address");
+    bool noBetter = selection.Reasons.Values.Any(reason => reason is "no_better_address" or "current_usable");
     WriteResult(candidates.Count switch { 0 when noBetter => "unchanged", 0 => "failed", 3 => "applied", _ => "partially_applied" },
         candidates.Count == 0 && !noBetter ? "no_usable_address" : null, targets);
     return 0;

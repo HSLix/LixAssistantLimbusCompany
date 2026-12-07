@@ -193,9 +193,10 @@ def test_helper_progress_is_reported_at_start_and_every_thirty_seconds(tmp_path,
     assert any(level == "warning" and "保留原设置" in message for level, message in logs)
 
 
-def test_unchanged_result_distinguishes_no_improvement_from_failure():
+@pytest.mark.parametrize("download_reason", ["no_better_address", "current_usable"])
+def test_unchanged_result_distinguishes_no_improvement_from_failure(download_reason):
     result = {"status": "unchanged", "reason": None, "targets": {
-        "download_cdn": {"status": "preserved", "reason": "no_better_address"},
+        "download_cdn": {"status": "preserved", "reason": download_reason},
         "game_api": {"status": "preserved", "reason": "no_usable_address"},
         "notice_api": {"status": "preserved", "reason": "no_usable_address"},
     }}

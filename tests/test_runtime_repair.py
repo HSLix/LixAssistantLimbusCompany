@@ -165,6 +165,7 @@ def execute(ctx, *, value: int) -> str:
     run_id = state["run_id"]
     live = [row for row in service.ui_snapshot()["log_records"] if row["event"] in AI_REPAIR_MESSAGES]
     assert [row["event"] for row in live] == ["agent_invoked", "agent_recheck_started"] * 2
+    assert [row.get("level", "info") for row in live] == ["warning", "info"] * 2
     for start, retry in zip(live[::2], live[1::2]):
         assert start["recovery_id"] == retry["recovery_id"]
         assert start["sequence"] < retry["sequence"]
@@ -172,7 +173,7 @@ def execute(ctx, *, value: int) -> str:
         assert component["event"] == "component_started" and component["call_id"] == retry["call_id"]
     history = read_page(tmp_path, run_id, snapshot(tmp_path, run_id), keyword="AI ")["rows"]
     assert [row["record"]["sequence"] for row in history] == [row["sequence"] for row in reversed(live)]
-    assert all(row["level"] == "info" for row in history)
+    assert [row["level"] for row in history] == ["info", "warning"] * 2
     # 相同存储和身份可在 Developer 入口继续，不继承原 Run 执行权。
     from lalc.developer_session import DeveloperSession
     continued = DeveloperSession(service, seen[0][0], entry="gui").conversation()

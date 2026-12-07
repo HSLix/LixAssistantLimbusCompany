@@ -269,7 +269,7 @@ def _run_log_entry(record):
     event = record.get("event")
     repair_message = ai_repair_message(event, tr)
     if repair_message is not None:
-        return "info", repair_message
+        return ("warning" if event == "agent_invoked" else "info"), repair_message
     if event == "component_log":
         level = record.get("level", "info").lower()
         return (level, str(record.get("message", ""))) if level in {"info", "warning", "error"} else None

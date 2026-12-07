@@ -957,7 +957,7 @@ class ApplicationService:
         if self._runtime_remaining <= 0:
             return None
         self._active_executor.run_state._recovery_count = 0
-        self._emit("agent_invoked", {"session_id": chat.session.identity, **context})
+        self._emit("agent_invoked", {"level": "warning", "session_id": chat.session.identity, **context})
         chat.tools.run_state = self._active_executor.run_state
         chat.tools.runtime_gate = self._gate
         settings = load_settings(self.data_root, side="user")

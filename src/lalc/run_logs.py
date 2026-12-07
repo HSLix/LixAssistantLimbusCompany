@@ -381,7 +381,7 @@ def read_page(root: Path, run_id: int, boundary: tuple, *, start=0, end=None,
                                         or not isinstance(record.get("inputs", {}), dict)
                                         or not isinstance(record.get("debug_image", {}), dict)):
                 raise ValueError("Invalid action record")
-            level = "debug" if event in ACTION_ENDS else record.get("level", "info")
+            level = "debug" if event in ACTION_ENDS else record.get("level", "warning" if event == "agent_invoked" else "info")
             if level not in levels:
                 continue
             text = log_text(record) if repair_message is None else repair_message

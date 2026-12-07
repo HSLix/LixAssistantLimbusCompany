@@ -83,9 +83,10 @@ def _helper_result(stdout: str) -> dict[str, Any]:
         if target in ({"status": "updated"}, {"status": "unchanged"}):
             applied += 1
         elif target not in ({"status": "preserved", "reason": "no_usable_address"},
-                            {"status": "preserved", "reason": "no_better_address"}):
+                            {"status": "preserved", "reason": "no_better_address"},
+                            {"status": "preserved", "reason": "current_usable"}):
             raise ValueError("Invalid network helper target state")
-    no_better = any(target.get("reason") == "no_better_address" for target in targets.values())
+    no_better = any(target.get("reason") in {"no_better_address", "current_usable"} for target in targets.values())
     expected = ("unchanged" if not applied and no_better else "failed" if not applied
                 else "applied" if applied == len(TARGETS) else "partially_applied")
     if status != expected or reason != ("no_usable_address" if expected == "failed" else None):
@@ -217,10 +218,14 @@ def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any
                 result = _helper_result(stdout.read(8192).decode("utf-8"))
                 labels = {"download_cdn": "下载节点", "game_api": "游戏接口", "notice_api": "公告接口"}
                 states = {"updated": "已更新", "unchanged": "未变化", "preserved": "保留原设置"}
-                details = "，".join(
-                    f"{labels[key]}{download_summary if key == 'download_cdn' and download_summary else states[value['status']]}"
-                    for key, value in result["targets"].items())
-                report(f"网络优选：{details or result['reason']}，已用时 {int(time.monotonic() - started)} 秒。",
+                details = []
+                for key, value in result["targets"].items():
+                    if key == "download_cdn" and value.get("reason") == "current_usable":
+                        state = "当前地址已验证可用" + (f"（{download_summary}）" if download_summary else "")
+                    else:
+                        state = download_summary if key == "download_cdn" and download_summary else states[value["status"]]
+                    details.append(f"{labels[key]}{state}")
+                report(f"网络优选：{'，'.join(details) or result['reason']}，已用时 {int(time.monotonic() - started)} 秒。",
                        "info" if result["status"] in ("applied", "unchanged") else "warning")
                 return result
     except (OSError, ValueError):

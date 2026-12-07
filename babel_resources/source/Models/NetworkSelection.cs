@@ -13,6 +13,7 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
 {
     private static readonly TimeSpan SearchLimit = TimeSpan.FromSeconds(60);
     private static readonly string TestUrl = "https://cf.xiu2.xyz/url";
+    private const string DownloadUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.80 Safari/537.36";
     private readonly object progressLock = new();
     private readonly Dictionary<string, string> progress = new()
     {
@@ -163,20 +164,7 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
         return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    private static async Task<bool> ServiceAvailableAsync(CancellationToken ct)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        try
-        {
-            using var client = PinnedClient(null);
-            using var response = await client.GetAsync(TestUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException && !ct.IsCancellationRequested) { return false; }
-    }
-
-    private static async Task<double?> SpeedAsync(IPAddress ip, CancellationToken ct)
+    private async Task<double?> SpeedAsync(IPAddress ip, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -185,8 +173,13 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
         try
         {
             using var client = PinnedClient(ip);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(DownloadUserAgent);
             using var response = await client.GetAsync(TestUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode)
+            {
+                log("debug", $"下载候选 {ip} 测速 HTTP {(int)response.StatusCode}");
+                return null;
+            }
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var buffer = new byte[65536];
             while (true)
@@ -196,8 +189,15 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
                 bytes += count;
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is HttpRequestException or IOException) { return null; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            if (bytes == 0) log("debug", $"下载候选 {ip} 测速超时，未收到数据");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            log("debug", $"下载候选 {ip} 测速失败：{ex.Message}");
+            return null;
+        }
         ct.ThrowIfCancellationRequested();
         return bytes > 0 && watch.Elapsed.TotalSeconds > 0 ? bytes / 1048576d / watch.Elapsed.TotalSeconds : null;
     }
@@ -269,16 +269,11 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
 
     private async Task<HostMapping[]> DownloadAsync(CancellationToken ct)
     {
-        if (!await ServiceAvailableAsync(ct))
-        {
-            log("warning", "下载测速服务不可用或无法连接，跳过下载节点优选，保留当前下载设置。");
-            SetProgress("下载", "测速服务不可用");
-            return [];
-        }
         var current = new Dictionary<string, IPAddress?>();
         foreach (string domain in CdnTarget.Cloudflare.Domains) current[domain] = await resolveCurrent(domain, ct);
         var best = new Dictionary<string, DownloadCandidate>();
-        int failures = 0, completed = 0;
+        int completed = 0;
+        bool currentHealthy = false;
         using var search = CancellationTokenSource.CreateLinkedTokenSource(ct);
         search.CancelAfter(SearchLimit);
         try
@@ -307,21 +302,7 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
                     if (item.Latency is null) continue;
                     double? speed = await SpeedAsync(item.Ip, search.Token);
                     log("debug", $"下载候选 {item.Ip}: {item.Latency:F1} ms, {(speed is null ? "测速失败" : $"{speed:F2} MB/s")}");
-                    if (speed is null)
-                    {
-                        if (++failures >= 3)
-                        {
-                            failures = 0;
-                            if (!await ServiceAvailableAsync(search.Token))
-                            {
-                                log("warning", "下载测速服务不可用或无法连接，跳过下载节点优选，保留当前下载设置。");
-                                SetProgress("下载", "测速服务不可用");
-                                return [];
-                            }
-                        }
-                        continue;
-                    }
-                    failures = 0;
+                    if (speed is null) continue;
                     var domains = new HashSet<string>();
                     foreach (string domain in CdnTarget.Cloudflare.Domains)
                         if (await CheckDomainAsync(domain, item.Ip, search.Token)) domains.Add(domain);
@@ -332,7 +313,10 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
                             best[domain] = candidate;
                     if (candidate.Latency <= 200 && candidate.Speed >= 3 && domains.Count == CdnTarget.Cloudflare.Domains.Count)
                     {
-                        log("info", "已找到可用下载节点，提前停止搜索。");
+                        currentHealthy = current.Values.All(ip => ip is not null && ip.Equals(candidate.Ip));
+                        log("info", currentHealthy
+                            ? $"当前下载 IP {candidate.Ip} 已验证可用（{candidate.Latency:F1} ms，{candidate.Speed:F2} MB/s），未继续搜索更快节点。"
+                            : "已找到可用下载节点，提前停止搜索。");
                         goto Finished;
                     }
                   }
@@ -364,6 +348,7 @@ internal sealed class NetworkSelection(Action<string, string> log, ICloudFrontEn
             }
             selected.Add(new HostMapping(CdnTarget.Cloudflare, domain, candidate.Ip.ToString()));
         }
+        if (selected.Count == 0 && currentHealthy) Reasons["download_cdn"] = "current_usable";
         return selected.ToArray();
     }
 
