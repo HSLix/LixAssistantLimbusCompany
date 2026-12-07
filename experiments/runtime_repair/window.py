@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from lalc.manifest import ManifestManager
@@ -36,6 +36,22 @@ class _Task(QObject):
             self.finished.emit(None, error)
 
 
+class _ManifestComboBox(QComboBox):
+    """长摘要只缩短显示文字；完整内容保留在提示和版本数据中。"""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = max(1, self.width() - 40)
+        for index in range(self.count()):
+            full = self.itemData(index, Qt.ItemDataRole.ToolTipRole)
+            if full:
+                self.setItemText(index, self.fontMetrics().elidedText(full, Qt.TextElideMode.ElideRight, width))
+
+    def showPopup(self):
+        super().showPopup()
+        self.view().window().setFixedWidth(self.width())
+
+
 class _NewBatchDialog(QDialog):
     """从已发布版本选择基线和故障；只读取版本摘要，不改变 Default。"""
 
@@ -50,8 +66,13 @@ class _NewBatchDialog(QDialog):
         self.name = QLineEdit()
         self.name.setPlaceholderText("例如 mirror-20261207")
         form.addRow("批次名称", self.name)
-        self.baseline = QComboBox()
-        self.recovery = QComboBox()
+        self.baseline = _ManifestComboBox()
+        self.recovery = _ManifestComboBox()
+        for combo in (self.baseline, self.recovery):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(24)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            combo.view().setTextElideMode(Qt.TextElideMode.ElideRight)
         self.same_recovery = QCheckBox("基线同时用于恢复")
         self.same_recovery.setChecked(True)
         self.recovery.setEnabled(False)
@@ -64,7 +85,13 @@ class _NewBatchDialog(QDialog):
         self.search.setPlaceholderText("搜索摘要或 UUID")
         layout.addWidget(self.search)
         self.cases = QListWidget()
+        self.cases.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.cases.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(self.cases, 1)
+        self.manifest_details = QPlainTextEdit()
+        self.manifest_details.setReadOnly(True)
+        self.manifest_details.setFixedHeight(70)
+        layout.addWidget(self.manifest_details)
         self.search.textChanged.connect(self._filter)
         versions = ManifestManager(data_root).list_manifests()
         for version in versions:
@@ -73,11 +100,19 @@ class _NewBatchDialog(QDialog):
             label = f"{summary or '无摘要'} · {manifest_id}"
             for combo in (self.baseline, self.recovery):
                 combo.addItem(label, manifest_id)
+                combo.setItemData(combo.count() - 1, label, Qt.ItemDataRole.ToolTipRole)
             item = QListWidgetItem(label)
+            item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, (manifest_id, summary))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
             self.cases.addItem(item)
+        for combo in (self.baseline, self.recovery):
+            combo.currentIndexChanged.connect(lambda _, selected=combo: self._show_combo_details(selected))
+            combo.setToolTip(combo.currentData(Qt.ItemDataRole.ToolTipRole) or "")
+        self.cases.currentItemChanged.connect(
+            lambda item, _: self.manifest_details.setPlainText(item.toolTip() if item else ""))
+        self.manifest_details.setPlainText(self.baseline.currentData(Qt.ItemDataRole.ToolTipRole) or "")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
@@ -85,6 +120,11 @@ class _NewBatchDialog(QDialog):
         if not versions:
             buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
             layout.addWidget(QLabel("当前数据目录没有可选的已发布 Manifest。"))
+
+    def _show_combo_details(self, combo: QComboBox):
+        label = combo.currentData(Qt.ItemDataRole.ToolTipRole) or ""
+        combo.setToolTip(label)
+        self.manifest_details.setPlainText(label)
 
     def _filter(self, query: str):
         for index in range(self.cases.count()):

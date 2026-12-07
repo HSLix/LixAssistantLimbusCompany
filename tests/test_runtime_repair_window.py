@@ -56,3 +56,25 @@ def test_new_batch_selects_published_manifests_without_changing_default(tmp_path
     assert not (tmp_path / "manifests" / "default.json").exists()
     assert window.table.rowCount() == 10
     window.close()
+
+
+def test_long_manifest_summary_stays_inside_dialog(tmp_path: Path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    summary = "评测案例 C01 " + "很长的发布摘要" * 100
+    identity = "00000000-0000-4000-8000-000000000001"
+    monkeypatch.setattr("experiments.runtime_repair.window.ManifestManager.list_manifests",
+                        lambda self: [{"manifest_id": identity, "AdditionalMessage": summary}])
+    dialog = _NewBatchDialog(tmp_path)
+    dialog.show()
+    app.processEvents()
+    assert dialog.width() <= 760
+    assert "…" in dialog.baseline.currentText()
+    dialog.baseline.showPopup()
+    app.processEvents()
+    assert dialog.baseline.view().window().width() == dialog.baseline.width()
+    dialog.baseline.hidePopup()
+    assert dialog.baseline.toolTip() == f"{summary} · {identity}"
+    assert dialog.cases.item(0).toolTip() == f"{summary} · {identity}"
+    dialog.cases.setCurrentRow(0)
+    assert summary in dialog.manifest_details.toPlainText()
+    dialog.close()
