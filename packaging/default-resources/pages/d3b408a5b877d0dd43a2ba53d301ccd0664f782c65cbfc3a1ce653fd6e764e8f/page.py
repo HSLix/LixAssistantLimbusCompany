@@ -16,11 +16,13 @@
 楼层 Acquire E.G.O Gift 页的 Mounting Trials debuff 规避顺序由本页独立的「楼层饰品」标签配置
 （settings 键 floor_gift_debuffs，存游戏内英文关键词原文），工作流按这份顺序先点要规避的卡片。
 """
+from copy import deepcopy
 from datetime import datetime, timezone
 from functools import partial
 import hashlib
 from http.client import HTTPException
 from io import BytesIO
+from pathlib import Path, PureWindowsPath
 import json
 import re
 import unicodedata
@@ -28,12 +30,19 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 from zipfile import BadZipFile, ZipFile
 
+from lalc import normalize_match_text
+from lalc.assets import ASSET_REF, GIFT_NAMES, AssetLibrary, asset_name, game_language
 from lalc.framework_update import _json, _mirror, _read_cdk, urlopen
+from lalc.gift_asset_merge import commit_gift_merge, gift_merge_plan
+from lalc.process_lock import ProcessLock
+from lalc.runtime import atomic_write_json
+from lalc.user_pages import UserSettings
+from lalc.work_files import create_work_directory
 from lalc.game_version import discover_steam_roots, installation, load_steam_root
 
 
-from PySide6.QtCore import QEvent, QUrl, QObject, QRectF, QSize, QThreadPool, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QEvent, QModelIndex, QSignalBlocker, QUrl, QObject, QRectF, QSize, QThreadPool, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -1202,12 +1211,262 @@ class _CatalogRead(QObject):
         QThreadPool.globalInstance().start(run)
 
 
+def _gift_library(context):
+    """只有真实页面持有素材库；预览的内存配置没有素材写入路径。"""
+    root = context.store.page_resources.root
+    return AssetLibrary(root.parent) if root is not None else None
+
+
+def _main_gift_name(name):
+    parts = name.split("/")
+    return len(parts) == 4 and parts[:2] == ["mirror", "gift"] and parts[2] != "_names"
+
+
+def _gift_alias_state(library, alias, groups):
+    """读取名称目录状态；无效引用保留在待修复列表中。"""
+    folder = library.directory(alias)
+    ref = folder / ASSET_REF
+    entries = list(folder.iterdir())
+    if not entries:
+        return None, "unbound", None
+    if entries != [ref] or not ref.is_file() or ref.is_symlink() or ref.is_junction():
+        return None, "unsupported", None
+    stat = ref.stat()
+    revision = stat.st_mtime_ns, stat.st_size
+    try:
+        target = library.reference(alias)
+    except ValueError:
+        return None, "invalid", revision
+    if target is None or not _main_gift_name(target) or target not in groups:
+        return target, "missing", revision
+    return target, "", revision
+
+
+def _gift_aliases(library, groups, pool=GIFT_NAMES):
+    """只枚举名称池的语言、名称两层，不跟随文件系统链接。"""
+    base = library.directory(pool)
+    if not base.is_dir():
+        return {}
+    pools = [base] if pool != GIFT_NAMES else sorted(base.iterdir())
+    states = {}
+    for folder in pools:
+        try:
+            game_language(folder.name)
+            folder = library.directory(f"{GIFT_NAMES}/{folder.name}")
+        except ValueError:
+            continue
+        if not folder.is_dir():
+            continue
+        for child in sorted(folder.iterdir()):
+            if not child.is_dir() or child.is_symlink() or child.is_junction():
+                continue
+            alias = f"{GIFT_NAMES}/{folder.name}/{child.name}"
+            try:
+                asset_name(alias)
+            except ValueError:
+                continue
+            try:
+                states[alias] = _gift_alias_state(library, alias, groups)
+            except FileNotFoundError:
+                continue
+    return states
+
+
+def _gift_main_groups(library):
+    """主素材独立读取，坏名称映射不会让整个图鉴加载失败。"""
+    root = library.directory(GIFT_ASSET_GROUP)
+    if not root.is_dir():
+        return {}
+    groups = {}
+    for folder in sorted(root.iterdir()):
+        if folder.name == "_names" or not folder.is_dir() or folder.is_symlink() or folder.is_junction():
+            continue
+        group = f"{GIFT_ASSET_GROUP}/{folder.name}"
+        try:
+            asset_name(group)
+        except ValueError:
+            continue
+        groups.update((name, hashes) for name, hashes in library.group_image_hashes(group).items()
+                      if _main_gift_name(name))
+    return groups
+
+
 def _read_gift_assets(context):
-    """后台读取主素材候选与名称引用，页面线程再根据界面语言排序。"""
-    return (
-        context.list_asset_image_groups(GIFT_ASSET_GROUP),
-        context.list_asset_aliases(f"{GIFT_ASSET_GROUP}/_names"),
-    )
+    """后台读取图鉴快照，含无法解析的名称目录。"""
+    library = _gift_library(context)
+    if library is None:
+        return {}, {}
+    groups = _gift_main_groups(library)
+    return groups, _gift_aliases(library, groups)
+
+
+def _gift_alias_label(alias):
+    return alias.rsplit("/", 1)[-1].replace("_", " ").strip()
+
+
+def _gift_alias_leaf(value):
+    """与工作流收录的目录格式一致，并保留字符匹配结果。"""
+    leaf = re.sub(r"[^\w]+", "_", unicodedata.normalize("NFC", value)).strip("_")
+    if not leaf or normalize_match_text(leaf) != normalize_match_text(value):
+        raise ValueError("请输入能保存为饰品识别名的名称。")
+    if not leaf[0].isalpha() or PureWindowsPath(leaf).is_reserved():
+        leaf = "_" + leaf
+    return asset_name(leaf)
+
+
+def _gift_check_alias(library, alias, expected, *, leaf=None, target=None):
+    """保存前重新核对来源、同语言名称与目标，给出可处理的同语言冲突。"""
+    groups = _gift_main_groups(library)
+    category = alias.rsplit("/", 1)[0]
+    states = _gift_aliases(library, groups, category)
+    if alias not in states or states[alias] != expected:
+        raise ValueError("名称或素材已变化，请刷新后重试。")
+    if expected[1] == "unsupported":
+        raise ValueError("名称目录含其他内容，不能在此编辑。")
+    if target is not None and target not in groups:
+        raise ValueError("请选择仍有候选图片的主素材。")
+    name = leaf if leaf is not None else alias.rsplit("/", 1)[-1]
+    for other in states:
+        if other == alias:
+            continue
+        other_name = other.rsplit("/", 1)[-1]
+        if (normalize_match_text(other_name, form="NFKC") == normalize_match_text(name, form="NFKC")
+                or normalize_match_text(other_name) == normalize_match_text(name)):
+            raise ValueError(f"同一语言已有识别名「{_gift_alias_label(other)}」。")
+    if target is not None:
+        for other, (owner, issue, _) in states.items():
+            if other != alias and not issue and owner == target:
+                return other
+    return None
+
+
+def _gift_rename_alias(library, alias, expected, leaf):
+    """在同一语言池改名，大小写单独变化时也保留原引用。"""
+    _gift_check_alias(library, alias, expected, leaf=leaf)
+    old = library.directory(alias)
+    new = library.directory(alias.rsplit("/", 1)[0] + "/" + leaf)
+    if old.name == new.name:
+        return
+    if any(child.name != old.name and child.name.casefold() == new.name.casefold()
+           for child in old.parent.iterdir()):
+        raise FileExistsError(f"饰品名称已存在：{leaf}")
+    if old.name.casefold() != new.name.casefold():
+        old.rename(new)
+        return
+    stage = Path(create_work_directory(dir=old.parent, prefix=".gift-name-"))
+    saved = stage / "original"
+    try:
+        old.rename(saved)
+        try:
+            saved.rename(new)
+        except OSError:
+            saved.rename(old)
+            raise
+    finally:
+        if not saved.exists():
+            stage.rmdir()
+
+
+def _gift_bind_alias(library, alias, expected, target):
+    """原子更新名称的引用文件，不移动两端的任何图片。"""
+    conflict = _gift_check_alias(library, alias, expected, target=target)
+    if conflict is not None:
+        raise ValueError(f"目标已有同语言的识别名「{_gift_alias_label(conflict)}」。如果是同一件饰品，请使用合并。")
+    atomic_write_json(library.directory(alias) / ASSET_REF, {"target": target})
+
+
+class _GiftSearch(LineEdit):
+    """在输入框下方显示饰品结果，确认后交给详情或目标选择。"""
+
+    selection_changed = Signal(str)
+    browse_requested = Signal()
+
+    def __init__(self, empty_text, *, pick_target=False):
+        super().__init__()
+        self.setClearButtonEnabled(True)
+        self._empty_text = empty_text
+        self._pick_target = pick_target
+        self._selection = ""
+        self._model = QStandardItemModel(self)
+        self._suggestions = QCompleter(self._model, self)
+        self._suggestions.setWidget(self)
+        self._suggestions.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        self._suggestions.setMaxVisibleItems(7)
+        self._suggestions.activated[QModelIndex].connect(self._activate)
+        self.textChanged.connect(self._reset_selection)
+
+    def currentData(self):
+        return self._selection
+
+    def _reset_selection(self, _text):
+        if self._selection:
+            self._selection = ""
+            self.selection_changed.emit("")
+
+    def set_target(self, identity, title):
+        """更新选中的目标，输入框再次编辑时要求重新选择。"""
+        self._suggestions.popup().hide()
+        with QSignalBlocker(self):
+            self.setText(title)
+        self.clearButton.setVisible(self.hasFocus() and bool(title))
+        self.setCursorPosition(0)
+        self._selection = identity
+        self.selection_changed.emit(identity)
+
+    def show_results(self, rows, *, browse=False):
+        """保留本页已完成的筛选，只展示当前输入对应的命中项。"""
+        popup = self._suggestions.popup()
+        if not self.hasFocus() or (not browse and (self._selection or not _gift_label_key(self.text()))):
+            popup.hide()
+            return
+        self._model.clear()
+        for identity, title in rows:
+            item = QStandardItem(title)
+            item.setEditable(False)
+            item.setData(identity, Qt.ItemDataRole.UserRole)
+            item.setData(identity, Qt.ItemDataRole.ToolTipRole)
+            self._model.appendRow(item)
+        if not self._model.rowCount():
+            item = QStandardItem(self._empty_text)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self._model.appendRow(item)
+        self._suggestions.complete()
+        if self._model.index(0, 0).data(Qt.ItemDataRole.UserRole):
+            popup.setCurrentIndex(popup.model().index(0, 0))
+
+    def keyPressEvent(self, event):
+        popup = self._suggestions.popup()
+        key = event.key()
+        if popup.isVisible():
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._activate(popup.currentIndex())
+            elif key == Qt.Key.Key_Escape:
+                popup.hide()
+            elif key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                step = 1 if key == Qt.Key.Key_Down else -1
+                row = max(0, min(popup.currentIndex().row() + step, popup.model().rowCount() - 1))
+                popup.setCurrentIndex(popup.model().index(row, 0))
+                popup.scrollTo(popup.currentIndex())
+            else:
+                super().keyPressEvent(event)
+                return
+            event.accept()
+            return
+        if self._pick_target and key == Qt.Key.Key_Down:
+            self.browse_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _activate(self, index):
+        identity = index.data(Qt.ItemDataRole.UserRole)
+        if not identity:
+            return
+        self._suggestions.popup().hide()
+        if self._pick_target:
+            self.set_target(identity, index.data(Qt.ItemDataRole.DisplayRole))
+        else:
+            self.selection_changed.emit(identity)
 
 
 class ShopGiftsPage(QWidget):
@@ -1235,6 +1494,10 @@ class ShopGiftsPage(QWidget):
         self._selected_images = {}
         self.on_change = lambda: None
         self._active_gift = None
+        self._alias_states = {}
+        self._aliases_by_gift = {}
+        self._repair_rows = None
+        self._reload_after_edit = False
         self._items = {}
         self._image_states = {}
         qconfig.themeChangedFinished.connect(self._refresh_placeholders)
@@ -1255,8 +1518,9 @@ class ShopGiftsPage(QWidget):
         layout = QVBoxLayout(self)
         self._filters = QGridLayout()
         self._filters.setColumnStretch(0, 1)
-        self._search = LineEdit()
+        self._search = _GiftSearch(self._tr("没有匹配的饰品", "No matching gifts"))
         self._search.setPlaceholderText(self._tr("搜索饰品名字", "Search gift names"))
+        self._search.selection_changed.connect(self._open_detail)
         self._search.setAccessibleName(self._search.placeholderText())
         self._archetype = ComboBox()
         self._archetype.setAccessibleName(self._tr("流派筛选", "Archetype filter"))
@@ -1285,7 +1549,13 @@ class ShopGiftsPage(QWidget):
         self._detail.hide()
 
         self._count = BodyLabel()
-        layout.addWidget(self._count)
+        self._count.setWordWrap(True)
+        count_row = QHBoxLayout()
+        count_row.addWidget(self._count, 1)
+        self._repairs = PushButton(self._tr("待修复名称 0", "Names to repair 0"))
+        self._repairs.clicked.connect(self._open_gift_repairs)
+        count_row.addWidget(self._repairs)
+        layout.addLayout(count_row)
         layout.addWidget(self._list, 1)
         self._search.textChanged.connect(self._filter)
         self._archetype.currentIndexChanged.connect(self._filter)
@@ -1328,9 +1598,10 @@ class ShopGiftsPage(QWidget):
         self._detail_status = BodyLabel()
         self._detail_status.setWordWrap(True)
         layout.addWidget(self._detail_status)
-        self._language_names = BodyLabel()
-        self._language_names.setTextFormat(Qt.TextFormat.PlainText)
-        self._language_names.setWordWrap(True)
+        self._language_names = QWidget()
+        self._language_rows = QGridLayout(self._language_names)
+        self._language_rows.setContentsMargins(0, 0, 0, 0)
+        self._language_rows.setColumnStretch(1, 1)
         layout.addWidget(self._language_names)
 
         self._preview = QLabel()
@@ -1358,6 +1629,9 @@ class ShopGiftsPage(QWidget):
         self._path_detail.setTextFormat(Qt.TextFormat.PlainText)
         self._path_detail.setWordWrap(True)
         layout.addWidget(self._path_detail)
+        self._merge_button = PushButton(self._tr("合并饰品…", "Merge gifts…"))
+        self._merge_button.clicked.connect(lambda: self._gift_merge_dialog())
+        layout.addWidget(self._merge_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
         return detail
 
@@ -1386,7 +1660,7 @@ class ShopGiftsPage(QWidget):
         self._sync_detail()
         dialog = QDialog(self)
         dialog.setWindowTitle(self._tr("饰品详情", "Gift details"))
-        dialog.resize(380, 560)
+        dialog.resize(430, 570)
         layout = QVBoxLayout(dialog)
         self._in_detail_dialog = True
         layout.addWidget(self._detail)
@@ -1398,6 +1672,378 @@ class ShopGiftsPage(QWidget):
             self._detail.setParent(self)
             self._in_detail_dialog = False
             dialog.deleteLater()
+
+    def _gift_locale(self, locale):
+        return {"zh_CN": self._tr("简体中文", "Simplified Chinese"),
+                "en": self._tr("英语", "English"),
+                "ja_JP": self._tr("日语", "Japanese")}.get(locale, locale)
+
+    def _gift_identity(self, name):
+        entry = self._gifts.get(name)
+        if entry is None:
+            return name
+        return f'{entry["name"]} · {self._keyword(entry["archetype"])} · {name}'
+
+    def _gift_asset_dialog(self, title, action, parent=None):
+        dialog = QDialog(parent or self.window())
+        dialog.setWindowTitle(title)
+        dialog.resize(480, 120)
+        layout = QVBoxLayout(dialog)
+        fields = QVBoxLayout()
+        layout.addLayout(fields)
+        feedback = BodyLabel()
+        feedback.setTextFormat(Qt.TextFormat.PlainText)
+        feedback.setWordWrap(True)
+        layout.addWidget(feedback)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = PushButton(self._tr("取消", "Cancel"))
+        cancel.clicked.connect(dialog.reject)
+        submit = PrimaryPushButton(action)
+        row.addWidget(cancel)
+        row.addWidget(submit)
+        layout.addLayout(row)
+        return dialog, fields, feedback, submit
+
+    def _gift_asset_field(self, layout, title, widget=None):
+        label = BodyLabel(title)
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(label)
+        if widget is not None:
+            widget.setAccessibleName(title)
+            layout.addWidget(widget)
+        return label
+
+    def _gift_target_filter(self, layout, label, exclude="", initial=""):
+        """输入名称、流派或路径时直接列出主素材，选中结果才设置目标。"""
+        search = _GiftSearch(self._tr("没有匹配的饰品", "No matching gifts"), pick_target=True)
+        self._gift_asset_field(layout, label, search)
+        search.setPlaceholderText(self._tr("搜索饰品名字或素材目录", "Search name or asset folder"))
+        names = []
+        for name, entry in self._gifts.items():
+            if name == exclude:
+                continue
+            title = self._gift_identity(name)
+            index = [_gift_label_key(value) for value in (_gift_names(entry) + [title])]
+            names.append((name, title, index))
+        names.sort(key=lambda row: row[1].casefold())
+
+        def filter_targets(text):
+            query = _gift_label_key(text)
+            matches = [(name, title) for name, title, keys in names if any(query in key for key in keys)]
+            search.show_results(matches)
+
+        if initial and initial != exclude and initial in self._gifts:
+            search.set_target(initial, self._gift_identity(initial))
+            search.selectAll()
+        search.textChanged.connect(filter_targets)
+        search.browse_requested.connect(lambda: search.show_results(
+            [(name, title) for name, title, _ in names], browse=True
+        ))
+        return search
+
+    def _gift_asset_edit_done(self):
+        """如果旧快照仍在读取，丢弃它并在完成后重新发起读取。"""
+        if self._refresh_button.isEnabled():
+            self._request_catalog(force=True)
+        else:
+            self._reload_after_edit = True
+
+    def _gift_edit_name(self, alias, *, bind=False):
+        """只允许直接操作当前快照里的名称，确认时复核文件。"""
+        expected = self._alias_states.get(alias)
+        library = _gift_library(self._context)
+        if library is None or expected is None:
+            return
+        owner, issue, _revision = expected
+        parent = self._repair_rows.parentWidget().window() if self._repair_rows is not None else self._detail.window()
+        action = (self._tr("绑定主素材", "Bind to asset") if issue else self._tr("改映射", "Change mapping")
+                  ) if bind else self._tr("改识别名", "Rename recognition name")
+        button = (self._tr("绑定", "Bind") if issue else self._tr("保存映射", "Save mapping")
+                  ) if bind else self._tr("保存识别名", "Save name")
+        dialog, fields, feedback, submit = self._gift_asset_dialog(action, button, parent)
+        locale = alias.split("/")[3]
+        self._gift_asset_field(fields, self._gift_locale(locale) + "  " + _gift_alias_label(alias))
+        merge_target = ""
+        if bind:
+            choices = self._gift_target_filter(fields, self._tr("目标主素材", "Target asset"), exclude=owner or "")
+            merge = PushButton(self._tr("使用合并…", "Merge instead…"))
+            fields.addWidget(merge)
+
+            def update(*_):
+                nonlocal merge_target
+                target = choices.currentData()
+                conflict = next((name for name, (gift, problem, _) in self._alias_states.items()
+                                 if name != alias and name.split("/")[3] == locale
+                                 and target and gift == target and not problem), "")
+                merge_target = target if conflict and not issue and owner in self._gifts else ""
+                merge.setVisible(bool(merge_target))
+                submit.setEnabled(bool(target) and not conflict)
+                message = ""
+                if conflict:
+                    message = self._tr("目标已有同语言识别名「{0}」。", 'Target already has the name “{0}” in this language.').format(
+                        _gift_alias_label(conflict)
+                    )
+                    if merge_target:
+                        message += self._tr(" 如果是同一件饰品，请使用合并。", " If these are the same gift, use Merge.")
+                feedback.setText(message)
+
+            merge.clicked.connect(lambda: dialog.done(2))
+            choices.selection_changed.connect(update)
+        else:
+            name = LineEdit()
+            name.setText(_gift_alias_label(alias))
+            self._gift_asset_field(fields, self._tr("新识别名", "New recognition name"), name)
+            name.selectAll()
+
+            def update(*_):
+                value = name.text().strip()
+                label = _gift_alias_label(alias)
+                if value == label or not value:
+                    feedback.clear()
+                    submit.setEnabled(False)
+                    return
+                try:
+                    leaf = _gift_alias_leaf(value)
+                except ValueError as error:
+                    feedback.setText(str(error))
+                    submit.setEnabled(False)
+                    return
+                submit.setEnabled(leaf != alias.rsplit("/", 1)[-1])
+                warning = not issue and normalize_match_text(leaf) != normalize_match_text(label)
+                feedback.setText(self._tr("商店会用新名称匹配商品。请核对游戏内原文。",
+                                          "The shop will match the new name. Check the in-game spelling.") if warning else "")
+
+            name.textChanged.connect(update)
+
+        def commit():
+            try:
+                if self._context.requires_reload:
+                    raise ValueError(self._tr("请重载页面后再修改素材。", "Reload the page before editing assets."))
+                with ProcessLock("game"):
+                    if bind:
+                        _gift_bind_alias(library, alias, expected, choices.currentData())
+                    else:
+                        _gift_rename_alias(library, alias, expected, _gift_alias_leaf(name.text().strip()))
+            except (OSError, ValueError) as error:
+                feedback.setText(str(error))
+                return
+            self._gift_asset_edit_done()
+            dialog.accept()
+
+        update()
+        submit.clicked.connect(commit)
+        result = dialog.exec()
+        dialog.deleteLater()
+        if result == 2 and merge_target:
+            self._gift_merge_dialog(merge_target)
+
+    def _open_gift_repairs(self):
+        """在卡片网格之外修复空名称、失效引用和无效引用文件。"""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self._tr("待修复名称", "Names to repair"))
+        dialog.resize(480, 350)
+        layout = QVBoxLayout(dialog)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        self._repair_rows = QVBoxLayout(body)
+        self._repair_rows.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scroll.setWidget(body)
+        layout.addWidget(scroll)
+        self._sync_gift_repairs()
+        try:
+            dialog.exec()
+        finally:
+            self._repair_rows = None
+            dialog.deleteLater()
+
+    def _sync_gift_repairs(self):
+        """重新列出待修复名称，成功绑定后移出列表。"""
+        entries = [(alias, issue) for alias, (_target, issue, _revision) in self._alias_states.items() if issue]
+        self._repairs.setText(self._tr("待修复名称 {0}", "Names to repair {0}").format(len(entries)))
+        layout = self._repair_rows
+        if layout is None:
+            return
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        if not entries:
+            self._gift_asset_field(layout, self._tr("没有待修复的名称。", "No names to repair."))
+        reasons = {
+            "unbound": self._tr("没有映射", "No mapping"),
+            "missing": self._tr("映射的主素材已失效", "Mapped asset is unavailable"),
+            "invalid": self._tr("映射文件无效", "Invalid mapping file"),
+            "unsupported": self._tr("目录含其他内容，需人工处理", "Folder contains other files"),
+        }
+        for alias, issue in entries:
+            card = CardWidget()
+            row = QVBoxLayout(card)
+            self._gift_asset_field(row, _gift_alias_label(alias))
+            row.addWidget(CaptionLabel(self._gift_locale(alias.split("/")[3]) + " · " + reasons[issue]))
+            if issue != "unsupported":
+                actions = QHBoxLayout()
+                rename = PushButton(self._tr("改名", "Rename"))
+                bind = PushButton(self._tr("绑定主素材", "Bind to asset"))
+                rename.clicked.connect(lambda _checked=False, value=alias: self._gift_edit_name(value))
+                bind.clicked.connect(lambda _checked=False, value=alias: self._gift_edit_name(value, bind=True))
+                actions.addWidget(rename)
+                actions.addWidget(bind)
+                actions.addStretch(1)
+                row.addLayout(actions)
+            layout.addWidget(card)
+
+    def _gift_merge_dialog(self, initial=""):
+        """预览主素材合并、显示两边图片，确认后调用已有事务及回滚。"""
+        current = self._selected_gift()
+        library = _gift_library(self._context)
+        if library is None or not current:
+            return
+        dialog, fields, feedback, submit = self._gift_asset_dialog(
+            self._tr("合并饰品", "Merge gifts"), self._tr("确认合并", "Confirm merge"), self._detail.window()
+        )
+        self._gift_asset_field(fields, self._tr("当前饰品", "Current gift") + "  " + self._gift_identity(current))
+        other = self._gift_target_filter(fields, self._tr("与当前饰品合并", "Merge with"), exclude=current, initial=initial)
+        options = QVBoxLayout()
+        fields.addLayout(options)
+        pair = []
+        keep = ComboBox()
+        self._gift_asset_field(options, self._tr("保留主素材", "Keep asset"), keep)
+        choices_panel = QWidget()
+        choices_layout = QVBoxLayout(choices_panel)
+        choices_layout.setContentsMargins(0, 0, 0, 0)
+        options.addWidget(choices_panel)
+        selection = {}
+        pref_choice = None
+        baseline = None
+        preference_names = {value: self._tr(zh, en) for value, zh, en in GIFT_PREFERENCES}
+
+        def selected_plan():
+            target = keep.currentData()
+            source = next(name for name in pair if name != target)
+            names = {locale: combo.currentData() for locale, combo in selection.items()}
+            preference = pref_choice.currentData() if pref_choice else None
+            return source, target, names, preference
+
+        def update(*_):
+            if baseline is None:
+                submit.setEnabled(False)
+                return
+            source, target, names, preference = selected_plan()
+            ready = all(names.values()) and (pref_choice is None or bool(preference))
+            submit.setEnabled(ready)
+            count = len(set(baseline["assets"][source]["hashes"]) | set(baseline["assets"][target]["hashes"]))
+            feedback.setText(self._tr(
+                "合并后共 {0} 张候选图，保留「{1}」流派。旧素材路径将退役：{2}",
+                "{0} distinct images after merge. Keeps the {1} archetype. The old path will be retired: {2}",
+            ).format(count, self._keyword(self._gifts[target]["archetype"]), source))
+
+        def build_choices(*_):
+            nonlocal selection, pref_choice, baseline
+            baseline = pref_choice = None
+            selection = {}
+            target = other.currentData()
+            pair[:] = [current, target] if target else []
+            keep.blockSignals(True)
+            keep.clear()
+            while choices_layout.count():
+                widget = choices_layout.takeAt(0).widget()
+                widget.hide()
+                widget.deleteLater()
+            if not target:
+                keep.setEnabled(False)
+                keep.blockSignals(False)
+                feedback.clear()
+                update()
+                return
+            keep.setEnabled(True)
+            for gift in pair:
+                keep.addItem(self._gift_identity(gift), userData=gift)
+            keep.setCurrentIndex(0)
+            keep.blockSignals(False)
+            try:
+                baseline = gift_merge_plan(library, target, current)
+            except (OSError, ValueError) as error:
+                feedback.setText(str(error))
+                update()
+                return
+            for gift in pair:
+                hashes = baseline["assets"][gift]["hashes"]
+                photo = QLabel()
+                photo.setAccessibleName(self._gift_identity(gift))
+                pixmap = self._read_pixmap(gift, hashes[0])
+                if not pixmap.isNull():
+                    photo.setPixmap(pixmap.scaled(QSize(48, 48), Qt.AspectRatioMode.KeepAspectRatio,
+                                                  Qt.TransformationMode.SmoothTransformation))
+                self._gift_asset_field(choices_layout, self._gift_identity(gift), photo)
+
+            locales = {}
+            for alias in baseline["aliases"]:
+                if alias.startswith(GIFT_NAMES + "/"):
+                    locales.setdefault(alias.split("/")[3], []).append(alias)
+            for locale, aliases in sorted(locales.items()):
+                if len(aliases) < 2:
+                    continue
+                combo = ComboBox()
+                combo.addItem(self._tr("请选择", "Select"), userData="")
+                for alias in aliases:
+                    combo.addItem(_gift_alias_label(alias), userData=alias)
+                selection[locale] = combo
+                self._gift_asset_field(choices_layout, self._tr("保留{0}识别名", "Keep name for {0}").format(
+                    self._gift_locale(locale)), combo)
+                combo.currentIndexChanged.connect(update)
+            active = {self._preferences.get(gift) for gift in pair} & {"prefer", "consume"}
+            if len(active) > 1:
+                pref_choice = ComboBox()
+                pref_choice.addItem(self._tr("请选择", "Select"), userData="")
+                for value in sorted(active):
+                    pref_choice.addItem(preference_names[value], userData=value)
+                self._gift_asset_field(choices_layout, self._tr("保留获取偏好", "Keep acquisition preference"), pref_choice)
+                pref_choice.currentIndexChanged.connect(update)
+            update()
+
+        def commit():
+            source, target, names, preference = selected_plan()
+            try:
+                if self._context.requires_reload:
+                    raise ValueError(self._tr("请重载页面后再合并。", "Reload the page before merging."))
+                with ProcessLock("game"):
+                    fresh = UserSettings(library.data_root)
+                    saved = fresh.value["pages"].get(PAGE_ID)
+                    if saved != self._context._mirror_settings:
+                        raise ValueError(self._tr("页面设置已变化，请重载后再合并。", "Settings changed. Reload before merging."))
+                    pending = (saved or {}).get(SHOP_GIFTS_KEY, {}).get(GIFT_PREFERENCE_KEY, {})
+                    for gift in pair:
+                        effective = pending.get(gift, pending.get(self._legacy_ids.get(gift)))
+                        if (effective or GIFT_PREFERENCE_DEFAULT) != self._preferences.get(gift, GIFT_PREFERENCE_DEFAULT):
+                            raise ValueError(self._tr("获取偏好尚未保存，请保存后再合并。", "Save acquisition preferences before merging."))
+                    if gift_merge_plan(library, pair[1], current) != baseline:
+                        raise ValueError(self._tr("素材或偏好已变化，请重新预览。", "Assets or preferences changed. Preview again."))
+                    plan = gift_merge_plan(library, source, target, names, preference)
+                    if preference is None:
+                        effective = {self._preferences.get(gift) for gift in pair} & {"prefer", "consume"}
+                        plan["preference"] = next(iter(effective), GIFT_PREFERENCE_DEFAULT)
+                    commit_gift_merge(library, plan)
+                    saved = UserSettings(library.data_root).value["pages"][PAGE_ID]
+                    # 同步本页面的比较版本，后续切页或启动工作流不会回写已退役饰品。
+                    self._context.store.value["pages"][PAGE_ID] = saved
+                    self._context._mirror_settings = deepcopy(saved)
+                    self._preferences = _restore_gift_preferences(saved[SHOP_GIFTS_KEY][GIFT_PREFERENCE_KEY])
+            except (OSError, ValueError) as error:
+                feedback.setText(str(error))
+                return
+            self._active_gift = target
+            self._gift_asset_edit_done()
+            dialog.accept()
+
+        keep.currentIndexChanged.connect(update)
+        other.selection_changed.connect(build_choices)
+        submit.clicked.connect(commit)
+        build_choices()
+        dialog.exec()
+        dialog.deleteLater()
 
     def _keyword(self, archetype):
         """流派显示名：已知流派用中文/英文对照，未知流派直接显示目录名。"""
@@ -1417,6 +2063,10 @@ class ShopGiftsPage(QWidget):
     def _receive_catalog(self, snapshot, force):
         """仅在数据改变或手动刷新时更新卡片，隐藏时推迟构建卡片。"""
         self._refresh_button.setEnabled(True)
+        if self._reload_after_edit:
+            self._reload_after_edit = False
+            self._request_catalog(force=True)
+            return
         if isinstance(snapshot, Exception):
             self._issue = self._tr("无法读取饰品素材目录。", "Unable to read gift asset folders.")
             self._update_count()
@@ -1428,22 +2078,28 @@ class ShopGiftsPage(QWidget):
         self._issue = ""
         self._index_asset_groups(*snapshot)
         self._gifts = self._merge()
+        self._sync_gift_repairs()
         self._migrate_preferences(self._gifts)
         self._catalog_pending = True
         self.on_catalog_change()
         if self.isVisible():
             self._rebuild_catalog()
+        if self._in_detail_dialog:
+            self._detail_gift = ""
+            self._sync_detail()
 
     def _index_asset_groups(self, groups, aliases):
         """按素材主目录索引候选图，按名称类别保留别名。"""
         self._asset_groups = {}
         self._asset_names = {}
-        for alias, target in sorted(aliases.items()):
-            parts = alias.split("/")
-            if len(parts) == 5 and parts[:3] == ["mirror", "gift", "_names"]:
-                name = parts[4].replace("_", " ").strip()
-                if name:
-                    self._asset_names.setdefault(target, {})[parts[3]] = name
+        self._alias_states = aliases
+        self._aliases_by_gift = {}
+        for alias, (target, issue, _revision) in aliases.items():
+            if issue:
+                continue
+            locale = alias.split("/")[3]
+            self._aliases_by_gift.setdefault(target, []).append(alias)
+            self._asset_names.setdefault(target, {})[locale] = _gift_alias_label(alias)
         for logical_name, hashes in groups.items():
             parts = str(logical_name).split("/")
             if len(parts) != 4 or parts[:2] != ["mirror", "gift"] or parts[2] == "_names":
@@ -1537,7 +2193,7 @@ class ShopGiftsPage(QWidget):
         self._image_states = {}
         self._detail_gift = ""
         self._built = True
-        self._filter()
+        self._filter(force=True)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1793,11 +2449,24 @@ class ShopGiftsPage(QWidget):
             return
         self._render_more()
 
-    def _filter(self, *_):
-        """保留所有原筛选，按批重建网格。"""
+    def _filter(self, *_, force=False):
+        """更新即时结果，只在筛选结果或素材快照变化时重建网格。"""
         if not self._built:
             return
-        self._matched = self._matched_gifts()
+        matched = self._matched_gifts()
+        query = _gift_label_key(self._search.text())
+        rows = []
+        if query and self._search.hasFocus():
+            for name in matched:
+                entry = self._gifts[name]
+                labels = _gift_names(entry)
+                alias = next((label for label in labels if query in _gift_label_key(label)), labels[0])
+                details = list(dict.fromkeys((alias, entry["name"], self._keyword(entry["archetype"]))))
+                rows.append((name, " · ".join(details)))
+        self._search.show_results(rows)
+        if not force and matched == self._matched:
+            return
+        self._matched = matched
         bar = self._list.verticalScrollBar()
         bar.blockSignals(True)
         try:
@@ -1833,7 +2502,12 @@ class ShopGiftsPage(QWidget):
         self._preview.hide()
         self._zoom.hide()
         self._path_detail.clear()
-        self._language_names.clear()
+        while self._language_rows.count():
+            widget = self._language_rows.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        self._language_names.hide()
+        self._merge_button.setVisible(bool(gift_id) and len(self._gifts) > 1)
         self._detail_status.clear()
         self._detail_status.hide()
         self._candidates.hide()
@@ -1843,13 +2517,21 @@ class ShopGiftsPage(QWidget):
 
         entry = self._gifts[gift_id]
         self._detail_title.setText(f'{entry["name"]} · {self._keyword(entry["archetype"])}')
-        locale_labels = {"zh_CN": self._tr("简体中文", "Simplified Chinese"),
-                         "en": self._tr("英语", "English"), "ja_JP": self._tr("日语", "Japanese")}
-        self._language_names.setVisible(bool(entry["names"]))
-        self._language_names.setText("\n".join(
-            f"{locale_labels.get(category, category)}　{name}"
-            for category, name in entry["names"].items()
-        ))
+        aliases = self._aliases_by_gift.get(gift_id, ())
+        aliases = sorted(aliases, key=lambda alias: (alias.split("/")[3] not in entry["names"],
+                                                    alias.split("/")[3] != next(iter(entry["names"]), ""), alias))
+        for row, alias in enumerate(aliases):
+            locale = CaptionLabel(self._gift_locale(alias.split("/")[3]))
+            text = BodyLabel(_gift_alias_label(alias))
+            text.setTextFormat(Qt.TextFormat.PlainText)
+            text.setWordWrap(True)
+            rename = PushButton(self._tr("改名", "Rename"))
+            bind = PushButton(self._tr("改映射", "Change mapping"))
+            rename.clicked.connect(lambda _checked=False, value=alias: self._gift_edit_name(value))
+            bind.clicked.connect(lambda _checked=False, value=alias: self._gift_edit_name(value, bind=True))
+            for column, widget in enumerate((locale, text, rename, bind)):
+                self._language_rows.addWidget(widget, row, column)
+        self._language_names.setVisible(bool(aliases))
         self._path_detail.setText(
             self._tr("素材目录 {0}", "Asset folder {0}").format(
                 (entry.get("asset") or {}).get("logical_name") or gift_id
