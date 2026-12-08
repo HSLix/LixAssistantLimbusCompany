@@ -17,10 +17,13 @@ DOWNLOAD_POPUP_KEYWORDS = (
 # 1280x720 客户区中点；标题界面点击此处即进入游戏
 CLICK_X = 640
 CLICK_Y = 360
-# 点击后只固定等一秒让画面响应，是否离开标题界面由 task.check_game_ready 重新截图判断
+# 点击后只固定等一秒让画面响应：本 Step 不验收点击结果，是否还要再点由 task.check_game_ready
+# 重新调用本 Step（重新截图匹配标题特征）决定，最多三次
 WAIT_SECONDS = 1.0
-# 刚置前后首帧可能是全黑或未渲染帧（Run 638 证据 1），补采两帧再判定不在标题界面
-EXTRA_FRAMES = 2
+# 刚置前后首帧可能是全黑或未渲染帧（Run 638 证据 1）：只补采一帧，即最多连续截取两次后
+# 就判定不在标题界面，不再补第三帧（Run 990 第 1 帧起连续三帧都没有命中标题特征，
+# 第三次补采没有带来新信息，只是拖慢开场）
+EXTRA_FRAMES = 1
 SETTLE_SECONDS = 0.4
 
 
@@ -45,7 +48,8 @@ def _observe(ctx: RunContext) -> tuple[str, list[dict]]:
 
 @step
 def execute(ctx: RunContext) -> dict[str, str]:
-    """下载弹窗在时零输入返回；标题特征缺失时先补采帧，命中后点一次屏幕中间并交回。"""
+    """下载弹窗在时零输入返回；标题特征缺失时只补采一帧（最多连续截取两次），命中后点一次屏幕中间，
+    不等待也不验收结果。"""
     state, hits = _observe(ctx)
     frame = 1
     while state == "none" and frame <= EXTRA_FRAMES:

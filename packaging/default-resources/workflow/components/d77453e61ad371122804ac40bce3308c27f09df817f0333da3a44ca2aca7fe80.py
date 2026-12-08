@@ -74,6 +74,36 @@ def _popup_here(items: list[dict]) -> bool:
     return any(keyword in text for keyword in POPUP_TITLE_KEYWORDS)
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """镜牢结算观察函数：Exploration Complete 结算页或 Exploration Reward 结算弹窗在时为真。
+
+    与 execute 的 _page_here／_popup_here 共用同一份判据（标题区、领取按钮区、弹窗标题区），
+    只识别不点击；是否领取由 execute 按 reward_rules 与 last_result 决定。
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    items = _items(ctx, ocr_texts, ocr_centers)
+    return _page_here(items) or _popup_here(items)
+
+
 def _runtime(ctx: RunContext) -> dict:
     """返回 RunState.settings 里的 mirror.runtime 字典；不存在时返回空字典。"""
     runtime = (ctx.run_state.settings or {}).get(RUNTIME_KEY)

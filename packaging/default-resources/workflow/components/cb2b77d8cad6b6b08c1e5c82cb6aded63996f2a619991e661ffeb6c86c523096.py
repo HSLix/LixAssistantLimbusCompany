@@ -50,6 +50,38 @@ def _main_page(ctx: RunContext) -> str:
     return ""
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """退出镜牢流程观察函数：Dungeon Progress 弹窗（To Window）开着时为真，只识别不点击。
+
+    寻路页本身不算本流程（否则会和 sub_workflow.mirror_pathfind 的页面判据重叠），
+    弹窗判据直接委托 step.mirror_exit_leave_path.condition，与 execute 共用同一份实现。
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    items = _items(ctx, ocr_texts, ocr_centers)
+    return bool(ctx.condition(
+        "step.mirror_exit_leave_path", popup_text=_texts(items, POPUP_REGION)
+    ))
+
+
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str | bool]:
     """

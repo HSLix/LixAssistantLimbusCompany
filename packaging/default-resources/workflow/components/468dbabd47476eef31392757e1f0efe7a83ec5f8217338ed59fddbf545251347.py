@@ -49,6 +49,36 @@ def _region_text(items: list[dict], region: dict[str, int]) -> str:
     return _norm(" ".join(parts))
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """终止探索弹窗观察函数：Dungeon Progress 弹窗或放弃确认弹窗在时为真，只识别不点击。
+
+    寻路页本身不算本流程（由 sub_workflow.mirror_pathfind.condition 判定），
+    弹窗区域与中英文放弃文案与 execute 同一份（不再由上层重复维护）。
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    popup = _region_text(_items(ctx, ocr_texts, ocr_centers), POPUP_REGION)
+    return PROGRESS_KEYWORD in popup or any(label in popup for label in FORFEIT_LABELS)
+
+
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str | bool]:
     """

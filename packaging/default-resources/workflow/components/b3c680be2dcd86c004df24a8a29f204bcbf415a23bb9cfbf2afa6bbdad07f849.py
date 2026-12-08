@@ -38,6 +38,7 @@
 名字行反推出的位置与模板命中共用同一套 Purchased／已处理几何。"""
 import re
 import unicodedata
+from typing import Literal
 
 from lalc import ExecutionFailure, RunContext, sub_workflow, ocr_condition_args
 
@@ -257,12 +258,40 @@ def _region_text(ctx: RunContext, region: dict[str, int]) -> str:
     return _items_text(_screen_items(ctx), region)
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
 def condition(
-    ctx: RunContext, *, title: str | None = None, tabs: str | None = None,
+    ctx: RunContext,
+    *,
+    kind: Literal["page", "keyword_popup"] = "page",
+    title: str | None = None,
+    tabs: str | None = None,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
 ) -> bool:
-    """商店标题和至少两类页签同时出现才判断为商店，不把刷新按钮作为页面依据。"""
+    """商店页观察函数，按 kind 提供两种判据（都只识别、不点击）：
+
+    - page（默认）：左上角 Shop 标题 + 左下角至少两类页签才算商店，不把刷新按钮作为页面依据；
+    - keyword_popup：Keywords Refresh 弹窗（与 _keyword_popup_open 同一份实现），供上层把
+      「商店 - 关键词刷新」也按商店页分派，不再各自维护标题区域与关键词表。
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    if kind == "keyword_popup":
+        return _keyword_popup_open(_items(ctx, ocr_texts, ocr_centers))
     if title is None or tabs is None:
-        items = _screen_items(ctx)
+        items = _items(ctx, ocr_texts, ocr_centers)
         title = _items_text(items, SHOP_TITLE_REGION)
         tabs = _items_text(items, SHOP_TABS_REGION)
     title, tabs = _norm(title), _norm(tabs)

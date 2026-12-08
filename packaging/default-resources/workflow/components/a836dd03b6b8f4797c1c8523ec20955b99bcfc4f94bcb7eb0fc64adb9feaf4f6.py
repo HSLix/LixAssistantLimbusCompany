@@ -19,10 +19,9 @@ CN_CHOICES_REGION = {"x": 690, "y": 96, "width": 140, "height": 60}
 # 标题文字不是「选项」，CN_CHOICES_REGION 的「选项」判据不会命中，必须单独分流给 step.event_effect_pick
 CN_EFFECT_REGION = {"x": 500, "y": 140, "width": 300, "height": 60}
 # 英文界面的同名标题按中文标题直译推断，尚未现场采集：只用于把英文界面也认成这一页
-# 中文界面判定选人页：底部成功率档次是「极低／低／普通／高／极高」（Run 731 现场档次标签行 y≈618）。
-# 英文档次素材不命中，只靠右下角灰化 SKIP 会把判定页当成叙述页反复按 Enter
-CN_TIER_REGION = {"x": 30, "y": 596, "width": 620, "height": 44}
-CN_TIER_WORDS = ("极低", "低", "普通", "高", "极高")
+# 中文界面判定选人页：底部档次行是「极低／低／普通／高／极高」。
+# 这一判据（含英文五档素材与 0.8 阈值）只在 step.event_check_select 维护，
+# 本层通过 ctx.condition("step.event_check_select") 复用，不再保留区域与词表副本。
 # 战斗准备界面判据：右下角 clear selection 按钮，识别到即作为事件退出信号
 # 战斗场景素材：事件结束后可能直接进入战斗（与 sub_workflow.battle_till_end 的
 # CONTINUE_BATTLE_ASSETS 保持一致），命中即作为事件退出信号，交回上层战斗处理
@@ -77,16 +76,8 @@ ADVANTAGE_REGION = {"x": 820, "y": 100, "width": 380, "height": 100}
 # 中文不利是「不利」，不含「有利」子串，不会误判
 # 判定提示面板的推进改由 step.event_advantage_proceed 完成：复查入口后点击一次右下角固定坐标，
 # 这里不再自己调 control 动作，也不按 Enter
-# 判定选择阶段改用成功率档次标签素材判定：任意一档命中就算在选罪人，不再依赖 OCR 文案
-PASS_TIER_ASSETS = (
-    "event/pass/veryhigh",
-    "event/pass/high",
-    "event/pass/normal",
-    "event/pass/low",
-    "event/pass/verylow",
-)
-# 五档成功率标签统一使用 0.8 的模板匹配阈值（observe.match_asset 默认 0.9，更严格）
-PASS_TIER_THRESHOLD = 0.8
+# 判定选择阶段的档次判据（五个 event/pass 素材、0.8 阈值、中文档次行文字）只在
+# step.event_check_select 维护，本层通过它的 condition 复用，不再保留素材表与阈值副本。
 PATH_KEYWORD = "exploring"
 # 未命中任何 Step 的无效循环上限，以及整体循环上限（防止无界循环）
 MAX_INVALID = 3
@@ -119,6 +110,20 @@ def _screen_items(ctx: RunContext) -> list[dict]:
     """对当前帧整屏 OCR 一次，返回全部条目；本轮后续的区域文字判断都从这一份结果里过滤。"""
     result = ctx.action("observe.ocr") or {}
     return list(result.get("items") or [])
+
+
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
 
 
 def _text_in(items: list[dict], region: dict[str, int]) -> str:
@@ -244,6 +249,54 @@ def _page(
     if ctx.condition("step.event_skip_narrative", asset=event_skip_asset):
         return "narrative"
     return "unknown"
+
+
+# 事件内部页面：这些情景由本子流程推进，其余（寻路／奖励卡／饰品页／到手弹窗／战斗准备／战斗／
+# Luxcavation 关卡）都是事件结束后的出口页，由上层各自的分支处理。
+EVENT_PAGES = (
+    "choices",
+    "effect",
+    "result",
+    "check_select",
+    "advantage",
+    "continue",
+    "narrative",
+    "grey_skip",
+)
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    entry: Literal["exp", "thread", "mirror"],
+    event_choices_asset: str,
+    event_result_asset: str,
+    event_skip_asset: str,
+    event_grey_skip_asset: str,
+    path_train_asset: str,
+    gift_get_asset: str,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """事件页观察函数：当前帧属于事件内部页面（选项／效果／结果／判定选人／判定提示／叙述／灰化 SKIP）时为真。
+
+    页面分类直接复用 execute 的 _page（中英文判据、模板与优先级只在本文件维护），只识别不点击；
+    事件出口页（寻路页、奖励卡页、楼层饰品页、E.G.O Gift GET! 到手弹窗、战斗准备页、战斗、
+    Luxcavation 关卡页）一律返回 False，交上层按各自分支分派。
+    entry 与各素材参数与 execute 保持一致，调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用。
+    """
+    page = _page(
+        ctx,
+        _items(ctx, ocr_texts, ocr_centers),
+        entry,
+        event_choices_asset,
+        event_result_asset,
+        event_skip_asset,
+        event_grey_skip_asset,
+        path_train_asset,
+        gift_get_asset,
+    )
+    return page in EVENT_PAGES
 
 
 def _server_error(items: list[dict]) -> bool:

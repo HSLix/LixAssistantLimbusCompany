@@ -1,4 +1,4 @@
-"""镜牢寻路页面：识别前方三列节点，在第一列里按优先级点击第 attempt 个候选一次。"""
+"""镜牢寻路页面：识别前方三列节点，在第一列里按优先级点击一个还没点过的候选一次。"""
 from lalc import RunContext, step
 
 EVENT_ASSET = "mirror/node/event"
@@ -213,6 +213,22 @@ def _row_index(node_y: int) -> int:
     """按节点区域高度三等分把节点纵坐标归到上、中、下三行，越界时夹到首尾行。"""
     row = (node_y - REGION["y"]) // ROW_HEIGHT
     return min(max(int(row), 0), len(ROW_LABELS) - 1)
+
+
+def _tried_row_set(tried_rows) -> set[int]:
+    """
+    把上层传入的「第一列已点过的行号」整理成集合：只认 0～行数-1 的整数，
+    其余值（None、字符串、越界数字）直接忽略，不影响本步继续挑候选。
+    """
+    tried = set()
+    for value in tried_rows or []:
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and 0 <= value < len(ROW_LABELS)
+        ):
+            tried.add(value)
+    return tried
 
 
 def _column_index(node_x: int):
@@ -459,25 +475,31 @@ def _path_page(ctx: RunContext) -> bool:
 
 
 @step
-def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[str, int]:
+def execute(
+    ctx: RunContext, *, prefer_y: int = 340, tried_rows: list[int] | None = None
+) -> dict[str, int]:
     """
-    识别镜牢寻路页三列节点，按「寻路节点权重」比较第一列各候选成本最低的路线，点击一个候选。
+    识别镜牢寻路页三列节点，按「寻路节点权重」比较第一列各候选成本最低的路线，
+    在第一列里挑一个还没点过的候选点击一次。
     流程：
     1. 截图复查右上角寻路界面按钮，不足两个时零输入返回。
     2. 识别六类节点（boss 检测已下线），归到固定三列（x=380/630/890，左右各 ±70）与三行
        （上/中/下），打一份网格日志。
-    3. 第一列只有一个节点时跳过路线规划、直接点击它（提速路径）。
-    4. 第一列有多个节点时读取 settings[mirror.settings][path_node_weights]（兼容顶层旧键）：
+    3. 上层传入 tried_rows（第一列已点过的行号，0=上、1=中、2=下）：本步只在当前帧第一列里
+       挑行号不在其中的候选，不沿用上一帧的候选序号（第一列本来就不一定有 3 个候选）。
+    4. 第一列只有一个节点时跳过路线规划、直接点击它（提速路径）；这一行已点过就零输入返回。
+    5. 第一列有多个节点时读取 settings[mirror.settings][path_node_weights]（兼容顶层旧键）：
        路径成本＝节点权重之和，
        相邻列同行进入按原权重，相邻行（跨一行）进入把目标节点权重乘以「可能交错线路成本」；
        跨两行不算路线；比较第一列各节点各自最便宜的路，成本低者优先，同成本按离火车头
        默认行（第二行）近、再按行号靠上。火车头到第一列不参与成本计算。
-    5. attempt 是本次要试的第一列候选序号（1 起，按成本升序）；点下去没出现 Enter 时上层换下一个。
-    6. 点击 x 固定为第一列 380，y 用识别到的节点本体纵坐标；点击后固定等 1 秒交回上层检测 Enter。
-    返回 {"first_count", "candidate_count", "attempt", "clicked", "row"}；clicked=1 表示本次已点击，
-    row 是本次点击节点所在的第一列行号（0=上、1=中、2=下），未点击时为 -1；
-    上层据此在保底阶段跳过同一行的固定点，避免重复点刚点过的位置。
-    prefer_y 仅为兼容旧调用保留，不再参与排序。
+    6. 第一列候选行都已点过、或第一列本来没有节点时零输入返回，由上层进入固定点保底；
+       这两种都是正常稳态，只记 info，不占 warning。
+    7. 点击 x 固定为第一列 380，y 用识别到的节点本体纵坐标；点击后固定等 1 秒交回上层检测 Enter。
+    返回 {"first_count", "candidate_count", "untried_count", "clicked", "row"}；
+    clicked=1 表示本次已点击，row 是本次点击节点所在的第一列行号（0=上、1=中、2=下），
+    未点击时为 -1；上层据此把这一行加进 tried_rows，并在保底阶段跳过同一行的固定点，
+    避免重复点刚点过的位置。prefer_y 仅为兼容旧调用保留，不再参与排序。
     """
     ctx.action("observe.capture_screen")
     if not _path_page(ctx):
@@ -489,7 +511,7 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
         return {
             "first_count": 0,
             "candidate_count": 0,
-            "attempt": attempt,
+            "untried_count": 0,
             "clicked": 0,
             "row": -1,
         }
@@ -506,7 +528,7 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
         return {
             "first_count": 0,
             "candidate_count": 0,
-            "attempt": attempt,
+            "untried_count": 0,
             "clicked": 0,
             "row": -1,
         }
@@ -522,27 +544,30 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
         return {
             "first_count": 0,
             "candidate_count": 0,
-            "attempt": attempt,
+            "untried_count": 0,
             "clicked": 0,
             "row": -1,
         }
 
-    # 提速：第一列只有一个节点，不做三列路线规划，直接点击；已试过一次就不再重复点，交回上层保底
+    tried = _tried_row_set(tried_rows)
+
+    # 提速：第一列只有一个节点，不做三列路线规划，直接点击；这一行已经点过就不再重复点，交回上层保底
     if len(first_column) == 1:
-        if attempt != 1:
+        chosen = first_column[0]
+        row = _row_index(chosen["node"][1])
+        if row in tried:
             ctx.log(
-                f"第一列只有 1 个节点，第 {attempt} 次尝试不再重复点击，交回上层进入固定点保底",
-                level="warning",
+                f"第一列只有 1 个节点（{KIND_LABELS[chosen['kind']]}，行{row + 1}）且这一行已点过，"
+                "本步不重复点击，交回上层进入固定点保底",
+                level="info",
             )
             return {
                 "first_count": 1,
                 "candidate_count": 1,
-                "attempt": attempt,
+                "untried_count": 0,
                 "clicked": 0,
                 "row": -1,
             }
-        chosen = first_column[0]
-        row = _row_index(chosen["node"][1])
         ctx.log(
             f"第一列只有 1 个节点（{KIND_LABELS[chosen['kind']]}，行{row + 1}），"
             "跳过路线规划直接点击"
@@ -551,7 +576,7 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
         return {
             "first_count": 1,
             "candidate_count": 1,
-            "attempt": 1,
+            "untried_count": 1,
             "clicked": 1,
             "row": row,
         }
@@ -562,24 +587,31 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
     ranked = _rank_first(grid, best)
     ctx.log(_routes_text(ranked, weights, interleave), screenshot=True)
 
-    if attempt < 1 or attempt > len(ranked):
-        # 候选数比上层记录少（识别结果变化）：不点击，交回上层重新观察并换下一个候选
+    # 只在当前帧里挑还没点过的行：不沿用上一帧的候选序号，第一列本来就不一定有 3 个候选，
+    # 两次点击之间识别结果也可能变，所以这里不存在“序号越界”这种伪异常
+    remaining = [item for item in ranked if item["row"] not in tried]
+    if tried:
         ctx.log(
-            f"第一列目前有 {len(ranked)} 个候选，第 {attempt} 次尝试超出范围，本步不点击",
-            level="warning",
-            screenshot=True,
+            f"第一列已点过的行 {[ROW_LABELS[row] for row in sorted(tried)]}，"
+            f"本次只在未点过的 {len(remaining)} 个候选里挑成本最低的"
+        )
+    if not remaining:
+        # 第一列候选行全点过属于正常稳态（第一列不一定有 3 个候选），只记 info
+        ctx.log(
+            f"第一列 {len(ranked)} 个候选所在的行都已点过，本步不点击，交回上层进入固定点保底",
+            level="info",
         )
         return {
             "first_count": len(first_column),
             "candidate_count": len(ranked),
-            "attempt": attempt,
+            "untried_count": 0,
             "clicked": 0,
             "row": -1,
         }
 
-    chosen = ranked[attempt - 1]
+    chosen = remaining[0]
     ctx.log(
-        f"按最低成本点击第 {attempt}/{len(ranked)} 个候选：{KIND_LABELS[chosen['kind']]} "
+        f"按最低成本点击未点过的第 1/{len(remaining)} 个候选：{KIND_LABELS[chosen['kind']]} "
         f"行{chosen['row'] + 1}，总成本 {chosen['cost']:.1f}，"
         f"路线 {[KIND_LABELS[kind] for _, _, kind in chosen['path']]}"
     )
@@ -587,7 +619,7 @@ def execute(ctx: RunContext, *, prefer_y: int = 340, attempt: int = 1) -> dict[s
     return {
         "first_count": len(first_column),
         "candidate_count": len(ranked),
-        "attempt": attempt,
+        "untried_count": len(remaining),
         "clicked": 1,
         "row": chosen["row"],
     }

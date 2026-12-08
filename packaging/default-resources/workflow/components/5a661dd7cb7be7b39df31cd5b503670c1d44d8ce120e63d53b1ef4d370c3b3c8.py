@@ -170,6 +170,10 @@ def condition(
     弹窗文案（Server Error／网络连接不稳定／Cannot operate the game）直接抛错交恢复规则，本步不点击；
     Could Not Load Notice 也算通用等待分支：由 step.wait_normal_transition 识别到就立即点 Confirm 再复查，
     本步只负责把它从业务／未知分支里拉出来，不在检测阶段点击。
+
+    约定：本 condition 是「过渡中」判据，按约定不并入任何 Subworkflow 的页面 condition。
+    过渡帧是暂时不可判定，上层应先判过渡、再判页面（各子流程的 execute 已这样做），
+    否则 CONNECTING／Now Loading 帧会把整页判成「不在本页」而误分派、重复输入。
     """
     items = _items(ctx, ocr_texts, ocr_centers)
     error_text = _text(items, _scaled(SERVER_ERROR_BOX, width, height))

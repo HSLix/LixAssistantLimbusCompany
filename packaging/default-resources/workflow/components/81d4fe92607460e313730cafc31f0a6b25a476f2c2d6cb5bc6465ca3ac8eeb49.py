@@ -46,7 +46,9 @@ MAX_CLICK_TRANSITION_WAITS = 1
 # 交回前固定等待：按 Enter 后等 1 秒让节点加载起步，然后直接退回 task.mirror 大循环重新分派
 ENTER_SETTLE_SECONDS = 1.0
 # 节点识别与路线规划都在 step.mirror_path_select_node 内完成：本层只读它返回的
-# first_count（第一列识别到几个节点）与 clicked（本次是否点击），不再复制一份识别逻辑
+# first_count（第一列识别到几个节点）与 clicked（本次是否点击），不再复制一份识别逻辑；
+# 「第一列已点过的行」由本层的 clicked_rows 传给该步，Step 只在当前帧里挑未点过的候选，
+# 不再传跨帧的候选序号（第一列本来就不一定有 3 个候选，序号会越界）
 # 火车头复位预算：火车头离开 (140,330)±TARGET_TOLERANCE 就是一个复位周期。
 # 拖拽 Step 已不限单次位移（速度按残差距离分档 200/150/100px/s），并按统一收手系数 0.9 只走残差的 90%，
 # 火车头在地图最右边时（残差上千像素）需要连拖几次，所以预算改成“有进展就续期”：
@@ -257,8 +259,9 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     保底并重新打乱顺序，最多 MAX_PROBE_ROUNDS 轮，超出抛 path_probe_exhausted。
     保底阶段本张地图不再重跑 step.mirror_path_select_node（该步含三次 SIFT，实测约 3 秒），
     只有换图（正常过渡，probe_stage 复位）才重新回到候选识别阶段。
-    某个候选点下去没弹出 Enter 确认弹窗（例如节点不可点），下一轮 attempt 加一，
-    换本次规划里的下一个候选，直到列内候选点完才走固定点保底。
+    某个候选点下去没弹出 Enter 确认弹窗（例如节点不可点），下一轮把这一行加入 tried_rows，
+    在当前帧里换下一个还没点过的候选；某一帧第一列的候选行都已点过（第一列本来就不一定有 3 个）
+    是正常稳态，只记 info 并进入固定点保底，不再用跨帧的候选序号判断。
     每次候选点击或保底点击后，点击 Step 内已固定等待 1 秒，
     编排层再新截帧做有界观察：先处理 CONNECTING／Now Loading 过渡，过渡结束检测 Enter，
     命中就调用一次 step.mirror_path_enter_node，再等 1 秒后直接返回（page=entered），
@@ -287,8 +290,9 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     # （Run 645：点开节点后火车头变成选中高亮外观，SIFT 在 (331,232)/(469,258) 反复命中，
     # 主循环把「火车头不在起点」当成地图没摆正，连拖六次，Enter 弹窗始终没被按下）
     node_click_started = False
-    # 第一列已经按优先级点过几个候选：每次点完没出现 Enter 就加一，换下一个候选；
-    # 只有确认换了新地图（正常过渡）才复位，避免反复点同一个不可点的节点
+    # 第一列已经点过几次候选（只用于日志与分支计数序号，含行号无效的异常情况）：
+    # 每次点完没出现 Enter 就加一；真正“点过哪些行”记录在 clicked_rows，
+    # 只有确认换了新地图（正常过渡）才一起复位，避免反复点同一个不可点的节点
     column_attempt = 0
     # 本轮保底周期内已经点过几个固定点（1~PROBE_POINT_COUNT）：每点一个就检测一次 Enter，
     # 没出现才继续点下一个；三个固定点都试完才把 probe_round 加一、重新开始一轮保底
@@ -297,8 +301,9 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     # 本轮保底固定点的点击顺序（PROBE_POINTS 的 1 起下标）：每开始一轮保底随机打乱一次，
     # 同一轮内按此顺序依次尝试，避免每次都固定从同一个坐标开始
     probe_order: list[int] = []
-    # 本张地图第一列已经点过的行号（0=上、1=中、2=下）：保底阶段按它跳过同行的固定点，
-    # 避免重复点第一列刚点过的同一行；只有换图（正常过渡）才复位
+    # 本张地图第一列已经点过的行号（0=上、1=中、2=下）：既作为 tried_rows 传给
+    # step.mirror_path_select_node（让它只挑还没点过的候选，不靠跨帧序号），
+    # 也用于保底阶段跳过同行的固定点；只有换图（正常过渡）才复位
     clicked_rows: set[int] = set()
     # 是否已进入保底阶段：进入后本张地图不再重跑 step.mirror_path_select_node（该步含三次 SIFT，
     # 实测约 3 秒），直接按保底随机顺序点固定点；只有换图（正常过渡）才回到候选识别阶段
@@ -468,7 +473,7 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
         # step.mirror_path_select_node（该步含三次 SIFT，实测约 3 秒），直接按保底顺序继续点固定点；
         # 只有换图（正常过渡）把 probe_stage 复位，才重新回到候选识别阶段
         if not probe_stage:
-            selection = ctx.call("step.mirror_path_select_node", attempt=column_attempt + 1)
+            selection = ctx.call("step.mirror_path_select_node", tried_rows=sorted(clicked_rows))
             clicked = 0
             clicked_row = -1
             if isinstance(selection, dict):
@@ -513,11 +518,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
                     }
                 continue
 
-            # 本次没有点击（第一列无节点或候选已试完）：进入保底阶段并停用候选识别
+            # 本次没有点击（第一列无节点或当前帧的候选行都已点过）：进入保底阶段并停用候选识别
             probe_stage = True
             ctx.log(
-                f"第{round_index}轮：第一列识别到 {first_count} 个节点，第 {column_attempt + 1} 次尝试"
-                "没有点击（第一列无节点或候选已试完），进入固定点保底；"
+                f"第{round_index}轮：第一列识别到 {first_count} 个节点，已点过第一列 "
+                f"{[ROW_LABELS[row] for row in sorted(clicked_rows)]} 行，本次没有可点的候选"
+                "（第一列无节点或候选都已试过），进入固定点保底；"
                 "本张地图此后不再重跑节点识别，只有换图才恢复"
             )
         # 保底计划：probe_attempt 为 0 表示开始新一轮保底。先按第一列已经点过的行剔除同一行的固定点，

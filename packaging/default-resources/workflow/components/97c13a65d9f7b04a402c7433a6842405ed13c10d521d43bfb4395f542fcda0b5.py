@@ -44,6 +44,41 @@ def _region_texts(items: list[dict], region: dict[str, int]) -> str:
 
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """终止探索相关页面观察函数：入口信息栏 Before Entry、结算／进入提示弹窗、
+    Dungeon Progress 弹窗或镜牢入口页中有任一命中时为真。
+
+    与 execute 的分派判据同一套区域与文案（入口信息栏、弹窗区、入口页模板），只识别不点击；
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    items = _items(ctx, ocr_texts, ocr_centers)
+    if BEFORE_TEXT in _region_texts(items, INFO_REGION):
+        return True
+    popup = _region_texts(items, POPUP_REGION)
+    if REWARD_TEXT in popup or "willyouenter" in popup or "dungeonprogress" in popup:
+        return True
+    return bool(ctx.action("observe.match_asset", asset="mirror/entry"))
+
+
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str | bool]:
     """优先等待正常过渡，再有界分派；同一分支连续第四次命中或总预算耗尽时失败。"""

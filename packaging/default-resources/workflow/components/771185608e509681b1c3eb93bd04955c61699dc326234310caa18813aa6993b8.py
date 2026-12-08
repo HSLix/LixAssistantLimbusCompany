@@ -46,6 +46,7 @@ mirror/gift/_names/<locale>/<名字> 指向的主素材 ∪「饰品配置」条
 """
 import re
 import unicodedata
+from typing import Literal
 
 from lalc import ExecutionFailure, RunContext, sub_workflow
 
@@ -180,21 +181,28 @@ def _fuse_popup_open(items: list) -> bool:
 def condition(
     ctx: RunContext,
     *,
+    kind: Literal["page", "keyword_popup"] = "page",
     ocr_texts: list[str] | None = None,
     ocr_centers: list[list[int]] | None = None,
 ) -> bool:
-    """融合页（Fuse E.G.O Gift）观察函数：融合页判据的唯一来源。
+    """融合页观察函数（融合页判据的唯一来源），按 kind 提供两种判据（都只识别、不点击）：
 
+    - page（默认）：Fuse E.G.O Gift／中文「合成E.G.O饰品」标题；
+    - keyword_popup：Fusion - Keyword Selection 弹窗与 Select a Keyword 提示
+      （与 _keyword_popup_open 同一份实现），供上层把这个流派选择弹窗也按融合页分派，
+      不再各自维护标题区域与关键词表。
     调用方本帧已有全屏 OCR（`**ocr_condition_args({"items": items})`）时直接复用，不重复识别；
-    没传就自己读一次当前帧（不刷新截图、不做任何输入）。标题区域与中英文关键词只在本文件维护，
-    以后把素材模板换成 OCR／改区域或关键词，都只改这里，调用方无需跟着改。
+    没传就自己读一次当前帧（不刷新截图、不做任何输入）。标题区域与中英文关键词只在本文件维护。
     """
-    if ocr_texts is None or ocr_centers is None:
-        return _fuse_popup_open(_ocr_items(ctx))
-    items = [
-        {"text": text, "centerxy": point}
-        for text, point in zip(ocr_texts, ocr_centers, strict=True) if len(point) == 2
-    ]
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        items = _ocr_items(ctx)
+    else:
+        items = [
+            {"text": text, "centerxy": point}
+            for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+        ]
+    if kind == "keyword_popup":
+        return _keyword_popup_open(items)
     return _fuse_popup_open(items)
 
 

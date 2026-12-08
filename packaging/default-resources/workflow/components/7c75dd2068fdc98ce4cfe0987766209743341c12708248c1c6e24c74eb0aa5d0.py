@@ -137,14 +137,67 @@ def _region_text(ctx: RunContext, region: dict[str, int]) -> str:
     return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
 
 
-def _theme_page(ctx: RunContext) -> bool:
-    """主题包选择页特征：标题区域读到 SELECT FLOOR 与 THEME PACK，或中文「主题卡包」。"""
-    header = _region_text(ctx, HEADER_REGION)
+def _screen_items(ctx: RunContext) -> list[dict]:
+    """对当前帧整屏 OCR 一次，返回全部条目；标题区判据从这份结果里过滤。"""
+    result = ctx.action("observe.ocr") or {}
+    return list(result.get("items") or [])
+
+
+def _in_region(item: dict, region: dict[str, int]) -> bool:
+    """该 OCR 条目的中心是否落在给定区域。"""
+    center = item.get("centerxy") or (0, 0)
+    x, y = int(center[0]), int(center[1])
+    return (
+        int(region["x"]) <= x <= int(region["x"]) + int(region["width"])
+        and int(region["y"]) <= y <= int(region["y"]) + int(region["height"])
+    )
+
+
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def _theme_page_items(items: list[dict]) -> bool:
+    """从一份 OCR 条目里判定主题包选择页：标题区同时含 SELECT FLOOR 与 THEME PACK，或中文「主题卡包」。"""
+    texts = [
+        str(item.get("text", ""))
+        for item in items
+        if item.get("text") and _in_region(item, HEADER_REGION)
+    ]
+    raw = " ".join(texts)
+    header = _norm(raw)
     if "selectfloor" in header and "themepack" in header:
         return True
-    result = ctx.action("observe.ocr", region=HEADER_REGION) or {}
-    raw = " ".join(str(item.get("text", "")) for item in (result.get("items") or []))
     return HEADER_KEYWORD_ZH in raw
+
+
+def _theme_page(ctx: RunContext) -> bool:
+    """主题包选择页特征（整屏 OCR 后按标题区过滤，与 condition 共用同一份判定）。"""
+    return _theme_page_items(_screen_items(ctx))
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """主题包选择页观察函数：标题区读到 SELECT FLOOR + THEME PACK 或中文「主题卡包」时为真。
+
+    与 execute 的 _theme_page 共用同一份标题判据（区域与中英文关键词只在本文件维护），
+    只识别不点击；调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    return _theme_page_items(_items(ctx, ocr_texts, ocr_centers))
 
 
 def _details(ctx: RunContext) -> list:

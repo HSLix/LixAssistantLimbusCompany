@@ -101,6 +101,36 @@ def _state(ctx: RunContext, items: list[dict]) -> tuple[str, str]:
     return "other", title
 
 
+def _items(
+    ctx: RunContext,
+    ocr_texts: list[str] | None,
+    ocr_centers: list[list[int]] | None,
+) -> list[dict]:
+    """把调用方同一帧的 OCR 文字／中心点还原成条目；没传就自己读一次当前帧（不刷新截图）。"""
+    if ocr_texts is None or ocr_centers is None or len(ocr_texts) != len(ocr_centers):
+        return _screen_items(ctx)
+    return [
+        {"text": text, "centerxy": point}
+        for text, point in zip(ocr_texts, ocr_centers) if len(point) == 2
+    ]
+
+
+def condition(
+    ctx: RunContext,
+    *,
+    ocr_texts: list[str] | None = None,
+    ocr_centers: list[list[int]] | None = None,
+) -> bool:
+    """奖励卡页观察函数：可选卡片页或「未选择奖励」确认弹窗在时为真，只识别不点击。
+
+    与 execute 的 _state 共用同一份页面分类，不再由上层重复维护标题区域与弹窗关键词。
+    拿到饰品的 E.G.O Gift GET! 到手弹窗不算本页（它由上层按 gift_get 分支处理）。
+    调用方本帧已有整屏 OCR 时传 ocr_texts／ocr_centers 复用，不重复识别。
+    """
+    page, _evidence = _state(ctx, _items(ctx, ocr_texts, ocr_centers))
+    return page in ("reward_card", "popup")
+
+
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str | bool]:
     """

@@ -26,7 +26,8 @@ STAR_DIALOG_KEYWORDS = (
 # 该通知盖在寻路页等业务页之上，压暗后的页面模板（含 mirror/train_head）都不再命中，
 # 只能落到 unknown，连续第四次就撞分支上限失败。用两句文案单独识别，交 step.mirror_weekly_reset_cancel
 # 点一次 Cancel 留在当前探索；Confirm 会离开本次探索转到 Window，不采用。
-GIFT_ASSET = "mirror/gift_select"
+# 饰品选择页（Selected E.G.O Gift／Refuse Gift）判据由 sub_workflow.mirror_gift_select.condition 提供，
+# 这里不再保留素材名副本。
 # E.G.O Gift Search 饰品搜索页（入口页打开 ActivateGiftSearch 后出现）：左上角标题 E.G.O Gift Search
 # 是本页独有文案（1280x720 现场实测文字中心 (243,46)）。它与饰品选择页共用右侧 Selected E.G.O Gift
 # 横幅（素材 mirror/gift_select 两页都会命中），搜索页卡片上还有与楼层饰品页相同的手形图标，
@@ -84,17 +85,9 @@ SHOP_TITLE_REGION = {"x": 150, "y": 92, "width": 280, "height": 58}
 # 商店的技能替换弹窗会盖住商店页（左上角 Shop 标题被挡住），用弹窗标题 Replace <罪人>'s Skill 单独识别
 SHOP_SKILL_TITLE_REGION = {"x": 180, "y": 105, "width": 430, "height": 60}
 SHOP_SKILL_TITLE_KEYWORDS = ("replace", "skill")
-# 商店的 Keyword Refresh 弹窗（Shop - Keyword Refresh）同样盖住 Shop 标题与商品区：
-# 英文标题用素材 mirror/shop/shop_keyword_refresh（388x37）模板识别，中文标题用文字兜底；
-# 否则 Run 中途停在弹窗上会落到 unknown 无法回到购买循环
-SHOP_KEYWORD_TITLE_ASSET = "mirror/shop/shop_keyword_refresh"
-SHOP_KEYWORD_TITLE_REGION = {"x": 300, "y": 100, "width": 620, "height": 52}
-SHOP_KEYWORD_TITLE_THRESHOLD = 0.85
-# 中文界面标题是「商店 - 关键词刷新」（Run 828 现场 1280x720 文字中心 (530,128)），英文模板不命中：
-# 标题区同时含「关键词」与「刷新」（英文 keyword／refresh）也算商店情景。这一条必须排在
-# 融合页的「关键词」判定之前，否则中文弹窗会被误判成 Fusion - Keyword Selection、
-# 交给融合流程按流派确认，白花一次关键词刷新的 Cost（Run 828 现场）。
-SHOP_KEYWORD_TITLE_KEYWORDS = (("关键词", "刷新"), ("keyword", "refresh"))
+# 商店的 Keyword Refresh 弹窗同样盖住 Shop 标题与商品区，判据由
+# sub_workflow.mirror_shop.condition(kind="keyword_popup") 提供（标题／按钮文字判据只在那个文件维护），
+# 本层不再保留区域与关键词副本；该分支仍排在融合页「关键词选择」判定之前。
 # 已买过的商店卡片被再点一次时，游戏弹的是只读的 E.G.O Gift Info 弹窗（只有 Confirm）：它压暗商店页，
 # 刷新按钮模板与 Shop 标题都不再可靠（Run 487 就是靠漏网的 Shop 标题反复判成商店）。
 # 单独识别它并交 step.mirror_shop_gift_pick 关掉，避免在本层反复重入商店子流程直到撞分支上限。
@@ -103,13 +96,8 @@ GIFT_INFO_TITLE_KEYWORD = "egogiftinfo"
 # 中文界面标题是「E.G.O饰品信息」一类写法，标题区同时出现「饰品」与「信息」即算命中
 GIFT_INFO_TITLE_KEYWORDS_ZH = ("饰品", "信息")
 # 商店的 Fuse E.G.O Gift 融合页与 Fusion - Keyword Selection 流派弹窗都会盖住商店页：
-# 分别识别为融合情景，交 sub_workflow.mirror_shop_fuse 继续或关闭，避免落到 unknown。
-# 融合页判据只由 sub_workflow.mirror_shop_fuse.condition 维护（标题区域与中英文关键词都在那里）：
-# 本层只查 condition 并复用本帧 OCR，不再复制一套标题文字判定。
-FUSE_KEYWORD_TITLE_REGION = {"x": 380, "y": 70, "width": 520, "height": 60}
-FUSE_KEYWORD_TITLE_KEYWORD = "fusionkeywordselection"
-# 中文标题是「合成 - 关键词选择」（Run 713 现场文字中心 (641,101)）
-FUSE_KEYWORD_TITLE_KEYWORDS_ZH = ("关键词",)
+# 两种判据都由 sub_workflow.mirror_shop_fuse.condition 维护（page／keyword_popup），
+# 本层只查 condition 并复用本帧 OCR，不再复制标题区域与关键词。
 # 对局内战斗准备页判据：右下角 Clear Selection 模板命中即算。
 # 不再要求右侧三个页签模板，也不用 OCR 文案兜底：页签是队伍／罪人选择页的标签，
 # 放到对局内准备页会被队伍数量、贴边与皮肤影响而低于阈值（Run 646 三个页签模板全空返回、
@@ -118,18 +106,8 @@ FUSE_KEYWORD_TITLE_KEYWORDS_ZH = ("关键词",)
 # 区域只包这颗按钮，避开下方「开始战斗」与上方「参战人数」
 CN_PREPARE_REGION = {"x": 1100, "y": 452, "width": 180, "height": 48}
 # 战斗界面素材由 plan 统一定义后传入（battle_assets），本层不再复制素材名
-# 事件判定选人页：底部成功率档次标签（与 sub_workflow.event 的 PASS_TIER_ASSETS 一致）
-# 任意一档命中就交给通用 event 子流程推进。选中罪人后标签仍在，不依赖右下角 SKIP／Commence 文案
-PASS_TIER_ASSETS = (
-    "event/pass/veryhigh",
-    "event/pass/high",
-    "event/pass/normal",
-    "event/pass/low",
-    "event/pass/verylow",
-)
-# 五档成功率标签统一使用 0.8 的模板匹配阈值（observe.match_asset 默认 0.9，更严格）；
-# _hit 还服务其他素材，所以这里单独传阈值，不改 _hit 的默认行为
-PASS_TIER_THRESHOLD = 0.8
+# 事件判定选人页的成功率档次标签（event/pass/*，阈值 0.8）由 sub_workflow.event 的 _page 判定，
+# 本层不再维护素材表与阈值副本。
 # 战斗失败结算页标识：右上角 Defeat 横幅（battle/defeat 同时登记 en「Defeat」与 zh「战斗失败」模板）。
 # Victory 结算页有独立分支，且它的 Confirm 按钮也会命中 battle/confirm，
 # 因此这里只用 Defeat 标识判定，不靠 Confirm 区分两个结算页
@@ -149,18 +127,11 @@ REWARDS_ACQUIRED_REGION = {"x": 480, "y": 220, "width": 320, "height": 70}
 # 中文现场实测标题为「通行证等级提升」（文字中心 (638,250)）
 PASS_LEVEL_UP_REGION = {"x": 480, "y": 220, "width": 320, "height": 70}
 # 中文界面用「通行证」兑底，同一块区域
-# 【优先级】Exploration Complete 结算页必须排在 Rewards Acquired 之后：
-# 只有没有到账弹窗时才按结算页判定。识别用左上角标题 + 右下角 Claim Rewards 按钮。
-EXPLORATION_TITLE_REGION = {"x": 140, "y": 80, "width": 200, "height": 95}
-EXPLORATION_TITLE_KEYWORD = "explorationcomplete"
-# 中文界面标题是「探索完成」（现场文字中心 (236,128)）
-EXPLORATION_TITLE_KEYWORDS_ZH = ("探索完成",)
-EXPLORATION_BUTTON_REGION = {"x": 1030, "y": 555, "width": 210, "height": 90}
-EXPLORATION_BUTTON_KEYWORDS = ("claim", "rewards")
-# 中文界面右下角按钮是「领取奖励」（现场文字中心 (1149,599)）
-EXPLORATION_BUTTON_KEYWORDS_ZH = ("领取奖励",)
-# 主题包选择页标题 SELECT FLOOR n THEME PACK
-PACK_HEADER_REGION = {"x": 470, "y": 92, "width": 340, "height": 56}
+# 【优先级】Exploration Complete 结算页与 Exploration Reward 结算弹窗的判据统一由
+# sub_workflow.mirror_reward_settlement.condition 提供（标题区、领取按钮区、弹窗标题区都在那里），
+# 本层不再维护区域与关键词；判定位置仍排在 Rewards Acquired／Pass Level Up 之后。
+# 主题包选择页（SELECT FLOOR n THEME PACK／中文「主题卡包」）判据由
+# sub_workflow.mirror_theme_pack.condition 提供，区域与关键词只在那个文件维护。
 # 寻路页面判定统一用 sub_workflow.mirror_pathfind 的 condition：右上角三颗按钮 + 齿轮共 4 个标识，
 # 命中 3 个及以上才算寻路页；素材名由 plan 传入，本层不再自己数按钮，也不再保留区域与阈值副本。
 # 不再用左上角 Exploring 文字，那段文字会忽明忽暗闪烁
@@ -169,31 +140,12 @@ PACK_HEADER_REGION = {"x": 470, "y": 92, "width": 340, "height": 56}
 # 本来也不命中中文界面；只看素材与按钮数会把寻路页落到 unknown（Run 721 第 4~7 轮就是这一帧）
 CN_PATH_REGION = {"x": 20, "y": 78, "width": 300, "height": 52}
 CN_PATH_KEYWORD = "正在探索"
-# 战斗后的 Select Encounter Reward Card 页面：标题条；被未选择奖励的确认弹窗压暗时用弹窗文案兜底
-REWARD_TITLE_REGION = {"x": 270, "y": 100, "width": 540, "height": 70}
-REWARD_TITLE_KEYWORD = "encounterrewardcard"
-# 中文界面标题是「选择遭遇战奖励卡」（Run 724 现场文字中心 (534,134)），
-# 未选择奖励的确认弹窗是「未选择奖励」类写法：英文关键词在中文界面为空中，用中文兑底
-REWARD_TITLE_KEYWORD_ZH = "遭遇战奖励卡"
-REWARD_POPUP_KEYWORDS_ZH = ("未选择奖励", "不选择奖励", "尚未选择奖励")
-REWARD_POPUP_REGION = {"x": 340, "y": 180, "width": 600, "height": 350}
-REWARD_POPUP_KEYWORDS = ("notselectedareward", "withoutchoosingareward")
+# 奖励卡页（Select Encounter Reward Card）与它的「未选择奖励」确认弹窗判据统一由
+# sub_workflow.mirror_reward_card.condition 提供，本层不再维护标题区域与弹窗关键词。
 
-# 普通／灰化 SKIP 按钮模板的匹配区域（1280x720 客户区），与 event／battle 子流程一致。
-# 灰化 SKIP 模板是整颗按钮的裁剪（240x95），宽度正好等于原来的按钮区域 240：搜索区域没有横向余量时
-# 模板只有唯一一个可放置位置，按钮相对裁剪位置偏几个像素就永远匹配不到（Run 540 第 40~43 轮在镜牢
-# 事件叙述页连续 unknown，证据 540/566 就是那一帧灰化 SKIP）。因此改用带余量的右下角区域，
-# 让普通／灰化两个模板都能按按钮在画面里的实际位置滑动匹配。
-EVENT_BUTTON_REGION = {"x": 980, "y": 560, "width": 300, "height": 160}
-# 事件判定结算页（Check Passed／Check Failed 等）右下角按钮是 Continue，既没有 Result 标题横幅，
-# 也没有可用 SKIP，本层原先把这类帧判成 unknown。Run 659 证据 659/6 就是这一帧：
-# 右上角「Sloth/Envy Advantage」+ Threshold/Outcome + Check Passed、下方台词、右下角 Continue (1131,647)。
-# sub_workflow.event 自己的结算页分支也按右下角 CONTINUE 文字判定，这里用同一块按钮区文字过滤后
-# 交回 event 子流程推进，不重复实现点击
-EVENT_CONTINUE_KEYWORD = "continue"
-# 中文界面事件页标题（与 sub_workflow.event 的中文判据一致）：选项页「选项」、结果页「结果」
-EVENT_CN_TITLE_REGION = {"x": 690, "y": 96, "width": 140, "height": 60}
-EVENT_CN_TITLE_WORDS = ("选项", "结果")
+# 事件内部页面（选项／效果／结果／判定选人／判定提示／叙述／灰化 SKIP）的判据统一由
+# sub_workflow.event.condition 提供：它复用该子流程自己的 _page 分类（含 SKIP 模板区域、
+# Continue 文字与中文「选项／结果」标题），事件出口页由上层各自的页面分支处理。
 # 页面切换和加载有延迟，一次判定落空时有界重试
 MAX_ATTEMPTS = 3
 POLL_SECONDS = 1.0
@@ -347,6 +299,7 @@ def _pick(
     event_skip_assets: list[str],
     shop_title: str = "",
     entrance: str | None = None,
+    gift_get_asset: str = "",
 ) -> tuple[str, str]:
     """
     按当前帧判定情景，返回 (情景名, 判定依据)。先匹配素材，再用本轮那一次整屏 OCR 的结果补充：
@@ -357,6 +310,9 @@ def _pick(
 
     # 【优先级】每周记录重置通知盖在所有镜牢页面之上：先按两句文案识别，交上层点一次 Cancel 留在当前探索，
     # 不把它当成未知页面空转，也不让被压暗的寻路页继续按其它分支误判
+    # 本帧整屏 OCR 只识别一次：各子流程的 condition 都传同一份 ocr_texts／ocr_centers，
+    # 页面区域与关键词只在各自子流程里维护，本层不再复制
+    ocr = ocr_condition_args({"items": items})
     screen_text = " ".join(str(item.get("text", "")) for item in items if item.get("text"))
     if ctx.condition("step.mirror_weekly_reset_cancel", screen_text=screen_text):
         return "weekly_reset", "weekly record reset notice"
@@ -374,20 +330,9 @@ def _pick(
     if all(word in _text_in(items, SHOP_SKILL_TITLE_REGION) for word in SHOP_SKILL_TITLE_KEYWORDS):
         return "shop_skill", "replace skill popup"
     # 商店的 Keyword Refresh 弹窗也盖住 Shop 标题：同样按商店情景分派，
-    # 交给购买循环里的关键字刷新分支按本队流派选关键词并提交；英文用模板，中文按标题文字
-    if ctx.action(
-        "observe.match_asset",
-        asset=SHOP_KEYWORD_TITLE_ASSET,
-        region=SHOP_KEYWORD_TITLE_REGION,
-        threshold=SHOP_KEYWORD_TITLE_THRESHOLD,
-    ):
-        return "shop", SHOP_KEYWORD_TITLE_ASSET
-    shop_keyword_title = _text_in(items, SHOP_KEYWORD_TITLE_REGION)
-    if any(
-        all(word in shop_keyword_title for word in words)
-        for words in SHOP_KEYWORD_TITLE_KEYWORDS
-    ):
-        return "shop", "关键词刷新弹窗标题（中文／英文）"
+    # 判据由 sub_workflow.mirror_shop.condition(kind="keyword_popup") 提供
+    if ctx.condition("sub_workflow.mirror_shop", kind="keyword_popup", **ocr):
+        return "shop", "关键词刷新弹窗（sub_workflow.mirror_shop.condition）"
     # 只读的 E.G.O Gift Info 弹窗（点已买过的商品卡会弹出）：它压暗商店页，
     # 单独识别后交 step.mirror_shop_gift_pick 关闭，不交给购买循环（那里只看商品区）
     if GIFT_INFO_TITLE_KEYWORD in _text_in(items, GIFT_INFO_TITLE_REGION):
@@ -397,20 +342,12 @@ def _pick(
     # 融合页与 Fusion - Keyword Selection 弹窗同样盖住商店页：先识别为融合情景，
     # 交融合子流程继续推进或关闭，不能落到 unknown 后反复空转。
     # 标题只读文字（开发者要求：不再用素材模板）：英文 Fuse E.G.O Gift／中文「合成E.G.O饰品」
-    if ctx.condition(
-        "sub_workflow.mirror_shop_fuse", **ocr_condition_args({"items": items})
-    ):
+    if ctx.condition("sub_workflow.mirror_shop_fuse", **ocr):
         return "shop_fuse", "融合页标题（sub_workflow.mirror_shop_fuse.condition）"
-    # 商店的关键词刷新弹窗标题也含「关键词」：带「刷新／refresh」时不是融合的流派选择，
-    # 不交给融合流程（Run 828：中文弹窗被融合流程当成流派选择并按了确认，白花一次刷新 Cost）
-    fuse_keyword_title = _text_in(items, FUSE_KEYWORD_TITLE_REGION)
-    is_shop_refresh_title = "刷新" in fuse_keyword_title or "refresh" in fuse_keyword_title
-    if not is_shop_refresh_title and FUSE_KEYWORD_TITLE_KEYWORD in fuse_keyword_title:
-        return "shop_fuse", "fusion keyword selection popup"
-    if not is_shop_refresh_title and any(
-        word in fuse_keyword_title for word in FUSE_KEYWORD_TITLE_KEYWORDS_ZH
-    ):
-        return "shop_fuse", "中文「关键词选择」弹窗"
+    # Fusion - Keyword Selection 流派选择弹窗：判据同样在 sub_workflow.mirror_shop_fuse，
+    # 它内部已排除带「刷新／refresh」的商店关键词刷新弹窗（Run 828：不要白花一次刷新 Cost）
+    if ctx.condition("sub_workflow.mirror_shop_fuse", kind="keyword_popup", **ocr):
+        return "shop_fuse", "Fusion - Keyword Selection（sub_workflow.mirror_shop_fuse.condition）"
     # star 页按 Enter 后出现的 Select Grace of Stars 确认框会压暗 star 页，素材模板不再命中：
     # 先按弹窗文案识别，交 step.mirror_star_bonus 的弹窗分支点 Confirm
     if any(word in _text_in(items, STAR_DIALOG_REGION) for word in STAR_DIALOG_KEYWORDS):
@@ -447,9 +384,9 @@ def _pick(
     # 「获得E.G.O饰品」带着大写字母与点，直接用原文比较永远匹配不上（Run 734 的 unknown 就是这个原因）
     if _norm(FLOOR_GIFT_TITLE_KEYWORD_ZH) in _text_in(items, FLOOR_GIFT_TITLE_REGION_ZH):
         return "floor_gift", "中文「获得E.G.O饰品」卡片标题"
-    asset = _hit(ctx, (GIFT_ASSET,))
-    if asset:
-        return "gift", asset
+    # 饰品选择页（Selected E.G.O Gift／Refuse Gift）由 sub_workflow.mirror_gift_select.condition 判定
+    if ctx.condition("sub_workflow.mirror_gift_select", **ocr):
+        return "gift", "饰品选择页（sub_workflow.mirror_gift_select.condition）"
     asset = _hit(ctx, (path_train_asset,))
     if asset:
         return "path", asset
@@ -457,17 +394,10 @@ def _pick(
         "step.confirm_team_battle", clear_text=_text_in(items, CN_PREPARE_REGION),
     ):
         return "prepare", "Clear Selection／重置选择"
-    # 战斗后的奖励卡片页：标题栏 Select Encounter Reward Card 是独有文案；
-    # 弹窗压暗时标题可能读不到，用弹窗里的 not selected a reward / without choosing a reward 兜底
-    if REWARD_TITLE_KEYWORD in _text_in(items, REWARD_TITLE_REGION):
-        return "reward_card", "select encounter reward card"
-    if REWARD_TITLE_KEYWORD_ZH in _text_in(items, REWARD_TITLE_REGION):
-        return "reward_card", "中文「选择遭遇战奖励卡」标题"
-    reward_popup = _text_in(items, REWARD_POPUP_REGION)
-    if any(keyword in reward_popup for keyword in REWARD_POPUP_KEYWORDS):
-        return "reward_card", "not selected reward popup"
-    if any(keyword in reward_popup for keyword in REWARD_POPUP_KEYWORDS_ZH):
-        return "reward_card", "中文「未选择奖励」弹窗"
+    # 奖励卡页与它的「未选择奖励」确认弹窗由 sub_workflow.mirror_reward_card.condition 统一判定，
+    # 不再在本层重复维护标题区域与弹窗关键词（到手弹窗仍由上面的 gift_get 分支先处理）
+    if ctx.condition("sub_workflow.mirror_reward_card", **ocr):
+        return "reward_card", "奖励卡页（sub_workflow.mirror_reward_card.condition）"
     battle_hits = ctx.condition("sub_workflow.battle_till_end", battle_assets=battle_assets)
     if battle_hits:
         return "battle", battle_hits[0]
@@ -475,12 +405,9 @@ def _pick(
         return "defeat", DEFEAT_ASSET
     if entrance in ("main", "entry", "reward", "progress", "confirm"):
         return entrance, "镜牢入口判据"
-    pack = _text_in(items, PACK_HEADER_REGION).replace(" ", "")
-    if "selectfloor" in pack and "themepack" in pack:
-        return "themepack", "select floor theme pack"
-    # 中文界面：标题是「选择3层主题卡包」（Run 726 现场文字中心 (640,118)）
-    if "主题卡包" in _text_in(items, PACK_HEADER_REGION):
-        return "themepack", "中文「选择N层主题卡包」标题"
+    # 主题包选择页（SELECT FLOOR n THEME PACK／中文「主题卡包」）由 sub_workflow.mirror_theme_pack.condition 判定
+    if ctx.condition("sub_workflow.mirror_theme_pack", **ocr):
+        return "themepack", "主题包选择页（sub_workflow.mirror_theme_pack.condition）"
     if ctx.condition(
         "sub_workflow.mirror_shop", title=shop_title, tabs=_text_in(items, SHOP_TABS_REGION),
     ):
@@ -494,30 +421,21 @@ def _pick(
         return "path", "寻路页 condition（三颗按钮＋齿轮命中≥3）"
     if CN_PATH_KEYWORD in _text_in(items, CN_PATH_REGION):
         return "path", "左上角「正在探索」寻路页文案"
-    if _hit(ctx, event_assets):
-        # 事件选项／结果页标题模板：素材名由 plan 传入，与各 task／event 子流程共用
-        return "event", "event 选项／结果页模板"
-    # 中文界面：事件选项页标题是「选项」、结果页标题是「结果」（Run 729/730 现场文字中心 (756,128)/(758,127)），
-    # 英文标题模板和右下角 continue／skip 模板都不命中，不补这条会把事件页落到 unknown
-    if any(word in _text_in(items, EVENT_CN_TITLE_REGION) for word in EVENT_CN_TITLE_WORDS):
-        return "event", "中文事件选项／结果页标题"
-    if any(
-        ctx.action("observe.match_asset", asset=asset, threshold=PASS_TIER_THRESHOLD)
-        for asset in PASS_TIER_ASSETS
+    # 事件页判据统一由 sub_workflow.event.condition（复用该子流程的 _page 分类）提供：
+    # 选项／效果／结果／判定选人／判定提示／叙述／灰化 SKIP 都算事件页，
+    # 事件出口页（寻路、奖励卡、饰品页、到手弹窗、战斗准备、战斗）由上层各自的分支处理
+    if ctx.condition(
+        "sub_workflow.event",
+        entry="mirror",
+        event_choices_asset=event_assets[0],
+        event_result_asset=event_assets[1],
+        event_skip_asset=event_skip_assets[0],
+        event_grey_skip_asset=event_skip_assets[1],
+        path_train_asset=path_train_asset,
+        gift_get_asset=gift_get_asset,
+        **ocr,
     ):
-        # 事件判定选人页：右下角可能已经变成亮色 Commence（不再是 SKIP 文案），
-        # 只靠 SKIP 文字会落到 unknown；先用档次标签模板识别，交给 event 子流程继续选人／开始判定
-        return "event", "skill check select"
-    for asset in event_skip_assets:
-        if ctx.action("observe.match_asset", asset=asset, region=EVENT_BUTTON_REGION):
-            # 叙述页右下角 SKIP：普通与灰化都用模板匹配，不读 OCR 文案；
-            # 依据里带上命中的素材名，日志可以直接区分普通 SKIP 与灰化 SKIP
-            return "event", f"skip {asset}"
-    # 事件判定结算页右下角只有 Continue（Run 659 证据 659/6）：event/result 的 Result 标题横幅不在这类帧上，
-    # SKIP 模板也不命中，只剩这里能识别。判定依据与 sub_workflow.event 的结算页分支一致（按钮区 CONTINUE 文字），
-    # 命中后交回 event 子流程，由它点一次 Continue 推进，本层不直接点击
-    if EVENT_CONTINUE_KEYWORD in _text_in(items, EVENT_BUTTON_REGION):
-        return "event", "continue 按钮"
+        return "event", "事件页（sub_workflow.event.condition）"
     # 【优先级】先判 Rewards Acquired 到账弹窗：它盖在 Exploration Complete 结算页之上，
     # 不先判就会误点被盖住的 Claim Rewards。
     if ctx.condition("step.mirror_rewards_acquired", title=_text_in(items, REWARDS_ACQUIRED_REGION, raw=True)):
@@ -525,18 +443,10 @@ def _pick(
     # 【优先级】再判 Pass Level Up 弹窗：同样盖在结算页之上，必须早于 exploration_complete
     if ctx.condition("step.mirror_pass_level_up", title=_text_in(items, PASS_LEVEL_UP_REGION, raw=True)):
         return "pass_level_up", "pass level up popup／中文「通行证等级提升」"
-    # 【优先级】Exploration Complete 结算页排在 Rewards Acquired 之后，只在没有到账弹窗时判定
-    exploration_title = _text_in(items, EXPLORATION_TITLE_REGION)
-    if EXPLORATION_TITLE_KEYWORD in exploration_title or any(
-        word in exploration_title for word in EXPLORATION_TITLE_KEYWORDS_ZH
-    ):
-        exploration_button = _text_in(items, EXPLORATION_BUTTON_REGION)
-        if all(
-            word in exploration_button for word in EXPLORATION_BUTTON_KEYWORDS
-        ) or any(
-            word in exploration_button for word in EXPLORATION_BUTTON_KEYWORDS_ZH
-        ):
-            return "exploration_complete", "exploration complete title + claim rewards"
+    # 【优先级】Exploration Complete 结算页排在 Rewards Acquired 之后，只在没有到账弹窗时判定；
+    # 判据由 sub_workflow.mirror_reward_settlement.condition 提供（结算页与 Exploration Reward 弹窗）
+    if ctx.condition("sub_workflow.mirror_reward_settlement", **ocr):
+        return "exploration_complete", "镜牢结算页（sub_workflow.mirror_reward_settlement.condition）"
     # Victory 结算页优先级最低：前面的镜牢情景都不成立时才按胜利结算页判定（中英模板都参与）
     if ctx.condition("step.mirror_victory_confirm"):
         return "victory", VICTORY_ASSET
@@ -1117,6 +1027,7 @@ def execute(
             event_skip_assets,
             shop_title,
             ctx.condition("sub_workflow.mirror_enter", **ocr),
+            gift_get_asset,
         )
         ctx.log(f"镜牢第{round_index}轮：{page}，依据 {evidence}")
         # 【队伍全灭】镜牢的队伍可以不全选，本场队伍全灭后游戏不会自动走到 Defeat 结算：

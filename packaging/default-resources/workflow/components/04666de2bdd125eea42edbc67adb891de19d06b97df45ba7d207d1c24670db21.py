@@ -179,15 +179,13 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
                 )
             continue
         # condition 组合的 Step 条件都不成立：本子流程只编排入口链，这里没有可推进的动作。
-        # 镜牢内的奖励卡、饰品、寻路、商店等页面由 task.mirror 自己的判据分派，因此短暂等待确认后交回，
-        # 不再把不属于入口链的页面累计成未知分支上限（Run 986 在 Select Encounter Reward Card 页失败）
-        hit("unknown")
+        # 镜牢内的奖励卡、饰品、寻路、商店等页面由 task.mirror 自己的判据分派，不属于 condition 的页面
+        # 直接交回上层，不等待也不再补一帧确认（Run 990 第 7~9 轮连等三轮才交回，页面并没有变化），
+        # 也不把不属于入口链的页面累计成未知分支上限（Run 986 在 Select Encounter Reward Card 页失败）
         ctx.log(
-            f"第{round_index}轮：当前页面不属于镜牢入口链，短暂等待后再确认",
+            f"第{round_index}轮：当前页面不属于镜牢入口链，直接交回上层重新观察",
             level="warning",
             screenshot=True,
         )
-        if consecutive_hits >= 3:
-            return {"completed": False, "reason": "当前页面不属于镜牢入口链", "page": "unknown"}
-        ctx.action("observe.wait", seconds=1.0)
+        return {"completed": False, "reason": "当前页面不属于镜牢入口链", "page": "unknown"}
     raise ExecutionFailure("workflow_rounds_exhausted", "总推进预算耗尽，未完成当前流程")
