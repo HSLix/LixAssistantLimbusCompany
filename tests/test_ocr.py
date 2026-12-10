@@ -325,7 +325,10 @@ def test_directml_probes_both_models_before_using_gpu(monkeypatch, tmp_path, rec
     class Session:
         def __init__(self, model, *, sess_options, providers):
             assert not sess_options.enable_mem_pattern
-            assert providers == ["DmlExecutionProvider", "CPUExecutionProvider"]
+            assert providers == [
+                ("DmlExecutionProvider", {"performance_preference": "high_performance", "device_filter": "gpu"}),
+                "CPUExecutionProvider",
+            ]
             self.provider = rec_provider if model == str(tmp_path / "rec") else "DmlExecutionProvider"
             self.fallback = True
             sessions.append(self)
@@ -398,8 +401,8 @@ def test_gpu_error_retries_frame_on_cpu_until_setting_changes(monkeypatch, tmp_p
     assert loads == ["directml", "cpu", "directml", "cpu"]
 
 
-@pytest.mark.parametrize("gpu_available", [True, False])
-def test_startup_resolves_default_and_reuses_prepared_engine(monkeypatch, tmp_path, gpu_available):
+@pytest.mark.parametrize(("gpu_time", "backend"), [(0.5, "directml"), (1.5, "directml"), (1.6, "cpu"), (None, "cpu")])
+def test_startup_resolves_default_and_reuses_prepared_engine(monkeypatch, tmp_path, gpu_time, backend):
     import onnxruntime as ort
 
     from lalc.application_settings import load_application_settings
@@ -407,22 +410,87 @@ def test_startup_resolves_default_and_reuses_prepared_engine(monkeypatch, tmp_pa
     service = OcrService(tmp_path)
     service.automatic_backend = None
     loads = []
+    clock = 0.0
+    monkeypatch.setattr(ocr, "perf_counter", lambda: clock)
     monkeypatch.setattr(ort, "get_available_providers", lambda: ["CPUExecutionProvider"])
 
     def load(*, use_directml=False):
         loads.append(use_directml)
-        service._using_directml = gpu_available or service._try_directml(None, {}, 2, 1)
-        return lambda *args, **kwargs: output()
+        if use_directml:
+            service._using_directml = gpu_time is not None or service._try_directml(None, {}, 2, 1)
+
+        def infer(image, **_):
+            nonlocal clock
+            if image.shape == (720, 1280, 3):
+                assert image.any()
+            clock += gpu_time if use_directml and gpu_time is not None else 1.0
+            return output()
+
+        return infer
 
     monkeypatch.setattr(service, "_load_engine", load)
     service.prepare_startup()
-    assert service.automatic_backend == ("directml" if gpu_available else "cpu")
+    assert service.automatic_backend == backend
     assert load_application_settings(tmp_path) == {}
     result = service.recognize(np.zeros((8, 8, 3), dtype=np.uint8), checkpoint=lambda: None, include_backend=True)
     assert len(result["items"]) == 2
-    assert result["ocr_backend"] == ("directml" if gpu_available else "cpu")
-    assert result.get("ocr_warning") == (None if gpu_available else "DirectML is unavailable; OCR is using CPU.")
+    assert result["ocr_backend"] == backend
+    if gpu_time is None:
+        assert result["ocr_warning"] == "DirectML is unavailable; OCR is using CPU."
+    elif backend == "cpu":
+        assert result["ocr_warning"] == "DirectML OCR was slower than CPU at startup; OCR is using CPU."
+    else:
+        assert "ocr_warning" not in result
+    assert loads == ([True] if gpu_time is None else [True, False])
+
+
+@pytest.mark.parametrize(("preference", "last_gpu_time", "cpu_time", "falls_back"), [
+    ("system", 2.0, 0.1, False),
+    ("system", 60.0, 50.0, False),
+    ("system", 60.0, 0.1, True),
+    ("directml", 60.0, 0.1, False),
+])
+def test_runtime_compares_only_slow_automatic_directml(monkeypatch, tmp_path, caplog,
+                                                      preference, last_gpu_time, cpu_time, falls_back):
+    from lalc.application_settings import save_application_setting
+
+    save_application_setting(tmp_path, "ocr_backend", preference)
+    service = OcrService(tmp_path)
+    service.automatic_backend = None
+    loads = []
+    clock = 0.0
+    gpu_time = 0.125
+    monkeypatch.setattr(ocr, "perf_counter", lambda: clock)
+
+    def load(*, use_directml=False):
+        loads.append(use_directml)
+        if use_directml:
+            service._using_directml = True
+
+        def infer(image, **_):
+            nonlocal clock
+            assert image.shape == (4, 5, 3)
+            clock += gpu_time if use_directml else cpu_time
+            return output()
+
+        return infer
+
+    monkeypatch.setattr(service, "_load_engine", load)
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    for _ in range(9):
+        service.recognize(image, region={"x": 1, "y": 1, "width": 5, "height": 4}, checkpoint=lambda: None)
     assert loads == [True]
+    gpu_time = last_gpu_time
+    result = service.recognize(image, region={"x": 1, "y": 1, "width": 5, "height": 4},
+                               checkpoint=lambda: None, include_backend=True)
+    assert result["ocr_backend"] == "directml"
+    assert loads == ([True, False] if preference == "system" and last_gpu_time > 2 else [True])
+    gpu_time = 0.125
+    result = service.recognize(image, region={"x": 1, "y": 1, "width": 5, "height": 4},
+                               checkpoint=lambda: None, include_backend=True)
+    assert result["ocr_backend"] == ("cpu" if falls_back else "directml")
+    assert ("ocr_warning" in result) == falls_back
+    assert ("recent average" in caplog.text) == falls_back
 
 
 def test_startup_skips_gpu_when_cpu_is_saved(monkeypatch, tmp_path):

@@ -10,7 +10,10 @@ import os
 import sys
 import threading
 import unicodedata
+from collections import deque
 from pathlib import Path
+from statistics import median
+from time import perf_counter
 from typing import Any, Literal
 
 from .application_settings import DEFAULT_OCR_BACKEND, load_application_settings
@@ -23,6 +26,7 @@ _DET_OPTIONS = ("thresh", "box_thresh", "unclip_ratio", "use_dilation", "score_m
 # 单帧 OCR 的算子图很小：onnxruntime 默认按物理核开 intra 线程，多核机器上线程过度订阅只多耗 CPU。
 MAX_INTRA_THREADS = 8
 INTER_THREADS = 1
+_CPU_SPEED_RATIO = 1.5
 
 
 def normalize_match_text(
@@ -113,6 +117,7 @@ class OcrService:
         self._directml_warning: str | None = None
         self._engine = None
         self._lock = threading.Lock()
+        self._directml_times: deque[float] = deque(maxlen=10)
 
     @property
     def directml_warning(self) -> str | None:
@@ -120,15 +125,55 @@ class OcrService:
         return self._directml_warning if self.automatic_backend == "cpu" else None
 
     def prepare_startup(self) -> None:
-        """提前准备 GPU 会话；CPU 仍在实际识别时加载。"""
+        """后台准备 GPU 会话；自动模式用含字样本比较两个后端。"""
         with self._lock:
             try:
                 self._prepare_engine(gpu_only=True)
+                if self._using_directml and self._preference == DEFAULT_OCR_BACKEND:
+                    self._compare_startup()
             except Exception:
                 if self.automatic_backend is None:
                     self.automatic_backend = "cpu"
                     self._directml_warning = "Could not check DirectML at startup; OCR is using CPU."
                 self._logger.exception("Could not check DirectML at startup.")
+
+    def _compare_startup(self) -> None:
+        """分别预热一次，再比较三次完整 OCR 的中位数。"""
+        import cv2
+        import numpy as np
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        cv2.putText(image, "OCR Performance Check 123", (95, 340), cv2.FONT_HERSHEY_SIMPLEX,
+                    2, (255, 255, 255), 4, cv2.LINE_AA)
+
+        def measure(engine):
+            engine(image, use_cls=False, text_score=0.0)
+            timings = []
+            for _ in range(3):
+                started = perf_counter()
+                engine(image, use_cls=False, text_score=0.0)
+                timings.append(perf_counter() - started)
+            return median(timings)
+
+        cpu_engine = self._load_engine()
+        cpu_time = measure(cpu_engine)
+        try:
+            gpu_time = measure(self._engine)
+        except Exception:
+            self._logger.exception("DirectML OCR startup benchmark failed.")
+            self._switch_to_cpu(cpu_engine, "DirectML OCR inference failed; OCR is using CPU.")
+            return
+        self._logger.info("OCR startup benchmark: DirectML %.3fs, CPU %.3fs.", gpu_time, cpu_time)
+        if gpu_time > cpu_time * _CPU_SPEED_RATIO:
+            self._switch_to_cpu(cpu_engine, "DirectML OCR was slower than CPU at startup; OCR is using CPU.")
+
+    def _switch_to_cpu(self, engine, warning: str) -> None:
+        """保留 CPU 实例与回退原因，不改用户设置。"""
+        self._engine = engine
+        self._using_directml = False
+        self._directml_times.clear()
+        self._directml_warning = warning
+        self.automatic_backend = "cpu"
 
     def _prepare_engine(self, *, gpu_only: bool = False) -> None:
         """锁内读取最新偏好并缓存所需引擎；自动选择只保留在本进程。"""
@@ -140,8 +185,10 @@ class OcrService:
             return
         if preference != self._preference:
             self._preference = preference
+            self._directml_times.clear()
             if use_directml != self._using_directml:
                 self._engine = None
+                self._using_directml = False
         if self._engine is None:
             self._engine = self._load_engine(use_directml=use_directml)
             if use_directml:
@@ -169,7 +216,6 @@ class OcrService:
                 f"{stage}.model_path": str(paths[f"PP-OCRv6_{task}_small.onnx"]),
             })
         engine = RapidOCR(params=params)
-        self._using_directml = False
         if use_directml:
             self._directml_warning = None
             self._using_directml = self._try_directml(engine, paths, intra, inter)
@@ -197,7 +243,9 @@ class OcrService:
         try:
             for task in ("det", "rec"):
                 session = ort.InferenceSession(str(paths[f"PP-OCRv6_{task}_small.onnx"]), sess_options=options,
-                                               providers=[provider, "CPUExecutionProvider"])
+                                               providers=[(provider, {"performance_preference": "high_performance",
+                                                                     "device_filter": "gpu"}),
+                                                          "CPUExecutionProvider"])
                 if session.get_providers()[:1] != [provider]:
                     self._directml_warning = f"DirectML fell back on the OCR {task} model; OCR is using CPU."
                     log_fallback(self._directml_warning)
@@ -215,21 +263,44 @@ class OcrService:
         self._logger.info("OCR is using DirectML.")
         return True
 
-    def _infer(self, image, det_options, checkpoint):
+    def _infer(self, engine, image, det_options, checkpoint):
         """本次检测参数只作用于当前调用，推理失败后也恢复默认值。"""
         detector = None
         default_postprocess = None
         try:
             if det_options:
-                detector = self._engine._load_det_model()
+                detector = engine._load_det_model()
                 default_postprocess = detector.postprocess_op
-                settings = {key: self._engine.cfg.Det[key] for key in _DET_OPTIONS}
+                settings = {key: engine.cfg.Det[key] for key in _DET_OPTIONS}
                 detector.postprocess_op = type(default_postprocess)(**(settings | det_options))
             checkpoint()
-            return self._engine(image.copy(), use_cls=False, text_score=0.0)
+            return engine(image.copy(), use_cls=False, text_score=0.0)
         finally:
             if detector is not None:
                 detector.postprocess_op = default_postprocess
+
+    def _check_directml_speed(self, crop, det_options, checkpoint, elapsed: float) -> None:
+        """窗口均值过高时，才用同一裁剪实测 CPU；本帧仍返回 GPU 结果。"""
+        self._directml_times.append(elapsed)
+        if len(self._directml_times) < self._directml_times.maxlen:
+            return
+        average = sum(self._directml_times) / len(self._directml_times)
+        if average <= 2.0 or elapsed <= 2.0:
+            return
+        checkpoint()
+        try:
+            cpu_engine = self._load_engine()
+            started = perf_counter()
+            self._infer(cpu_engine, crop, det_options, lambda: None)
+            cpu_time = perf_counter() - started
+        except Exception:
+            self._logger.exception("Could not compare slow DirectML OCR with CPU.")
+            return
+        checkpoint()
+        if elapsed > cpu_time * _CPU_SPEED_RATIO:
+            self._switch_to_cpu(cpu_engine, "DirectML OCR slowed down during use; switching to CPU.")
+            self._logger.warning("DirectML OCR switched to CPU: recent average %.3fs; same crop %.3fs vs CPU %.3fs.",
+                                 average, elapsed, cpu_time)
 
     def recognize(self, image, *, region: dict[str, int] | None = None,
                   min_score: float = 0.0, det_options: dict[str, Any] | None = None,
@@ -254,8 +325,10 @@ class OcrService:
             try:
                 self._prepare_engine()
                 crop = image[y:y + height, x:x + width]
+                measure_directml = self._using_directml and self._preference == DEFAULT_OCR_BACKEND
+                started = perf_counter() if measure_directml else 0.0
                 try:
-                    result = self._infer(crop, det_options, checkpoint)
+                    result = self._infer(self._engine, crop, det_options, checkpoint)
                 except Exception as error:
                     if not self._using_directml:
                         raise
@@ -265,13 +338,14 @@ class OcrService:
                         raise
                     checkpoint()
                     self._logger.error("DirectML OCR inference failed; retrying on CPU: %s", error)
-                    self._directml_warning = "DirectML OCR inference failed; OCR is using CPU."
-                    self.automatic_backend = "cpu"
-                    self._engine = None
+                    self._switch_to_cpu(None, "DirectML OCR inference failed; OCR is using CPU.")
                     self._engine = self._load_engine()
-                    result = self._infer(crop, det_options, checkpoint)
+                    result = self._infer(self._engine, crop, det_options, checkpoint)
+                used_directml = self._using_directml
+                if measure_directml and used_directml:
+                    self._check_directml_speed(crop, det_options, checkpoint, perf_counter() - started)
                 if include_backend:
-                    response["ocr_backend"] = "directml" if self._using_directml else "cpu"
+                    response["ocr_backend"] = "directml" if used_directml else "cpu"
                     if not self._using_directml and self._preference != "cpu" and self._directml_warning:
                         response["ocr_warning"] = self._directml_warning
             finally:
