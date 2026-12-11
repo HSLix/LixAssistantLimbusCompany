@@ -354,7 +354,6 @@
         "mirror/gift/keywordless/gift_c3191511f1d1c34dba7e": "default",
         "mirror/gift/keywordless/gift_c35fcea9b88ca47bee79": "default",
         "mirror/gift/pierce/gift_5961cecabb1ffad30a43": "default",
-        "mirror/gift/burn/gift_71feb7627128ed6990ad": "default",
         "mirror/gift/tremor/gift_12c2de16f49d5d296c82": "default",
         "mirror/gift/rupture/gift_44065d1808291ffbd319": "default",
         "mirror/gift/burn/gift_7bb814e657fe746e523e": "default",
@@ -369,7 +368,8 @@
         "mirror/gift/keywordless/gift_69329fea563ac7b555e9": "default",
         "mirror/gift/charge/gift_f4b31bd996b978bad1c5": "default",
         "mirror/gift/rupture/ragged_umbrella": "default",
-        "mirror/gift/keywordless/voodoo_doll": "default"
+        "mirror/gift/keywordless/voodoo_doll": "default",
+        "mirror/gift/keywordless/gift_6ffa85638386121f1c68": "default"
       }
     },
     "star_levels": {
@@ -389,8 +389,7 @@
       "star_shower",
       "binary_star_shop",
       "favor_of_the_nebulae",
-      "starlight_guidance",
-      "perfected_possibility"
+      "starlight_guidance"
     ],
     "theme_packs": {
       "preferences": {
@@ -482,7 +481,7 @@
         "mirror/theme_pack/pitiful_envy": "default",
         "mirror/theme_pack/textbook": "avoid",
         "mirror/theme_pack/the_infinite_procession": "avoid",
-        "mirror/theme_pack/the_surrendered_witnessing": "default",
+        "mirror/theme_pack/the_surrendered_witnessing": "avoid",
         "mirror/theme_pack/tyrannical_pride": "default",
         "mirror/theme_pack/unbound_wrath": "default",
         "mirror/theme_pack/巢_工坊_技术": "prefer",
@@ -527,7 +526,7 @@
         "mirror/theme_pack/自以为是的傲慢": "default",
         "mirror/theme_pack/20区的奇迹": "default",
         "mirror/theme_pack/4号线_-_第3区段": "default",
-        "mirror/theme_pack/不思观望": "default",
+        "mirror/theme_pack/不思观望": "avoid",
         "mirror/theme_pack/开店抢购": "avoid",
         "mirror/theme_pack/时间杀人时间复刻": "avoid",
         "mirror/theme_pack/束缚的色欲": "default",
@@ -622,7 +621,7 @@
         "@llc:1020": "avoid",
         "@llc:1107": "avoid",
         "@llc:1002": "default",
-        "@llc:1023": "default",
+        "@llc:1023": "avoid",
         "@llc:1012": "default",
         "@llc:1008": "default",
         "@llc:1005": "avoid",
@@ -693,7 +692,8 @@
         "mirror/theme_pack/storefront_campout": "avoid",
         "mirror/theme_pack/an_anarchy_of_colors": "avoid",
         "mirror/theme_pack/line_4_-_section_3": "default",
-        "mirror/theme_pack/twining_threads": "avoid"
+        "mirror/theme_pack/twining_threads": "avoid",
+        "mirror/theme_pack/无割舍者": "default"
       },
       "bindings": {
         "mirror/theme_pack/20区的奇迹": "1103",
@@ -892,7 +892,8 @@
         "mirror/theme_pack/storefront_campout": "1028",
         "mirror/theme_pack/an_anarchy_of_colors": "1029",
         "mirror/theme_pack/line_4_-_section_3": "1111",
-        "mirror/theme_pack/twining_threads": "1126"
+        "mirror/theme_pack/twining_threads": "1126",
+        "mirror/theme_pack/无割舍者": "1027"
       },
       "auto_update": true
     }
