@@ -819,6 +819,14 @@ Log: {1}</source>
       <translation>DirectML 推理失败，OCR 已回退至 CPU。</translation>
     </message>
     <message>
+      <source>DirectML OCR was slower than CPU at startup; OCR is using CPU.</source>
+      <translation>启动测速时 DirectML 明显慢于 CPU，OCR 已回退至 CPU。</translation>
+    </message>
+    <message>
+      <source>DirectML OCR slowed down during use; switching to CPU.</source>
+      <translation>运行中 DirectML 明显慢于 CPU，后续 OCR 将使用 CPU。</translation>
+    </message>
+    <message>
       <location filename="../gui.py" />
       <source>Keyboard and mouse idle time before automatic recovery</source>
       <translation>自动恢复前的键鼠空闲时间</translation>
