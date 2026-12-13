@@ -17,9 +17,18 @@ SCROLL_COLUMN_REGION = {"x": 1185, "y": 160, "width": 45, "height": 365}
 # PAGE_ID 保持 mirror.choices 只为兼容已保存的配置，配置本身对所有事件共用
 SETTINGS_PAGE_ID = "mirror.choices"
 KEYWORDS_KEY = "preferred_keywords"
-# 末尾的 E.G.O Gift 与设置页默认关键词保持一致：事件里出现「E.G.O Gift」选项时同样优先选择；
+# 这份默认词与设置页「通用事件选项」（choices）的默认关键词保持同一份列表：
+# 事件里出现「E.G.O Gift」「E.G.O饰品」选项时优先选择；「check to gain」「判定成功」优先可选判定收益的选项；
 # 最后的 ??? 用来优先选择效果尚未公开的选项（游戏里这类选项的效果文字显示为 ???）
-DEFAULT_KEYWORDS = ("select to gain", "pass to gain", "E.G.O Gift", "???", "获得")
+DEFAULT_KEYWORDS = (
+    "select to gain",
+    "pass to gain",
+    "check to gain",
+    "E.G.O Gift",
+    "判定成功",
+    "E.G.O饰品",
+    "???",
+)
 # 同一行文字片段的 y 中心允许偏差，以及不同选项段落之间的最小垂直间隔
 LINE_Y_TOLERANCE = 12
 BLOCK_GAP = 45

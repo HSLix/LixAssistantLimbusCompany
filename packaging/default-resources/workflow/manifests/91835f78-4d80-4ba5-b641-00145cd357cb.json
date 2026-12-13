@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "task.mirror：体力转换判定从只认 Window 主界面（page==\"main\"）扩展到主界面与 Drive 页（新增 STAMINA_CONVERT_PAGES），在镜牢入口链分派前用同一帧 OCR 判定条件成立就地转换；邮件领取仍只在主界面；相关日志标注所在页面。原因是 Run 1023 从 Drive 页起步，第 1 轮判成 drive 直接进入口链，从未判定体力（152/159、模块 479 本应满足条件）。",
+  "AdditionalMessage": "事件选项的内置默认优先关键词改为 select to gain / pass to gain / check to gain / E.G.O Gift / 判定成功 / E.G.O饰品 / ???（原内置默认中的「获得」移除）。仅影响设置页未保存关键词时使用的那份默认列表；已保存的 mirror.choices.preferred_keywords 原样保留、优先级不变。",
   "components": {
     "plan": {
       "component_id": "sha256:f47a7ca9cfa0f27e0610db408104b70e90d18bb4094f05505be006a85b6dad1e"
@@ -11,7 +11,7 @@
       "component_id": "sha256:8f88f8f1ac8095612c1b12d92f3d5fcd39a4c36e9636a45db5c048911d99677f"
     },
     "step.check_stamina_overflow": {
-      "component_id": "sha256:5c28bf1d6a3613a8a0d37cb7e82858bbd2a62f5411ca7489be3a84e17c7aade5"
+      "component_id": "sha256:a079d5838abc1f8bfd44c0c73b5942c5080a0292d6ee5dfeedd0cce2b8ea0279"
     },
     "step.click_asset_until": {
       "component_id": "sha256:5752c9d8f847b7cacc618845e85b948a6916e83a09e6b800f4083f1adaa48f87"
@@ -35,7 +35,7 @@
       "component_id": "sha256:ae5612657087d59275c149ad010ad6ba072e21cfb79ac946f08f8315a3135e0d"
     },
     "step.event_choice_pick": {
-      "component_id": "sha256:5b9da82fc52f460c0cbe07ee3d3ddbcdb46282f36a9c0ebdda2a9b7f791a01c6"
+      "component_id": "sha256:13945fdaa967cf6dd444ea9f1d30e48bac72affe21c1ec13f1f94d1c4c22144c"
     },
     "step.event_continue": {
       "component_id": "sha256:60e0025fb57f48c1fbd03ec6ee48ff06c4e6b4c0e0db9ef99c6b798272d1032b"
@@ -202,8 +202,11 @@
     "step.mirror_shop_fuse_scroll": {
       "component_id": "sha256:8298b0cacbc1fde8da6101525fd1d0689449b6df4b1acd4da00c5266c5354db0"
     },
+    "step.mirror_shop_gift_decision": {
+      "component_id": "sha256:d681842ee76ab25b81a9058c659359f7e330f4d535959ac145a2e7216666b6dc"
+    },
     "step.mirror_shop_gift_pick": {
-      "component_id": "sha256:e4a9569687491fd210866306e2578d67eac7c482ac6cb790e8de6d7e14535f8d"
+      "component_id": "sha256:cfa2744fd03243a60500f93c01c86b3afabbaa7031892a5cd25d4458e61ab113"
     },
     "step.mirror_shop_keyword_refresh": {
       "component_id": "sha256:6835f3d9c6b660fe61448a282777281857eb0c2eb23b9ff392ff3f81c887b682"
@@ -356,7 +359,7 @@
       "component_id": "sha256:a04cb81050d72f01a08ebcdb628bdfb2c41451a4534908910ef5562b20ac6079"
     },
     "sub_workflow.mirror_shop": {
-      "component_id": "sha256:a154ecefa8b7828a9a4b9d74224708320a8d33e4abe8dce33488f4d37cea8094"
+      "component_id": "sha256:14a6029e31498700caa46b2126a93f4c1dd2a82a6ad7d0cc5942b1207531bf66"
     },
     "sub_workflow.mirror_shop_fuse": {
       "component_id": "sha256:771185608e509681b1c3eb93bd04955c61699dc326234310caa18813aa6993b8"
@@ -389,8 +392,8 @@
       "component_id": "sha256:eae1178cfdd42d52782f0080aabe6cd8dc81fe05bc8c75411eebd0b25c17228b"
     }
   },
-  "manifest_id": "8749bdec-c03f-4e97-8f90-9b1bcfe8364c",
-  "published_at": "2026-12-10T16:58:44.773078+00:00",
+  "manifest_id": "91835f78-4d80-4ba5-b641-00145cd357cb",
+  "published_at": "2026-12-13T05:12:55.811501+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"

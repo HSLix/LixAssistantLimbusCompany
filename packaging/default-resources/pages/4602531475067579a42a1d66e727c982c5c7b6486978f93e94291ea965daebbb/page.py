@@ -11,7 +11,16 @@ PAGE_ICON = FluentIcon.EDIT
 TASKS = []
 
 KEYWORDS_KEY = "preferred_keywords"
-DEFAULT_KEYWORDS = "select to gain\npass to gain"
+# 恢复默认关键词与工作流内置默认词保持同一份列表（step.event_choice_pick 的 DEFAULT_KEYWORDS 与之一致）
+DEFAULT_KEYWORDS = (
+    "select to gain\n"
+    "pass to gain\n"
+    "check to gain\n"
+    "E.G.O Gift\n"
+    "判定成功\n"
+    "E.G.O饰品\n"
+    "???"
+)
 
 
 class ChoicesPage(QWidget):

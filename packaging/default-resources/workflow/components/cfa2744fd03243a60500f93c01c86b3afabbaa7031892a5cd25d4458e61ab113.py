@@ -18,10 +18,11 @@
 购买后商品会移到最后，同一行／同列里被买走位置后面的卡片会整体前移：Run 487 实测买走一行第 1 列后，
 右侧卡片左移一格、Purchased 卡片移到本行末尾，同一帧预计算的下一个坐标就落到了已买过的卡片上，
 点开只读的 E.G.O Gift Info 弹窗、把商店循环卡死。因此本步一次调用只点一次 Purchase：
-上层 sub_workflow.mirror_shop 维护待处理队列、逐个派发时传 target_x／target_y／target_name，
-本步直接按上层那一次检测读到的名字与名字行坐标决定这一件买不买、需要买就完成一次购买，
-不再扫描商品区（省掉每件商品一次区域 OCR）；没有传目标时仍按原入口扫描一次商品区，
-买与不买都在这一帧决定，只买从后往前的第一件（保持外部直接调用时的行为）。
+上层 sub_workflow.mirror_shop 在排队前先用 step.mirror_shop_gift_decision 把整屏饰品一次判完，
+逐个派发时传 target_x／target_y／target_name 与结论 target_buy：本步只负责买下结论为「买」的那一件，
+不再扫描商品区、也不再做名字与图鉴的比对（判定只有那一份实现）；target_buy 为 False 时只写一条
+不买记录、不做任何输入。没有传目标时（外部直接调用，例如只为关掉弹窗）仍保留原来的独立入口：
+扫描一次商品区、按图鉴判定后只买一件，工作流不使用这条路径。
 点过 Purchase 后本步在同一次调用里检测并确认 E.G.O Gift GET! 到手弹窗（按 Enter，仍在时点 Confirm），
 队列不必为每件商品多占一轮；没看到弹窗时只记一笔交回上层下一轮重新观察。
 队列派发时名字与坐标都是上层那次检测给的，本步不再把自己的商品区结果与上层描述做一致性核对；
@@ -152,6 +153,10 @@ GIFT_GET_CONFIRM_REGION = {"x": 250, "y": 150, "width": 720, "height": 450}
 GIFT_GET_CONFIRM_LABEL = "confirm"
 GIFT_GET_CONFIRM_WORDS = ("confirm", "确认")
 GIFT_GET_CONFIRM_FALLBACK = (765, 495)
+# 到手弹窗的确认结果（写进返回的 gift_get），供上层判断迟到的弹窗能否归因到这一次购买
+GIFT_GET_CONFIRMED = "confirmed"
+GIFT_GET_UNCONFIRMED = "unconfirmed"
+GIFT_GET_NONE = "none"
 # 商店联网反馈：本步不再单独检测 Server Error 弹窗，全部交给上层每轮的通用过渡检测
 # （step.detect_normal_transition 命中即抛错交恢复规则，加载过渡也由它统一等待）
 # 商店购买流派：队伍配置页「镜牢饰品偏好」下方新增的「商店购买饰品流派」多选标签，
@@ -647,17 +652,20 @@ def _confirm_point(ctx: RunContext) -> tuple[int, int] | None:
     return None
 
 
-def _confirm_gift_get(ctx: RunContext) -> None:
-    """按一次 Enter 确认到手弹窗，仍在时点击一次 Confirm 兜底，然后交回。"""
+def _confirm_gift_get(ctx: RunContext) -> bool:
+    """按一次 Enter 确认到手弹窗，仍在时点击一次 Confirm 兜底；返回确认后标题是否已经消失。"""
     point = _confirm_point(ctx) or GIFT_GET_CONFIRM_FALLBACK
     ctx.log(f"识别到 E.G.O Gift GET! 到手弹窗，按一次 Enter 确认（仍看到标题时点 Confirm {point}）")
     ctx.action("control.key_press", key="enter")
     ctx.action("observe.wait", seconds=AFTER_ACTION_SECONDS)
     ctx.action("observe.capture_screen")
-    if _gift_get(ctx):
-        ctx.log(f"按 Enter 后弹窗标题仍在，改用鼠标点击 Confirm {point}", level="info", screenshot=True)
-        ctx.action("control.click", x=point[0], y=point[1])
-        ctx.action("observe.wait", seconds=AFTER_ACTION_SECONDS)
+    if not _gift_get(ctx):
+        return True
+    ctx.log(f"按 Enter 后弹窗标题仍在，改用鼠标点击 Confirm {point}", level="info", screenshot=True)
+    ctx.action("control.click", x=point[0], y=point[1])
+    ctx.action("observe.wait", seconds=AFTER_ACTION_SECONDS)
+    ctx.action("observe.capture_screen")
+    return not _gift_get(ctx)
 
 
 def _cost(ctx: RunContext) -> int | None:
@@ -675,30 +683,28 @@ def _cost(ctx: RunContext) -> int | None:
     return int(text) if text.isdigit() else None
 
 
-def _buy_one(ctx: RunContext, x: int, y: int, text: str) -> bool:
+def _buy_one(ctx: RunContext, x: int, y: int, text: str) -> tuple[bool, str]:
     """
-    从商品区名字行出发买下一件饰品：点开名字行正上方的商品卡 → 确认 Purchase E.G.O Gifts 详情 →
-    点一次 Purchase，然后立即返回。
+    买下上层判定要买的这一件：点开名字行正上方的商品卡 → 确认 Purchase E.G.O Gifts 详情 →
+    点一次 Purchase → 在同一次调用里确认 E.G.O Gift GET! 到手弹窗。返回 (是否点过 Purchase, 到手弹窗结果)。
     点 Purchase 之前先记录这件商品（购买是不可安全重复的输入，重入不再重放）；
-    详情没有打开时不做任何购买输入并返回 False，交回上层重新观察。
-    点过 Purchase 后在同一次调用里检测 E.G.O Gift GET! 到手弹窗并确认（按 Enter，仍在时点 Confirm）：
-    确认只是关弹窗、不会重放购买，所以队列可以接着处理下一件商品；没看到弹窗时只记一笔交回上层。
+    详情没有打开时不做任何购买输入并返回 (False, none)，交回上层重新观察。
     """
     if not _open_card(ctx, x, y, text):
-        return False
+        return False, GIFT_GET_NONE
     point = PURCHASE_POINT
-    ctx.log(f"详情已打开，按商品区的图鉴结论点击固定坐标的 Purchase {point}")
+    ctx.log(f"详情已打开，按判定结论购买 {text!r}，点击固定坐标的 Purchase {point}")
     ctx.action("control.click", x=point[0], y=point[1])
     _mark_handled(ctx, text, (x, y), bought=True)
     ctx.action("observe.wait", seconds=AFTER_ACTION_SECONDS)
     if _gift_get(ctx):
-        _confirm_gift_get(ctx)
-    else:
-        ctx.log(
-            "点击 Purchase 后还没有看到 E.G.O Gift GET! 到手弹窗，"
-            "交由上层商店循环下一轮重新观察后确认"
-        )
-    return True
+        confirmed = _confirm_gift_get(ctx)
+        return True, GIFT_GET_CONFIRMED if confirmed else GIFT_GET_UNCONFIRMED
+    ctx.log(
+        "点击 Purchase 后还没有看到 E.G.O Gift GET! 到手弹窗：这一件已经买走，"
+        "由上层下一轮重新观察并归因，队列不必因此清空"
+    )
+    return True, GIFT_GET_UNCONFIRMED
 
 
 def _open_card(ctx: RunContext, x: int, y: int, text: str) -> bool:
@@ -738,14 +744,18 @@ def execute(
     target_x: int | None = None,
     target_y: int | None = None,
     target_name: str | None = None,
+    target_buy: bool = True,
 ) -> dict[str, str]:
     """
-    处理镜牢商店的饰品商品：一次商品区 OCR 就把所有饰品分成「买」与「不买」，再按位置规律一次买完。
+    买下上层判定好的那一件饰品；不判断买不买、也不扫描商品区。
     - 传了 target_x／target_y／target_name（上层 sub_workflow.mirror_shop 的待处理队列派发）时，
-      不再扫描商品区：直接用上层那一次检测读到的名字行中心与名字决定这一件买不买，
-      要买就点开商品卡完成一次购买并在同一次调用里确认到手弹窗，
-      返回 action=target_done 与 bought／excluded／pending 供上层决定是否继续用队列；
-    - 没有传目标时按原入口扫描一次商品区，决定全部商品买与不买，只买从后往前的第一件。
+      买不买已由 step.mirror_shop_gift_decision 决定，本步直接用上层给的名字行中心点卡：
+      target_buy 为 True 就点开商品卡完成一次购买并在同一次调用里确认到手弹窗，
+      为 False 时只写一条不买记录、不做任何输入；
+      返回 action=target_done 与 bought／excluded／pending／gift_get 供上层决定队列怎么处理；
+      这条路径不再整屏 OCR 复核商店页（上层派发前的同一帧刚验证过商店页与各弹窗）；
+    - 没有传目标时按原入口扫描一次商品区，决定全部商品买与不买，只买从后往前的第一件
+      （外部直接调用时的兼容路径，工作流不使用）。
     - 不再单独检测 Server Error 弹窗：它由上层每轮的通用过渡检测（step.detect_normal_transition）
       统一识别并交恢复规则，本步不在可能被弹窗盖住的按钮上做额外判断；
     - 购买后的 E.G.O Gift GET! 到手弹窗按一次 Enter 确认（仍看到标题时点一次 Confirm 兜底）；
@@ -777,8 +787,14 @@ def execute(
     """
     ctx.action("observe.capture_screen")
     if _gift_get(ctx):
-        _confirm_gift_get(ctx)
-        return {"action": "gift_get_confirmed"}
+        confirmed = _confirm_gift_get(ctx)
+        return {
+            "action": "gift_get_confirmed",
+            "bought": "0",
+            "excluded": "0",
+            "pending": "0",
+            "gift_get": GIFT_GET_CONFIRMED if confirmed else GIFT_GET_UNCONFIRMED,
+        }
     if _gift_info_open(ctx):
         # 只读的 E.G.O Gift Info 弹窗会压暗商店页（点已买过的卡片就会弹出）：先关掉，不做购买输入
         closed = _close_gift_info(ctx)
@@ -794,20 +810,39 @@ def execute(
             ctx.action("control.key_press", key="enter")
         ctx.action("observe.wait", seconds=AFTER_ACTION_SECONDS)
         return {"action": "detail_closed"}
+    if target_name is not None and target_x is not None and target_y is not None:
+        # 队列派发：买不买已经由 step.mirror_shop_gift_decision 判完，本步只负责买下这一件
+        x, y, text = int(target_x), int(target_y), str(target_name)
+        if not target_buy:
+            ctx.log(
+                f"队列派发：饰品商品 {text!r} @({x}, {y}) 上层已判定不买，"
+                "本次只记录结论、不做任何购买输入"
+            )
+            _mark_handled(ctx, text, (x, y), bought=False)
+            return {
+                "action": "target_done",
+                "bought": "0",
+                "excluded": "1",
+                "pending": "0",
+                "gift_get": GIFT_GET_NONE,
+            }
+        ctx.log(
+            f"队列派发：买下饰品商品 {text!r} 的名字行 ({x}, {y})"
+            "（买不买已由判定 Step 给出，本步不重新扫描商品区）"
+        )
+        bought, gift_get = _buy_one(ctx, x, y, text)
+        return {
+            "action": "target_done",
+            "bought": "1" if bought else "0",
+            "excluded": "0",
+            "pending": "0" if bought else "1",
+            "gift_get": gift_get,
+        }
     if not ctx.condition("sub_workflow.mirror_shop"):
         ctx.log("当前不是镜牢商店页，不处理饰品商品", level="warning", screenshot=True)
         return {"action": "not_in_shop"}
-
-    if target_name is not None and target_x is not None and target_y is not None:
-        # 队列派发：上层已经从这一次商品区检测里读出名字行中心与名字，本步不再扫描商品区
-        ctx.log(
-            f"队列派发：处理饰品商品 {target_name!r} 的名字行 ({int(target_x)}, {int(target_y)})，"
-            "本步按这个名字决定买不买、要不要点开商品卡，不重新扫描商品区"
-        )
-        cards = [(int(target_x), int(target_y), str(target_name), False)]
-    else:
-        # 商品区只在这个入口扫描一次：买与不买都在这一帧决定，买的时候按从后往前的顺序复用坐标
-        cards = _scan_shelf(ctx)
+    # 没有目标：保留原来的独立入口（扫描一次商品区、按图鉴判定后只买一件），供外部直接调用
+    cards = _scan_shelf(ctx)
     names, legacy = _remaining(_handled(ctx))
     keywords = _shop_keywords(ctx)
     preferences = _gift_mirror(ctx)
@@ -979,7 +1014,8 @@ def execute(
             f"购买 {text!r}（{detail}，{reason}），"
             f"购买前 Cost {cost if cost is not None else '未读到'}"
         )
-        if not _buy_one(ctx, x, y, text):
+        bought_one, _ = _buy_one(ctx, x, y, text)
+        if not bought_one:
             break
         bought += 1
         pending -= 1

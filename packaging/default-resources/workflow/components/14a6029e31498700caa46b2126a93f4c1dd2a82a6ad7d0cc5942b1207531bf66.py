@@ -5,22 +5,27 @@
 技能替换已经买完（没有位置了）而饰品还有未买下的位置时，改用在普通 Refresh 右边的 Keyword Refresh
 （step.mirror_shop_keyword_refresh 一次调用走完 打开弹窗 → 按本队流派选关键词 → 点弹窗 Refresh，弹窗一出现就立即处理）。
 技能替换不再只靠弹窗识别：step.mirror_shop_skill_replace 先从商品卡名字读出罪人，本场队伍没勾选就不开弹窗。
-饰品不再点开详情确认：step.mirror_shop_gift_pick 用一次商品区 OCR 就把所有饰品分成买与不买——
+饰品买不买在排队之前一次算完：step.mirror_shop_gift_decision 只看商品名与设置（不截图、不做任何输入），
+一次调用就把这一屏所有饰品分成买与不买；本循环只把结论为「买」的商品排进队列，
+判过不买的当场写进已处理记录，既不派发、也不再截图识别。判定规则是——
 名字与图鉴里的饰品目录名（mirror/gift/<流派>/<名字> 的最后一段）完全相等按图鉴判断，
 没有完全相等、但与某条目录名只差不超过两次字符修改时只记 warning，不再按最近的名字纠正判定；
 镜牢设置页「饰品配置」里设为「优先获取」的饰品不受流派限制，流派不在本队购买流派里也照买；
 镜牢设置页「商店设置」里打开「优先购买未记录饰品」后，名字不在图鉴里的商品也照买（默认关闭）；
 购买后商品会移到最后，同一行／同列里被买走位置后面的卡片会整体前移（Run 487 实测右侧卡片左移一格），
 同一帧预计算的下一个坐标因此可能落到已买过的卡片上。所以本循环不再「买一件就重新检测整屏」，
-而是维护一个待处理队列：队列为空时用这一次商品区检测把这一屏要处理的商品排成处理顺序
-（技能替换商品在前、饰品在后；两类内部都按位置从后往前——先买走靠后的商品，其余坐标才仍然有效），
-之后每轮从队列 pop 一件，把名字与坐标交给对应 Step 直接点击并走完购买流程（Step 不再扫描商品区），
+而是维护一个待处理队列：队列为空时先用 step.mirror_shop_gift_decision 把这一屏饰品一次判完，
+再把要处理的商品排成处理顺序（技能替换商品在前、饰品在后；两类内部都按位置从后往前——
+先买 y 大的行、同一行里先买 x 大的列，先买走靠后的商品，其余坐标才仍然有效），
+之后每轮只从队列 pop 一件，把名字与坐标交给对应 Step 直接点击并走完购买流程（Step 不再扫描商品区），
+每件商品仍然单独占一轮：购买结算要走网络，需要通用等待，下一轮也会重新读 Cost（可能已经买不起）。
 直到队列空了再重新检测。买走一件后排在它后面（更靠下／同行更靠右）的坐标会失效，直接从队列丢掉，
 重新检测时再补回来；坐标已失效、详情没打开或处理记录没有增加时清空队列重新检测。
 已买过的卡片被再点一次时游戏弹出的只读 E.G.O Gift Info 弹窗
 （只有 Confirm）盖住商店页、使商店判据全部失效，本循环先识别它并交饰品 Step 关掉，不当作已离开商店。
-饰品 Step 点过 Purchase 后在同一次调用里确认 E.G.O Gift GET! 到手弹窗，队列不必为每件商品多占一轮；
-漏确认的到手弹窗仍由本循环下一轮的“到手弹窗”分支重新观察并交同一步确认。
+饰品 Step 点过 Purchase 后在同一次调用里确认 E.G.O Gift GET! 到手弹窗，并把是否确认到写进返回值；
+漏确认的到手弹窗由本循环下一轮重新观察并交同一步确认，并按「上一轮刚派发的那次购买」归因——
+买走时已经作废了会前移的坐标，所以队列继续有效，不再整队清空重新扫屏（Run 1026 两次分别丢了 5 件、3 件）。
 商品被买走／重掷后商品区位置会变，所以队列处理完或清空之后重新 OCR 商品区。
 已处理记录按名字核对；队列派发时 Step 用的就是本循环那次检测读到的名字，
 不再存在两次 OCR 写法不同导致同一张卡被反复当成待处理的问题。
@@ -530,8 +535,11 @@ def _queue_stack(
     pending_skill: list, pending_gift: list[tuple[int, int, str, bool]]
 ) -> list[dict]:
     """
-    把这一帧商品区的待处理商品排成队列（栈：最后一个元素是下一件要处理的）。
-    处理顺序是技能替换在前、饰品在后，各自按商品区位置从后往前（先 y 大、再 x 大）。
+    把这一帧要处理的商品排成队列（栈：最后一个元素是下一件要处理的）。
+    处理顺序由开发者规定：技能替换商品在前、饰品在后；两类内部都按商品区位置从后往前——
+    先买 y 坐标大的行（行后），同一行里先买 x 坐标大的列（列后），行内也是从右往左。
+    这样先买走靠后的商品，队列里其余（更靠前）的坐标才仍然有效。
+    传进来的饰品已经过 step.mirror_shop_gift_decision 判定，只有结论为「买」的才会入队。
     """
     skills = sorted(
         (hit for hit in pending_skill if hit.get("centerxy")),
@@ -687,6 +695,81 @@ def _pending_gifts(
     return pending
 
 
+def _mark_gift_handled(ctx: RunContext, name: str, x: int, y: int, reason: str) -> None:
+    """
+    记录一件「已经判定过、不买」的饰品商品：与 step.mirror_shop_gift_pick 购买时写的记录同一份
+    （同一个 RunState 键与同一套字段），按名字核对，所以这件商品之后重新扫到也不会被派发。
+    reason 只作现场依据保存，不参与匹配。
+    """
+    settings = ctx.run_state.settings
+    if not isinstance(settings, dict):
+        ctx.log("RunState.settings 不可写，无法记录商店饰品判定结果", level="warning")
+        return
+    runtime = settings.get(RUNTIME_KEY)
+    if not isinstance(runtime, dict):
+        runtime = {}
+    record = runtime.get(GIFT_HANDLED_KEY)
+    if not isinstance(record, list):
+        record = []
+    record.append(
+        {
+            "name": str(name or ""),
+            "x": int(x),
+            "y": int(y),
+            "bought": False,
+            "reason": str(reason),
+        }
+    )
+    runtime[GIFT_HANDLED_KEY] = record
+    settings[RUNTIME_KEY] = runtime
+
+
+def _decide_gifts(
+    ctx: RunContext, pending: list[tuple[int, int, str, bool]]
+) -> list[tuple[int, int, str, bool]]:
+    """
+    排队之前先把这一屏待处理的饰品一次判完：把全部名字交给 step.mirror_shop_gift_decision
+    （纯文字判定，不截图、不做输入），只把结论为「买」的商品留在队列里。
+    结论为「不买」的立即写进已处理记录（与 Step 购买时写的是同一份记录），既不派发、也不再截图识别——
+    这些卡片本来就不产生任何输入，过去每件都要一次截图加四次识别，纯属白花（Run 1026 实测）。
+    返回要买的卡片，保持商品区原来的顺序（真正的处理顺序由 _queue_stack 决定）。
+    """
+    if not pending:
+        return []
+    result = ctx.call(
+        "step.mirror_shop_gift_decision", names=[str(text) for _, _, text, _ in pending]
+    ) or {}
+    decisions = [str(value) for value in (result.get("decisions") or [])]
+    reasons = [str(value) for value in (result.get("reasons") or [])]
+    if len(decisions) != len(pending) or len(reasons) != len(pending):
+        # 判定结果与商品数对不上属于实现错误：这一屏全部按不买处理，宁可不买也不乱花 Cost
+        ctx.log(
+            f"饰品判定返回 {len(decisions)} 个结论／{len(reasons)} 条原因，与待处理 {len(pending)} 件不符："
+            "这一屏全部按不买处理，不派发任何购买",
+            level="error",
+            screenshot=True,
+        )
+        decisions = ["skip"] * len(pending)
+        reasons = ["判定结果与商品数量不符"] * len(pending)
+    buys: list[tuple[int, int, str, bool]] = []
+    for index, (x, y, text, purchased) in enumerate(pending):
+        if decisions[index] == "buy":
+            buys.append((x, y, text, purchased))
+            continue
+        _mark_gift_handled(ctx, text, x, y, reasons[index])
+    if buys:
+        ctx.log(
+            f"饰品判定完成：{len(pending)} 件里要买 {len(buys)} 件（"
+            + "、".join(f"{text!r}@({x},{y})" for x, y, text, _ in buys)
+            + f"），不买 {len(pending) - len(buys)} 件已记入已处理记录、不再派发"
+        )
+    else:
+        ctx.log(
+            f"饰品判定完成：{len(pending)} 件都不买，全部记入已处理记录、不再派发（本屏不产生购买输入）"
+        )
+    return buys
+
+
 def _scan_shelf(
     ctx: RunContext, items: list[dict]
 ) -> tuple[list[tuple[int, int, str, bool]], list[tuple[int, int]], list[tuple[int, int]]]:
@@ -823,8 +906,9 @@ def _merge_skill_hits(matched: list[dict], named: list[dict]) -> list[dict]:
     return merged
 
 
-def _detail_open(ctx: RunContext) -> bool:
-    """当前帧是否已打开饰品商品详情：英文标题横幅模板，或中文标题区同时含「购买」「饰品」。"""
+def _detail_open(ctx: RunContext, items: list[dict]) -> bool:
+    """当前帧是否已打开饰品商品详情：英文标题横幅模板，或中文标题区同时含「购买」「饰品」。
+    文字判据用调用方本轮那份整屏 OCR 结果，不再自己整屏识别一次（没弹窗时那一帧是白花的）。"""
     if ctx.action(
         "observe.match_asset",
         asset=DETAIL_TITLE_ASSET,
@@ -832,7 +916,7 @@ def _detail_open(ctx: RunContext) -> bool:
         threshold=DETAIL_TITLE_THRESHOLD,
     ):
         return True
-    title = _items_text(_screen_items(ctx), DETAIL_TITLE_REGION)
+    title = _items_text(items, DETAIL_TITLE_REGION)
     return all(word in title for word in DETAIL_TITLE_KEYWORDS_ZH)
 
 
@@ -911,8 +995,9 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
       即使 Cost 高于阈值也不再刷新，停止（slot_limit）并交回上层离开商店；
     - 商品区一次 OCR 同时给出饰品名字行、全部 Purchased／已购买标签、买不起（经费不足／
       Not Enough Cost）位置与技能替换价格图标，只在商品区变化（Refresh、滚动、买入商品）后重新识别；
-    - 队列为空而商品区还有未处理的技能替换商品或饰品商品 → 把这一屏排成处理队列
-      （技能替换在前、饰品在后，各自位置靠后优先）；队列非空 → pop 一件：
+    - 队列为空而商品区还有未处理的技能替换商品或饰品商品 → 先用 step.mirror_shop_gift_decision
+      把这一屏饰品一次判完（不截图），再排成处理队列（技能替换在前、饰品在后，各自位置靠后优先：
+      y 大的行先买、行内 x 大的列先买）；判过不买的饰品写进已处理记录、不进队列；队列非空 → pop 一件：
       技能替换交 skill_replace、饰品交 shop_gift_pick，并直接传名字与坐标，不重新扫描商品区；
       买走一件后丢弃队列里排在它后面（已前移）的坐标，队列空了重新检测；
     - 当前商店的商品都处理过且还有未买下的位置时，按技能替换状态选刷新方式：
@@ -960,9 +1045,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     gift_info_hits = 0
     # 饰品商品分支的停滞计数：每件饰品各占一轮，靠已处理商品数判断是否真没进展
     gift_state: dict[str, int] = {}
-    # 待处理队列（栈：最后一个元素是下一件要处理的商品）：为空时用这一次商品区检测排好处理顺序，
-    # 非空时每轮 pop 一件直接处理，处理完之前不再重新决定这一屏商品的买与不买（开发者要求）
+    # 待处理队列（栈：最后一个元素是下一件要处理的商品）：为空时先用判定 Step 把这一屏饰品一次判完，
+    # 再排好处理顺序；非空时每轮 pop 一件直接处理，处理完之前不再重新决定这一屏商品的买与不买（开发者要求）
     queue: list[dict] = []
+    # 上一次派发、但到手弹窗在同一次调用里没有确认到的饰品购买位置（名字行中心与名字）：
+    # 迟到的 E.G.O Gift GET! 弹窗按它归因，队列继续有效，不再整队清空重新扫屏
+    pending_confirm: tuple[int, int, str] | None = None
     # 商品区识别结果（名字行 / Purchased 标签 / 技能替换价格图标命中）：进入本 Subworkflow 后只在
     # 第一次、普通 Refresh 之后、买入商品之后与每处理完一件饰品之后重新识别；
     # 只关闭残留详情、等待过渡等不改变商品区的动作都复用这份结果
@@ -1006,8 +1094,17 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
         if _gift_get(ctx):
             ctx.log(f"第{round_index}轮：购买后出现 E.G.O Gift GET! 弹窗，确认一次")
             ctx.call("step.mirror_shop_gift_pick")
-            # 到手弹窗是本次商店刚买入一件饰品的直接证据：队列里排在它后面的坐标已不可信
-            _clear_queue(ctx, queue, "队列之外确认了到手弹窗（买入商品的位置未知）")
+            if pending_confirm is None:
+                # 队列之外出现的到手弹窗：不知道买走的是哪一件，队列里的坐标已不可信
+                _clear_queue(ctx, queue, "队列之外确认了到手弹窗（买入商品的位置未知）")
+            else:
+                bought_x, bought_y, bought_name = pending_confirm
+                pending_confirm = None
+                ctx.log(
+                    f"到手弹窗归因到上一轮派发的购买 {bought_name!r}@({bought_x}, {bought_y})："
+                    "买走时已经按位置把排在它后面会前移的坐标移出队列，队列继续有效"
+                    f"（剩余 {len(queue)} 件），下一轮重新识别商品区核对 Purchased 状态"
+                )
             # 商品区的 Purchased 状态已变，下一轮重新识别
             shelf = None
             continue
@@ -1058,7 +1155,7 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
         gift_info_hits = 0
 
         popup = _popup_open(items)
-        detail = _detail_open(ctx)
+        detail = _detail_open(ctx, items)
         if not popup and not detail and not ctx.condition(
             "sub_workflow.mirror_shop",
             title=_items_text(items, SHOP_TITLE_REGION),
@@ -1247,12 +1344,16 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
         # 待处理队列为空时才把这一帧的检测结果排成队列（技能替换在前、饰品在后，各自位置靠后优先）；
         # 队列非空时不再重新决定这一屏商品，直接取下一件处理
         if not queue:
-            queue = _queue_stack(pending_skill, pending_gift)
+            # 排队之前先把饰品一次判完（纯文字判定）：只有结论为「买」的才进队列，
+            # 判过不买的当场写进已处理记录，不再派发、也不再截图识别
+            buy_gift = _decide_gifts(ctx, pending_gift)
+            queue = _queue_stack(pending_skill, buy_gift)
             if queue:
                 ctx.log(
-                    f"第{round_index}轮：商品区检测出 {len(queue)} 件待处理商品，排成处理队列"
-                    f"（技能替换 {len(pending_skill)} 件在前、饰品 {len(pending_gift)} 件在后；"
-                    "两类内部都按位置从后往前，买走一件后其余坐标才不会失效），逐件处理"
+                    f"第{round_index}轮：排成处理队列 {len(queue)} 件"
+                    f"（要买的技能替换 {len(pending_skill)} 件在前、要买的饰品 {len(buy_gift)} 件在后；"
+                    "两类内部都按商品区位置从后往前：y 大的行先买、行内 x 大的列先买，"
+                    "买走一件后其余坐标才不会失效），每轮只买一件，逐件处理"
                 )
 
         if queue:
@@ -1297,6 +1398,9 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
                     target_x=target_x,
                     target_y=target_y,
                     target_name=str(entry["name"]),
+                    # 买不买已经由判定 Step 给出，本步只负责买；每次购买仍然单独占一轮，
+                    # 留给结算动画与网络等待，也让下一轮重新读 Cost（可能已经买不起了）
+                    target_buy=True,
                 ) or {}
                 action = str(result.get("action") or "")
                 ctx.log(
@@ -1310,6 +1414,16 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
                         ctx.log(
                             f"饰品已买入，队列里排在它后面（更靠下／同行更靠右）的 {dropped} 件"
                             "坐标会随商品前移失效，已从队列移除，重新检测商品区时再补回来"
+                        )
+                    if str(result.get("gift_get") or "") == "confirmed":
+                        pending_confirm = None
+                    else:
+                        # 到手弹窗这一轮还没出现：下一轮再看到它时按这次购买归因，
+                        # 不把队列整队清空（买走时已经作废了会前移的坐标）
+                        pending_confirm = (target_x, target_y, str(entry["name"]))
+                        ctx.log(
+                            f"这一件 {entry['name']!r} 已经买走，但到手弹窗不在同一次调用里："
+                            "记下这次购买的位置，下一轮用它归因"
                         )
                 elif _count(result.get("pending")) > 0:
                     ctx.log(

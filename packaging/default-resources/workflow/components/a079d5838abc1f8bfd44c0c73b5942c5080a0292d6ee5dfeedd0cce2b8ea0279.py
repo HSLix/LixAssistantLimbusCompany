@@ -40,15 +40,24 @@ def _read_stamina(texts: list[str]) -> tuple[int, int] | None:
     """
     从体力区域文字里解析（当前, 上限）；解析不出可采信读数时返回 None。
     先按单条 OCR 文本整条匹配，避免相邻数字被拼进同一段；单条都不成立时才拼接兜底。
-    只采信「当前不大于上限」的读数：游戏内体力不会超过上限，超出即说明读到了别的数字
-    （Run 490 的 7721/159 就是模块数 977 与 226 计数被拼进来的结果）。
+    采信条件见 _accept：体力读数可以大于上限，只拒绝位数超过上限的拼接噪声。
     """
 
     def _accept(current_text: str, maximum_text: str) -> tuple[int, int] | None:
+        """
+        读数可采信时返回（当前, 上限）：上限必须为正，且当前读数的位数不能比上限更多。
+        实测体力可以超过上限（Run 1029 连续多帧 210/159，模块 389 未满，仍是主界面 HUD），
+        所以不能再用「当前不大于上限」作为采信条件：那样最该转换的溢出画面反而被判成读数不可信，
+        体力转换整段被跳过（第 4 轮 main 页「读数不可采信」跳过）。
+        只拒绝位数超过上限的读数：那是把相邻计数一起拼进来的结果
+        （Run 490 的 7721/159 就是模块数 977 与 226 计数被拼进来的）。
+        """
         current, maximum = int(current_text), int(maximum_text)
-        if maximum > 0 and current <= maximum:
-            return current, maximum
-        return None
+        if maximum <= 0:
+            return None
+        if current > maximum and len(current_text) > len(maximum_text):
+            return None
+        return current, maximum
 
     for text in texts:
         match = STAMINA_PATTERN.fullmatch(text)
@@ -122,9 +131,24 @@ def condition(
     """
     需要体力转换时成立：读数可采信、当前体力占比超过溢出阈值、且脑啡肽模块未满。
     只读观察，不点击也不等待；调用方传入本帧 OCR 结果时复用该帧，不额外截图。
+    不成立时按 debug 记录读数与具体原因：上层只记「未超阈值／模块已满／读数不可采信」，
+    没有这条日志就分不清是哪个判据挡住了转换（Run 1029 就是读数被拒却看不出原因）。
     """
     read = _read(ctx, ocr_texts, ocr_centers)
-    return bool(read["readable"]) and bool(read["overflow"]) and not bool(read["module_full"])
+    modules = int(read["modules"])
+    if not read["readable"]:
+        reason = f"体力区域没有可采信的读数（区域文字：{read['text'] or '空'}）"
+    elif read["module_full"]:
+        reason = f"脑啡肽模块 {modules} 已达上限 {MODULE_CAP}，没有兑换余量"
+    elif not read["overflow"]:
+        reason = (
+            f"体力 {read['current']}/{read['max']} 占比 {float(read['ratio']):.1%} "
+            f"未超过 {OVERFLOW_THRESHOLD:.0%} 阈值"
+        )
+    else:
+        return True
+    ctx.log(f"不满足体力转换条件：{reason}", level="debug")
+    return False
 
 
 @step

@@ -352,7 +352,6 @@
         "mirror/gift/tremor/gift_2338779a7d416fe81d86": "default",
         "mirror/gift/slash/gift_56827c57260009d1ca75": "default",
         "mirror/gift/keywordless/gift_c3191511f1d1c34dba7e": "default",
-        "mirror/gift/keywordless/gift_c35fcea9b88ca47bee79": "default",
         "mirror/gift/pierce/gift_5961cecabb1ffad30a43": "default",
         "mirror/gift/tremor/gift_12c2de16f49d5d296c82": "default",
         "mirror/gift/rupture/gift_44065d1808291ffbd319": "default",
@@ -369,7 +368,12 @@
         "mirror/gift/charge/gift_f4b31bd996b978bad1c5": "default",
         "mirror/gift/rupture/ragged_umbrella": "default",
         "mirror/gift/keywordless/voodoo_doll": "default",
-        "mirror/gift/keywordless/gift_6ffa85638386121f1c68": "default"
+        "mirror/gift/keywordless/gift_6ffa85638386121f1c68": "default",
+        "mirror/gift/keywordless/gift_aed8a6176819df656ff7": "default",
+        "mirror/gift/keywordless/gift_f5b666a2db8569c68b85": "default",
+        "mirror/gift/rupture/gift_d46f8e8f718ad13a7987": "default",
+        "mirror/gift/rupture/gift_e66217f036dbbfa1f5cb": "default",
+        "mirror/gift/keywordless/gift_91f13d32f56a5cb4e8aa": "default"
       }
     },
     "star_levels": {
