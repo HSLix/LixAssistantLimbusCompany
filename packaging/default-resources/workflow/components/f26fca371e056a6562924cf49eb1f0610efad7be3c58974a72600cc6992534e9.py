@@ -133,12 +133,13 @@ DETAIL_CANCEL_WORDS = ("cancel", "取消")
 PURCHASE_POINT = (760, 480)
 # 已买过（Purchased）的商品卡再点一次不会打开 Purchase E.G.O Gifts，而是弹出只读的 E.G.O Gift Info 弹窗
 # （只有 Confirm）：它压暗商店页，刷新按钮模板与 Shop 标题都会失效，上层会误判成「已不是商店页」。
-# 标题区覆盖现场标题框 (553,168)~(726,198)；按钮区只覆盖 y>=500 的 Confirm，
-# 购买弹窗在 y≈468~497 没有 Confirm，不会被误判成这个弹窗。
+# 标题区覆盖现场标题框 (553,168)~(726,198)；识别只用标题探测，不再用底部按钮区的 Confirm 兜底：
+# 中文技能替换弹窗「替换X的技能」的确认按钮中心约 (795,543)，同样落在下面的按钮区内，曾因此被误判。
 GIFT_INFO_TITLE_REGION = {"x": 520, "y": 160, "width": 240, "height": 46}
 GIFT_INFO_TITLE_KEYWORD = "egogiftinfo"
 # 中文界面标题是「E.G.O饰品信息」一类写法，标题区同时出现「饰品」与「信息」即算命中
 GIFT_INFO_TITLE_KEYWORDS_ZH = ("饰品", "信息")
+# 按钮区仅用于已确认是 Gift Info 弹窗后定位 Confirm 点击关闭，不参与弹窗识别
 GIFT_INFO_BUTTON_REGION = {"x": 430, "y": 500, "width": 400, "height": 70}
 GIFT_INFO_CONFIRM_LABEL = "confirm"
 # 中文界面按钮是「确认」
@@ -394,17 +395,14 @@ def _detail_cancel_point(ctx: RunContext) -> tuple[int, int] | None:
 def _gift_info_open(ctx: RunContext) -> bool:
     """
     当前帧是否叠着只读的 E.G.O Gift Info 弹窗（点已买过的商品卡会弹出）。
-    标题 E.G.O Gift Info 为主；标题漏识别时用按钮区的 Confirm 兜底。该按钮区只覆盖 y>=500，
-    购买弹窗在 y≈468~497 没有 Confirm，且详情弹窗不再检测按钮，因此不会被误判成这个弹窗。
+    只按标题探测：英文标题 E.G.O Gift Info（规范化后含 egogiftinfo），或中文标题同时含「饰品」与「信息」。
+    不再用底部按钮区的 Confirm／确认 兜底：中文技能替换弹窗「替换X的技能」的确认按钮中心约 (795,543)，
+    同样落在该按钮区内，曾在 Run 1034 第 8~16 轮被反复误判成 Gift Info。
     """
     title = _region_text(ctx, GIFT_INFO_TITLE_REGION)
     if GIFT_INFO_TITLE_KEYWORD in title:
         return True
-    if all(word in title for word in GIFT_INFO_TITLE_KEYWORDS_ZH):
-        return True
-    buttons = ctx.action("observe.ocr", region=GIFT_INFO_BUTTON_REGION) or {}
-    labels = {_norm(item.get("text", "")) for item in buttons.get("items") or []}
-    return any(word in label for word in GIFT_INFO_CONFIRM_WORDS for label in labels)
+    return all(word in title for word in GIFT_INFO_TITLE_KEYWORDS_ZH)
 
 
 def _close_gift_info(ctx: RunContext) -> bool:

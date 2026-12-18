@@ -1,9 +1,9 @@
 {
-  "version": "20261213T051957Z",
+  "version": "20261218T035215Z",
   "objects": [
     {
       "kind": "workflow",
-      "id": "91835f78-4d80-4ba5-b641-00145cd357cb",
+      "id": "29e15430-5586-4893-949d-42c0ee3ef6c7",
       "files": {
         "components/003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288.py": {
           "sha256": "003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288",
@@ -48,10 +48,6 @@
         "components/1440cbc2efda71ade84dc521672955737a180474555db2b38dd7d02c1674799f.py": {
           "sha256": "1440cbc2efda71ade84dc521672955737a180474555db2b38dd7d02c1674799f",
           "size": 4315
-        },
-        "components/14a6029e31498700caa46b2126a93f4c1dd2a82a6ad7d0cc5942b1207531bf66.py": {
-          "sha256": "14a6029e31498700caa46b2126a93f4c1dd2a82a6ad7d0cc5942b1207531bf66",
-          "size": 96114
         },
         "components/15adcdd2c8450dbd635693d53aa38945b281e065682368f3c2447e4141a330f2.py": {
           "sha256": "15adcdd2c8450dbd635693d53aa38945b281e065682368f3c2447e4141a330f2",
@@ -108,6 +104,10 @@
         "components/3a7123d6ba875000cb84a7367af9abf3905454f26a9dab9e0c0c61d73598e679.py": {
           "sha256": "3a7123d6ba875000cb84a7367af9abf3905454f26a9dab9e0c0c61d73598e679",
           "size": 7981
+        },
+        "components/43fc232f9bfbc4293bb7cf0a53313f837a93b9e88260ca230e8544a0516af816.py": {
+          "sha256": "43fc232f9bfbc4293bb7cf0a53313f837a93b9e88260ca230e8544a0516af816",
+          "size": 95879
         },
         "components/447b16254ee9b473ff391c5125b7f96ca4b83271b5bbf6ad139d7ed0cfc16dbb.py": {
           "sha256": "447b16254ee9b473ff391c5125b7f96ca4b83271b5bbf6ad139d7ed0cfc16dbb",
@@ -461,10 +461,6 @@
           "sha256": "cf297a51f4a6cd7e739c5de3c2a0d768803cb05a85c124b5a77265ce2cb38890",
           "size": 3386
         },
-        "components/cfa2744fd03243a60500f93c01c86b3afabbaa7031892a5cd25d4458e61ab113.py": {
-          "sha256": "cfa2744fd03243a60500f93c01c86b3afabbaa7031892a5cd25d4458e61ab113",
-          "size": 56730
-        },
         "components/d48da3d1348ac16385ea69ab358ca0415f4aa65c5196c7c44c72b2de76f703f0.py": {
           "sha256": "d48da3d1348ac16385ea69ab358ca0415f4aa65c5196c7c44c72b2de76f703f0",
           "size": 3311
@@ -557,6 +553,10 @@
           "sha256": "f17724a3210c61c15e2a5ed520b2616e8069c000a87390f600d27b75a50df405",
           "size": 7951
         },
+        "components/f26fca371e056a6562924cf49eb1f0610efad7be3c58974a72600cc6992534e9.py": {
+          "sha256": "f26fca371e056a6562924cf49eb1f0610efad7be3c58974a72600cc6992534e9",
+          "size": 56801
+        },
         "components/f3c7b7d323802d3b2e3bc39ff9a81aa1a16df28c3b437ab66868d49a781d33a7.py": {
           "sha256": "f3c7b7d323802d3b2e3bc39ff9a81aa1a16df28c3b437ab66868d49a781d33a7",
           "size": 2269
@@ -581,9 +581,9 @@
           "sha256": "fad1248f0edb3c8ed8c91c2d3f695a1d1c27965d1e1c4f4c8f36838801a6207d",
           "size": 18594
         },
-        "manifests/91835f78-4d80-4ba5-b641-00145cd357cb.json": {
-          "sha256": "5fd93148525ea465694234445613d94b925f011c8dc0cc4194560c6d7d6ebefe",
-          "size": 20533
+        "manifests/29e15430-5586-4893-949d-42c0ee3ef6c7.json": {
+          "sha256": "3128fae8682d0aeb7121f29ec1126d1da386a0dbf70a809f3da9e2da1b6ee0fe",
+          "size": 20606
         }
       }
     },
@@ -855,9 +855,17 @@
           "sha256": "81122a8a0cd30282cc1d5e2b0316336eb58e913cc67ba9134899e464cd7331c5",
           "size": 1694
         },
+        "9ab7d6a37248cc9cd9284824965aea23e31dc67551d8652c32e8d8c6b38fc929.png": {
+          "sha256": "9ab7d6a37248cc9cd9284824965aea23e31dc67551d8652c32e8d8c6b38fc929",
+          "size": 1389
+        },
         "asset-tag.json": {
-          "sha256": "9824437824e57bb8ca850ba9c77d1cd250475b16a2daa5e2ee26411ad2081af3",
-          "size": 181
+          "sha256": "a3af4225f1e0cdf22b0e584270ae7fd025f513dfe61e6b598ac3955158a159c1",
+          "size": 331
+        },
+        "c0f22685d29ce43929a4246089aade90dd0e018759f7d12f6e0f559daafe6915.png": {
+          "sha256": "c0f22685d29ce43929a4246089aade90dd0e018759f7d12f6e0f559daafe6915",
+          "size": 1697
         },
         "ffc8b6927317a2f849570b0b89ae8e241ea0d0fa3b0e06627227037f6330a4a2.png": {
           "sha256": "ffc8b6927317a2f849570b0b89ae8e241ea0d0fa3b0e06627227037f6330a4a2",
@@ -895,13 +903,17 @@
       "kind": "assets",
       "id": "event/pass/verylow",
       "files": {
+        "05cb02200c99a7d4070caf13378119def664f9c4e04ccb728d4b089c106d5508.png": {
+          "sha256": "05cb02200c99a7d4070caf13378119def664f9c4e04ccb728d4b089c106d5508",
+          "size": 1461
+        },
         "9e4a48dec599f43ff2dae26ee9f5a75f0cc93381fef9fd542a524f3a3541f73b.png": {
           "sha256": "9e4a48dec599f43ff2dae26ee9f5a75f0cc93381fef9fd542a524f3a3541f73b",
           "size": 1673
         },
         "asset-tag.json": {
-          "sha256": "ebc4b457af22a9841c06488037e9045773b12cb291243e7a8e85c0d97230ddf7",
-          "size": 92
+          "sha256": "f29b2aff7dcfcd9b8fc2aacda1d12c3b870421679e118cb1d9e2c32ec087b6e4",
+          "size": 167
         }
       }
     },
@@ -6369,6 +6381,26 @@
     },
     {
       "kind": "assets",
+      "id": "mirror/gift/_names/zh_CN/迅捷指挥",
+      "files": {
+        "asset-ref.json": {
+          "sha256": "06f285cb34bd5380a7ca28df953fed38bbe6d312a6ea4917f0d61e2ae062a0a9",
+          "size": 69
+        }
+      }
+    },
+    {
+      "kind": "assets",
+      "id": "mirror/gift/_names/zh_CN/近身格斗术教材",
+      "files": {
+        "asset-ref.json": {
+          "sha256": "4e7176fc5a7dabe51689e9dd6feb6ba8fef6ec5aadf11b93538528e05fa18165",
+          "size": 63
+        }
+      }
+    },
+    {
+      "kind": "assets",
       "id": "mirror/gift/_names/zh_CN/返利礼券",
       "files": {
         "asset-ref.json": {
@@ -6794,6 +6826,16 @@
         "asset-ref.json": {
           "sha256": "eaac90a667da5369130557f97c588ec8c536626840519827957912ea04aaa778",
           "size": 55
+        }
+      }
+    },
+    {
+      "kind": "assets",
+      "id": "mirror/gift/_names/zh_CN/齿轮碎片",
+      "files": {
+        "asset-ref.json": {
+          "sha256": "76b076186bd9dbce87da812d6bed2fcf200cd3a60d042c882fa52caef2087c89",
+          "size": 51
         }
       }
     },
@@ -7772,8 +7814,12 @@
           "size": 9943
         },
         "asset-tag.json": {
-          "sha256": "32388fd60e6fcb69cda37740892da60d03e4ecedb71b23248022b1e2dddee1ed",
-          "size": 78
+          "sha256": "fc885ac195c63b5ee3f2ac6d5b6d480e791f52ba5bab144341cf7d6e34b35ba8",
+          "size": 153
+        },
+        "b867c38665a7ba983b665d36e3fcd2af2b6b1901ff9fee464cb26b8e9fa08851.png": {
+          "sha256": "b867c38665a7ba983b665d36e3fcd2af2b6b1901ff9fee464cb26b8e9fa08851",
+          "size": 10043
         }
       }
     },
@@ -9231,6 +9277,24 @@
     },
     {
       "kind": "assets",
+      "id": "mirror/gift/keywordless/gift_21fa688b36a24856a8e4",
+      "files": {
+        "59b3090a038bfc32ab94852515d5ac3007334b71bb92039c2ec95e23e15fb83d.png": {
+          "sha256": "59b3090a038bfc32ab94852515d5ac3007334b71bb92039c2ec95e23e15fb83d",
+          "size": 9933
+        },
+        "8da6f472b24cc2b042910e8c9c593ed10b6cce6e1c49654d004ed1299d351e41.png": {
+          "sha256": "8da6f472b24cc2b042910e8c9c593ed10b6cce6e1c49654d004ed1299d351e41",
+          "size": 10050
+        },
+        "asset-tag.json": {
+          "sha256": "1d213a568ba36cc437a1f104dcc663311ee29b7db6ea57bc286bf10c307e8820",
+          "size": 153
+        }
+      }
+    },
+    {
+      "kind": "assets",
       "id": "mirror/gift/keywordless/gift_2dc96ae7110bcd517a5b",
       "files": {
         "55b1f2e79032de922fbb3b2d67810693adb8a5e9943f2b2db025b9275f796d52.png": {
@@ -10006,8 +10070,8 @@
           "size": 10588
         },
         "asset-tag.json": {
-          "sha256": "4206e70c4beab156274c0fab297e793cfe844c406c6280967c8e9460771a2b2f",
-          "size": 453
+          "sha256": "69c080e521f50a1df82f99a594b7573524dd42ee2ebf60c603301282eca9decf",
+          "size": 528
         },
         "e04e3b8ac9f4651a170db67e038281ae0319075b3bbaaa7358f5ca7fff05155e.png": {
           "sha256": "e04e3b8ac9f4651a170db67e038281ae0319075b3bbaaa7358f5ca7fff05155e",
@@ -10016,6 +10080,10 @@
         "e5a442a3531e70ed25044c8e5673603a2c0126740f18ea981a16fcffd64b6c8e.png": {
           "sha256": "e5a442a3531e70ed25044c8e5673603a2c0126740f18ea981a16fcffd64b6c8e",
           "size": 10655
+        },
+        "fd5e17f7ce5b5e08a9a6c378590d444e417d2004727ab0c442cd2abe5636b137.png": {
+          "sha256": "fd5e17f7ce5b5e08a9a6c378590d444e417d2004727ab0c442cd2abe5636b137",
+          "size": 10484
         }
       }
     },
@@ -10247,13 +10315,17 @@
           "sha256": "55819f8ba8bdcaab98fe02b85e094816306f5d370f12035d7cc5d2cecd3ca4d0",
           "size": 10718
         },
+        "94f1ffc6aaa28f43c91588f184d3a7468ef008adf89f3967dde6f0adaebb46c3.png": {
+          "sha256": "94f1ffc6aaa28f43c91588f184d3a7468ef008adf89f3967dde6f0adaebb46c3",
+          "size": 10723
+        },
         "990f7ec3bc90b5b9ad927036658295d1c8cabf8dc1f4996ec266c22b62e44e1c.png": {
           "sha256": "990f7ec3bc90b5b9ad927036658295d1c8cabf8dc1f4996ec266c22b62e44e1c",
           "size": 10624
         },
         "asset-tag.json": {
-          "sha256": "fa68573f9dd3b49374f950b948b6089ed3dfd8d42c90a5eb6b9e7e90b55f3831",
-          "size": 153
+          "sha256": "9e8c87ebcccc37718d16149a4c9739055f263d23f09828fbe50e1a62f63e39c3",
+          "size": 228
         }
       }
     },
@@ -10927,9 +10999,13 @@
           "sha256": "17339697f1a7ee515158a1df311ad1af432be1af742b9e2591efcb6a5b02ce1a",
           "size": 10917
         },
+        "8983966da766845b250c9ed057468f3567c580f6f7a4f237929b979f72f1f976.png": {
+          "sha256": "8983966da766845b250c9ed057468f3567c580f6f7a4f237929b979f72f1f976",
+          "size": 10992
+        },
         "asset-tag.json": {
-          "sha256": "7daba708b70fb9ff7ab39bc504c11a00169337657f76b951809cea05fbc2fbfb",
-          "size": 153
+          "sha256": "8c391642fe54519c6780678c28a62d5282341df6b2ca090a57875f0818f7f9ba",
+          "size": 228
         }
       }
     },
@@ -10980,6 +11056,20 @@
         "bd08957fd39b271996e9c3988b3446ceaaffcdc9ac332f2d3d944f58b46e3ccc.png": {
           "sha256": "bd08957fd39b271996e9c3988b3446ceaaffcdc9ac332f2d3d944f58b46e3ccc",
           "size": 10915
+        }
+      }
+    },
+    {
+      "kind": "assets",
+      "id": "mirror/gift/poise/gift_b459f333b84eef5c2af9",
+      "files": {
+        "asset-tag.json": {
+          "sha256": "66f2a461dfe7e2091e05d817620cf44fb6a473868738013e33955d7e97ce87d7",
+          "size": 78
+        },
+        "f6e33101c215be1c2886388eda8dfb1f204e610240cca2236b62d50b8cc5a751.png": {
+          "sha256": "f6e33101c215be1c2886388eda8dfb1f204e610240cca2236b62d50b8cc5a751",
+          "size": 10643
         }
       }
     },
@@ -11446,8 +11536,12 @@
           "size": 10503
         },
         "asset-tag.json": {
-          "sha256": "d860dbf7489e8eb9c4057bdbe56950501ea418d368eef8024f24e5057ef38fdc",
-          "size": 153
+          "sha256": "58af0aca8c64ebc4f088eb13c08c1dedc99ca8f83d51c134506d4e28454d7114",
+          "size": 228
+        },
+        "eb1b22acaa44352ba426b2163c72b5cae46ec3d70652b8e69cee8d015a85575d.png": {
+          "sha256": "eb1b22acaa44352ba426b2163c72b5cae46ec3d70652b8e69cee8d015a85575d",
+          "size": 10526
         }
       }
     },
@@ -12191,6 +12285,10 @@
           "sha256": "08e33d38c683e76bd6262c2e5f1a406971a10faf7c32f230edf6a5379bcf0ab3",
           "size": 10766
         },
+        "41fa147b7efa1604bf29c4aa0dd892a4c0e8a928967f331867a93cd53f7700a0.png": {
+          "sha256": "41fa147b7efa1604bf29c4aa0dd892a4c0e8a928967f331867a93cd53f7700a0",
+          "size": 10922
+        },
         "6af778451d9ec7b7a588e7880685e702e8c93f52b623939bb6f57c41b13e1c92.png": {
           "sha256": "6af778451d9ec7b7a588e7880685e702e8c93f52b623939bb6f57c41b13e1c92",
           "size": 10831
@@ -12208,8 +12306,8 @@
           "size": 10758
         },
         "asset-tag.json": {
-          "sha256": "4a028eb360f7e1dd8ea8218738069cfc55d56ae14b6662b4d2b9ec54972b5ee1",
-          "size": 378
+          "sha256": "37288cc0630a0d5ff828b6ff5b2f271396c6e51ae7bbb2963300231de3fef5b3",
+          "size": 453
         }
       }
     },
@@ -12243,9 +12341,13 @@
           "sha256": "5aeb99ddef8416c56edb5183b058bbc7cc113de34d7eec598a6a5513e029dab2",
           "size": 10238
         },
+        "62ff9fa20daec0399d84f3b9b59ff141526d6d06264410a8820faea087ddc1ee.png": {
+          "sha256": "62ff9fa20daec0399d84f3b9b59ff141526d6d06264410a8820faea087ddc1ee",
+          "size": 10266
+        },
         "asset-tag.json": {
-          "sha256": "17d62c44d5df59b429193f51e1b9395e83a96c5be1abbdfd830c0005f2ea12f3",
-          "size": 228
+          "sha256": "40febb3b6bf0afe480a4550040614d248b6dcede1ef1396e8be88b67a7868d98",
+          "size": 303
         }
       }
     },
@@ -12703,13 +12805,17 @@
       "kind": "assets",
       "id": "mirror/gift/slash/scalpel",
       "files": {
+        "09d3686de24c2659673d66dd33b11e3462d5ac103e09fb7a2720acac9526fc69.png": {
+          "sha256": "09d3686de24c2659673d66dd33b11e3462d5ac103e09fb7a2720acac9526fc69",
+          "size": 9927
+        },
         "8bf36796c718a84959c11a865b88c848aa9f85f599ebf8100a5b4a3e7e0c5eb4.png": {
           "sha256": "8bf36796c718a84959c11a865b88c848aa9f85f599ebf8100a5b4a3e7e0c5eb4",
           "size": 9873
         },
         "asset-tag.json": {
-          "sha256": "52b163fe7469e09f9e02cfc9f7ae5b7968966fd1edb491fcfd10e71a9993d0f7",
-          "size": 228
+          "sha256": "6740097380a93809db6478cca7ed7c5659d60ca731461c675466f1c87949407b",
+          "size": 303
         },
         "b235f7a9311b4b8a88ca31865cd844f8cb3fb826435f2e516f7420b99f2f79f0.png": {
           "sha256": "b235f7a9311b4b8a88ca31865cd844f8cb3fb826435f2e516f7420b99f2f79f0",

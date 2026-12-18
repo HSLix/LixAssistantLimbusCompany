@@ -206,17 +206,13 @@ GIFT_GET_REGION = {"x": 380, "y": 130, "width": 520, "height": 110}
 GIFT_GET_THRESHOLD = 0.85
 # 已买过（Purchased）的商品卡被再点一次时，游戏弹的是只读的 E.G.O Gift Info 弹窗（只有 Confirm）：
 # 它压暗商店页，刷新按钮模板与 Shop 标题都会失效，旧实现直接返回「已不是商店页」（Run 487），
-# task.mirror 却每轮仍判为商店，连续 4 次后撞上分支上限。标题区与按钮区与
-# step.mirror_shop_gift_pick 保持一致：按钮区只覆盖 y>=500 的 Confirm，
-# 购买弹窗的 Cancel／Purchase 在 y≈468~497，不会被误判。
+# task.mirror 却每轮仍判为商店，连续 4 次后撞上分支上限。标题区与 step.mirror_shop_gift_pick 保持一致。
+# 识别只用标题探测，不再用底部按钮区的 Confirm／确认 兜底：中文技能替换弹窗「替换X的技能」的
+# 确认按钮中心约 (795,543)，也落在 y>=500 的按钮区内，Run 1034 第 8~16 轮因此被误判成 Gift Info。
 GIFT_INFO_TITLE_REGION = {"x": 520, "y": 160, "width": 240, "height": 46}
 GIFT_INFO_TITLE_KEYWORD = "egogiftinfo"
 # 中文界面标题是「E.G.O饰品信息」一类写法，标题区同时出现「饰品」与「信息」即算命中
 GIFT_INFO_TITLE_KEYWORDS_ZH = ("饰品", "信息")
-GIFT_INFO_BUTTON_REGION = {"x": 430, "y": 500, "width": 400, "height": 70}
-GIFT_INFO_CONFIRM_LABEL = "confirm"
-# 中文界面按钮是「确认」
-GIFT_INFO_CONFIRM_WORDS = ("confirm", "确认")
 # Keyword Refresh 弹窗（与技能替换弹窗一样盖住 Shop 标题、Cost 与商品区）：
 # 标题与底部按钮都从本轮那一次整屏 OCR 的结果里按区域过滤，不再用标题模板
 # mirror/shop/shop_keyword_refresh（素材只带 en 标签，中文界面不命中；Run 828 因此把中文弹窗
@@ -454,19 +450,14 @@ def _labeled(labels: list[tuple[int, int]], center) -> bool:
 def _gift_info_open(items: list[dict]) -> bool:
     """
     当前帧是否叠着只读的 E.G.O Gift Info 弹窗（点已买过的商品卡会弹出）。
-    标题 E.G.O Gift Info／中文「E.G.O饰品信息」为主；标题漏识别时用按钮区的 Confirm／确认 兜底。
-    该按钮区只覆盖 y>=500，购买弹窗的 Cancel／Purchase 在 y≈468~497，且详情弹窗不再检测按钮，
-    因此不会再被误判成这个弹窗。
+    只按标题探测：标题区含 egogiftinfo（E.G.O Gift Info），或中文标题同时含「饰品」与「信息」。
+    不再用底部按钮区的 Confirm／确认 兜底：中文技能替换弹窗的确认按钮同样落在按钮区内，
+    会在技能替换弹窗被 _popup_open 识别之前先误命中（Run 1034 第 8~16 轮）。
     """
     title = _items_text(items, GIFT_INFO_TITLE_REGION)
     if GIFT_INFO_TITLE_KEYWORD in title:
         return True
-    if all(word in title for word in GIFT_INFO_TITLE_KEYWORDS_ZH):
-        return True
-    labels = {
-        _norm(item.get("text", "")) for item in items if _in_region(item, GIFT_INFO_BUTTON_REGION)
-    }
-    return any(word in label for word in GIFT_INFO_CONFIRM_WORDS for label in labels)
+    return all(word in title for word in GIFT_INFO_TITLE_KEYWORDS_ZH)
 
 
 def _record(ctx: RunContext, key: str) -> list:

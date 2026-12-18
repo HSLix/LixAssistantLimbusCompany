@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "事件选项的内置默认优先关键词改为 select to gain / pass to gain / check to gain / E.G.O Gift / 判定成功 / E.G.O饰品 / ???（原内置默认中的「获得」移除）。仅影响设置页未保存关键词时使用的那份默认列表；已保存的 mirror.choices.preferred_keywords 原样保留、优先级不变。",
+  "AdditionalMessage": "E.G.O Gift Info 弹窗识别取消底部按钮区 Confirm／确认 兜底，只保留标题探测（英文 egogiftinfo／中文标题含「饰品」+「信息」）；同步修改 step.mirror_shop_gift_pick 与 sub_workflow.mirror_shop 两处判据，并移除商店子流程中不再使用的按钮区常量。修复中文技能替换弹窗「确认」按钮落在按钮区导致误判为 Gift Info 的问题。",
   "components": {
     "plan": {
       "component_id": "sha256:f47a7ca9cfa0f27e0610db408104b70e90d18bb4094f05505be006a85b6dad1e"
@@ -206,7 +206,7 @@
       "component_id": "sha256:d681842ee76ab25b81a9058c659359f7e330f4d535959ac145a2e7216666b6dc"
     },
     "step.mirror_shop_gift_pick": {
-      "component_id": "sha256:cfa2744fd03243a60500f93c01c86b3afabbaa7031892a5cd25d4458e61ab113"
+      "component_id": "sha256:f26fca371e056a6562924cf49eb1f0610efad7be3c58974a72600cc6992534e9"
     },
     "step.mirror_shop_keyword_refresh": {
       "component_id": "sha256:6835f3d9c6b660fe61448a282777281857eb0c2eb23b9ff392ff3f81c887b682"
@@ -359,7 +359,7 @@
       "component_id": "sha256:a04cb81050d72f01a08ebcdb628bdfb2c41451a4534908910ef5562b20ac6079"
     },
     "sub_workflow.mirror_shop": {
-      "component_id": "sha256:14a6029e31498700caa46b2126a93f4c1dd2a82a6ad7d0cc5942b1207531bf66"
+      "component_id": "sha256:43fc232f9bfbc4293bb7cf0a53313f837a93b9e88260ca230e8544a0516af816"
     },
     "sub_workflow.mirror_shop_fuse": {
       "component_id": "sha256:771185608e509681b1c3eb93bd04955c61699dc326234310caa18813aa6993b8"
@@ -392,8 +392,8 @@
       "component_id": "sha256:eae1178cfdd42d52782f0080aabe6cd8dc81fe05bc8c75411eebd0b25c17228b"
     }
   },
-  "manifest_id": "91835f78-4d80-4ba5-b641-00145cd357cb",
-  "published_at": "2026-12-13T05:12:55.811501+00:00",
+  "manifest_id": "29e15430-5586-4893-949d-42c0ee3ef6c7",
+  "published_at": "2026-12-17T09:56:11.314889+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"
