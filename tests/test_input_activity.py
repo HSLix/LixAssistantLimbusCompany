@@ -270,6 +270,35 @@ def native_backend():
     return backend
 
 
+@pytest.mark.parametrize("phase", ["down", "move", "up"])
+@pytest.mark.parametrize("origin, screen, expected", [
+    ((0, 0), (981, 655), (981, 655)),
+    ((0, 0), (3950, 610), (3950, 610)),
+    ((-1920, 0), (-100, 300), (1820, 300)),
+    ((0, -1126), (1074, 752), (1074, 1878)),
+    ((0, -1126), (3950, -610), (3950, 516)),
+    ((-1920, -540), (100, 300), (2020, 840)),
+])
+def test_touch_uses_virtual_desktop_origin(phase, origin, screen, expected):
+    """触点与接触矩形都相对虚拟桌面左上角，主屏上的触点也要补偿。"""
+    backend = native_backend()
+    backend.user32.GetSystemMetrics = {76: origin[0], 77: origin[1]}.__getitem__
+    injected = []
+
+    def inject(device, info, count):
+        injected.append(info._obj.touchInfo)
+        return True
+
+    backend.user32.InjectSyntheticPointerInput = inject
+    backend.touch(1, *screen, phase)
+    touch, = injected
+    point = touch.pointerInfo.ptPixelLocation
+    assert (point.x, point.y) == expected
+    x, y = expected
+    for rect in (touch.rcContact, touch.rcContactRaw):
+        assert (rect.left, rect.top, rect.right, rect.bottom) == (x - 2, y - 2, x + 2, y + 2)
+
+
 def test_first_takeover_keeps_mouse_action_and_client_point(session, tmp_path):
     """同一轮多个接管事件只立即记录最初的动作，且可在历史日志搜索。"""
     import json
