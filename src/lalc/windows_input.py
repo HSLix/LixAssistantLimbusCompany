@@ -497,6 +497,9 @@ class WindowsInputBackend:
         return device
 
     def touch(self, device: int, x: int, y: int, phase: str) -> None:
+        """把屏幕物理坐标转换为相对虚拟桌面左上角的触点和接触区域。"""
+        x -= self.user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+        y -= self.user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
         info = POINTER_TYPE_INFO()
         info.type = 2
         touch = info.touchInfo
