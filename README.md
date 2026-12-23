@@ -11,15 +11,16 @@
 > *——改编自《神秘复苏》（Adapted from Mysterious Revival）*
 
 <p align="center">
-  <img src="src/lalc/MagicGirl.png" alt="LALC 项目图标" width="160">
+  <img src="src/lalc/MagicGirl.png" alt="LALC 项目图标" width="360">
 </p>
 
 [![GitHub 发行版本](https://img.shields.io/github/v/release/HSLix/LixAssistantLimbusCompany)](https://github.com/HSLix/LixAssistantLimbusCompany/releases)
+[![GitHub 累计下载量](https://img.shields.io/github/downloads/HSLix/LixAssistantLimbusCompany/total)](https://github.com/HSLix/LixAssistantLimbusCompany/releases)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-purple)
 [![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-orange)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-加入群聊-5865F2)](https://discord.gg/bVzCuBU4bC)
 
-LixAssistantLimbusCompany（LALC）是运行在 Windows x64 上的《边狱公司》自动化助手。自 2023 年 7 月 10 日立项以来，就一直想把游戏里的重复操作交给工作流，让大家有更多时间看喜欢的剧情，也有更多时间留给家人和自己的生活。
+LixAssistantLimbusCompany（LALC）是运行在 Windows x64 上的《边狱公司》自动化助手。自 2023 年 7 月 10 日立项以来，就一直想把游戏里的重复操作交给工作流，让大家能把更多时间留给自己珍视的东西。人活一世不易，不必把时间浪费在无趣的重复操作上～
 
 ## 声明
 
@@ -56,7 +57,7 @@ LALC 免费开源，仅供学习交流。如果你付费购买了 LALC，请向�
 
 ## 致谢
 
-感谢 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 对项目早期设计的启发，感谢 [OpenCV](https://github.com/opencv/opencv-python)、[Fluent Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) 和 [pi](https://github.com/earendil-works/pi) 等开源项目，也感谢一路以来提交代码、测试、报 Bug 和支持项目的朋友。[贡献者](https://github.com/HSLix/LixAssistantLimbusCompany/graphs/contributors) · [早期打赏者留言][legacy-supporters]
+特别感谢 OpenAI Codex 在本项目的架构设计、代码重构、问题排查及日常维护中提供的持续帮助。感谢 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 对项目早期设计的启发，感谢 [OpenCV](https://github.com/opencv/opencv-python)、[Fluent Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) 和 [pi](https://github.com/earendil-works/pi) 等开源项目，也感谢一路以来提交代码、测试、报 Bug 和支持项目的朋友。[贡献者](https://github.com/HSLix/LixAssistantLimbusCompany/graphs/contributors) · [早期打赏者留言][legacy-supporters]
 
 ## 友链
 
