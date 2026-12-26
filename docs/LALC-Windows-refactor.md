@@ -70,3 +70,28 @@ OpenCV 直接转换帧，Pillow 直接读取 BGRX，AVIF 不再组装 PNG 扫描
     .venv\Scripts\python.exe -m pytest -q tests/test_assets.py tests/test_feature_matching.py tests/test_focused_observation.py tests/test_ocr.py tests/test_workflow_observability.py tests/test_capture_cursor.py tests/test_capture_increment.py tests/test_sift_trusted_action.py tests/test_agent_skills.py tests/test_asset_aliases.py
 
 下一批从实际等待步骤核对取帧次数、留证依赖和限定区域，使用新工作流版本逐步迁移普通轮询。验证超时诊断、恢复与实际任务延迟后再推广。暂不添加目录缓存、后台截图线程或新的设置开关。
+
+## Phase 2 · 单结果、颜色与通用等待
+
+点击前保留截图，沿用 control.click 的权限、输入检查和 Trace。区域只在调用时指定，不在素材上保存搜索范围。旧版只读，新工作流快照 20261226T091634Z，Manifest d2c1c65b-6574-4bdc-a0be-e684ca39b4ab。未更改本机 Default 或手工 Candidate。
+
+普通模板匹配共迁移 149 处，其中 98 处取最高分，51 处显式保留多结果供筛选、计数、调试或歧义判断。ctx.match 在各模板内只取最高分，再比较同批次模板；同分依次按 y、x、哈希。旧 observe.match_asset 调用的列表契约保留给已发布版本。素材组与特征匹配保持各自的语义。
+
+示例（颜色和区域仅用于说明，实用前需采样）：
+
+    ctx.capture()
+    if button := ctx.match("battle/win_rate", region=(0.5, 0.5, 1, 1)):
+        ctx.click(button)
+        if not ctx.wait_for_disappear("battle/win_rate", timeout=3):
+            ctx.log("胜率按钮未消失", level="warning", screenshot=True)
+
+    ready = ctx.wait_for_appear(
+        lambda: ctx.color_ratio("#E9B85C", region=(0.7, 0.8, 0.9, 0.95), tolerance=20) > 0.2,
+        timeout=3, interval=0.15, settle=0.5,
+    )
+
+- 比例元组为左、上、右、下，范围 0 至 1，向外取整；仍可传原像素字典。模板、颜色、observe.ocr 使用同一换算。返回的匹配位置是全客户区像素。颜色按 RGB 三个通道分别判断容差，忽略 alpha。
+- 两个等待均接受素材名或当前帧无参判定，先立即检查，轮询时只刷新内存。默认超时 5 秒，检查间隔 0.15 秒。首次即满足也成功，成功后统一额外等待 0.5 秒，逐次传 settle 可调整或设为 0。失败返回 False，异常与取消继续传播。超时限制下一次轮询，已在执行的识别可能晚于期限返回。等待后若继续定位需重新取帧。
+- 商店出售弹窗试用出现等待，融合关闭试用消失等待。尚未实机运行这些交互。后续按场景确认等待条件，不机械替换输入防抖、拖动惯性等固定等待。
+- 本次 295 项定向测试通过，包含静态权限、类型提示、跨模板排序、颜色、超时与点击留证。修正了 Windows 下测试样本换行和路径大小写问题。未运行全量或真实 Agent 测试。
+- 资源包重组校验成功，新 Manifest 加载 130 个组件。1280×720 实帧下半区局部颜色比例与逐像素计算一致，同图裁块单结果与全量首项一致。

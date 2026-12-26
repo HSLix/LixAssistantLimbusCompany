@@ -1,0 +1,442 @@
+{
+  "schema_version": 2,
+  "manifest_id": "d2c1c65b-6574-4bdc-a0be-e684ca39b4ab",
+  "AdditionalMessage": "简化模板匹配与点击，镜牢商店试用出现和消失等待。",
+  "published_at": "2026-12-26T09:16:30.429241+00:00",
+  "components": {
+    "plan": {
+      "component_id": "sha256:f47a7ca9cfa0f27e0610db408104b70e90d18bb4094f05505be006a85b6dad1e"
+    },
+    "step.battle_select_winrate": {
+      "component_id": "sha256:4bf6c78f8406dd832c9387096f894e648fa1b9fd5df8565872b87d4033ed5b78"
+    },
+    "step.check_game_ready": {
+      "component_id": "sha256:0992cc28fa372aae8482b3d88d9aea96c169f9a43582f48a9bf64452c603ebb7"
+    },
+    "step.check_stamina_overflow": {
+      "component_id": "sha256:a079d5838abc1f8bfd44c0c73b5942c5080a0292d6ee5dfeedd0cce2b8ea0279"
+    },
+    "step.click_asset_until": {
+      "component_id": "sha256:03523ef76c1170336ff50a60ae206f3765544cf1248eafd27d26159609efff57"
+    },
+    "step.click_coordinate_until": {
+      "component_id": "sha256:28d31cc101de67cc2676d007a1fa906e65ebaa2d264ac7ed79189c1c186ad873"
+    },
+    "step.confirm_team_battle": {
+      "component_id": "sha256:77f5bbd1e11cf8051f63030e01e246b2d6e00d78bb3738ec42b04dff1cd1b49b"
+    },
+    "step.detect_normal_transition": {
+      "component_id": "sha256:c806118bca06472e080a6eb54e00d98b325f633f1e5335237e9a56d5b787ae2e"
+    },
+    "step.dismiss_maintenance_notice": {
+      "component_id": "sha256:ba322a59d32158a46d77cfd6cc5eb6570e5f4cd0520157fe03101840d508f8f6"
+    },
+    "step.event_advantage_proceed": {
+      "component_id": "sha256:ab2147362e08f4349741812e58964a8c1b2b24e308c84436857b5063f56a4506"
+    },
+    "step.event_check_select": {
+      "component_id": "sha256:f95b8880c8b53709ee886cc18a9ba9d3765ceb62390e61c9e2e996d464f0b117"
+    },
+    "step.event_choice_pick": {
+      "component_id": "sha256:d78b33038d843763cd05f73a38e006edd4d51b6bd3128906e82caa4e0a99369e"
+    },
+    "step.event_continue": {
+      "component_id": "sha256:60e0025fb57f48c1fbd03ec6ee48ff06c4e6b4c0e0db9ef99c6b798272d1032b"
+    },
+    "step.event_effect_pick": {
+      "component_id": "sha256:710cf004cde08be575d206489cf8799a253fa44307b1b001443696e18725c8a4"
+    },
+    "step.event_grey_skip_enter": {
+      "component_id": "sha256:b51e44ee3c7e788ed5318ab7a9633130dd2203c5be1bbece2234d8adc2c5fdba"
+    },
+    "step.event_press_enter": {
+      "component_id": "sha256:b4b5c0a23cbd158293ac19c8b01a6eb89f593294942e7f88f1c12e8237d13433"
+    },
+    "step.event_result_proceed": {
+      "component_id": "sha256:790904335e94694e74310fd715c2f709f9af4629311aad0170a46ca2d717208c"
+    },
+    "step.event_skip_narrative": {
+      "component_id": "sha256:48d75b8c81fc600f2ce69f034cb463e1027eef22fcb220ca0598184b64789dd8"
+    },
+    "step.exp_enter_level": {
+      "component_id": "sha256:fdab21662357f2f6aaf79978f35918d856a4cc27684877c6036e7f8b4b7fdf67"
+    },
+    "step.key_press_until": {
+      "component_id": "sha256:befed4637e92d84b2aec5f2521e04e48ee44d0f3b11ece91600cd188c5048fc8"
+    },
+    "step.luxcavation_back_to_main": {
+      "component_id": "sha256:f79e84bdc70e2220e59a34fb26a73be7a0d10103938b8a7c8779af482655f20e"
+    },
+    "step.luxcavation_confirm_battle_result": {
+      "component_id": "sha256:56750aa8fb9c3dee53f5440bb2786d556e198ed96e10df2f96edd0cf1b4e415a"
+    },
+    "step.mail_action": {
+      "component_id": "sha256:e67229ba4bc7f141216bbb9a5003d730c81632de11a6c13db60b4ed7bfa50c03"
+    },
+    "step.mail_badge_check": {
+      "component_id": "sha256:e40d9b8e068a4388f7879603402c7570d780b3b576f82e9d1f4b2cdc3a31ac4d"
+    },
+    "step.mirror_battle_defeat": {
+      "component_id": "sha256:e12ab629bfa27d03034b68eea6e107579d137e754925d0f13c3ea1aafc0103b7"
+    },
+    "step.mirror_confirm_entry": {
+      "component_id": "sha256:1964270e04e9e8059c6647b7a03193c45637257fa06f403d98d6c597d0de7bf3"
+    },
+    "step.mirror_confirm_team": {
+      "component_id": "sha256:c73b890ae30b630a6b6c501850dfd6cf5633d8655fc6829d976cee5e3b8601fa"
+    },
+    "step.mirror_decline_enter_prompt": {
+      "component_id": "sha256:b7dc1a30b26bf85836644502be01016db111c12f3eef9b53af18f6c048c2242f"
+    },
+    "step.mirror_defeat_confirm": {
+      "component_id": "sha256:007517a8728c1dd1204df4be54ea6c48f0c3c9b81276c25359d5f4732dae23bc"
+    },
+    "step.mirror_enter_from_drive": {
+      "component_id": "sha256:0cd8b24134575a9249cae1b71773dfddc3e90e072742faed535a93b75bc0f144"
+    },
+    "step.mirror_exit_leave_path": {
+      "component_id": "sha256:a734c5691ca70a1778e29f4cd3b56c417f44e713c89c89a91b559e363ac2e652"
+    },
+    "step.mirror_exit_open_settings": {
+      "component_id": "sha256:056d9fbd31ca09163c1eb57b0e04b6e9ef3998b6107670755d34c18e6077cb5f"
+    },
+    "step.mirror_expired_reward_notice": {
+      "component_id": "sha256:1440cbc2efda71ade84dc521672955737a180474555db2b38dd7d02c1674799f"
+    },
+    "step.mirror_exploration_complete": {
+      "component_id": "sha256:3365900c9614b85f61aba75c26db47f02da582d102f2b08fd821b507d91e5c16"
+    },
+    "step.mirror_exploration_reward": {
+      "component_id": "sha256:dea5fbf698e71c9fffba148681b71649e59acf6ad2e7712b6a04e66c958a86af"
+    },
+    "step.mirror_finished": {
+      "component_id": "sha256:cba6e1fc31896b79d83b4ee8a5edd8caef6bd80b6f481f3d4b7a3b7eef8f84cf"
+    },
+    "step.mirror_floor_gift_select": {
+      "component_id": "sha256:e9cce67e49df635286177d0cc714db9eaa15fb925c238747c747c20eb0cb46a1"
+    },
+    "step.mirror_forfeit": {
+      "component_id": "sha256:6096d688e950b64359cb8df90ba0611c23cc3eb3d7204aa99a15aa21ce59751a"
+    },
+    "step.mirror_gift_get_confirm": {
+      "component_id": "sha256:bbc5288dcb51f130d209642d149d6a102d533332a070b6cefabec25099959241"
+    },
+    "step.mirror_gift_open_category": {
+      "component_id": "sha256:fe901f6e370d0536ca6524bbff314a52ae26ec32d116381048f79178d6c21155"
+    },
+    "step.mirror_gift_pick": {
+      "component_id": "sha256:bc5de7d4d58e482a2fb86aaa356a11d5cae509097b594bb11c333503b37ac23b"
+    },
+    "step.mirror_gift_probe": {
+      "component_id": "sha256:ce511114eae225dbd776fa3e124cff495c545923fe2e6188b4e6b5ae72e623ec"
+    },
+    "step.mirror_gift_search_refuse": {
+      "component_id": "sha256:34115920cb0e775c7a5b2a6990b7e9af8be7bfd5bcd3476e3f73f091cb0fe7ac"
+    },
+    "step.mirror_gift_submit": {
+      "component_id": "sha256:a329d308c829c756f7f0acbf9592fb1c895e5205579a2ad6695c8ec5212f9882"
+    },
+    "step.mirror_halt": {
+      "component_id": "sha256:1ca9b1ca62443d4a397cd57b675562037fef0049cd110e246a2477323f4c2f41"
+    },
+    "step.mirror_open_entry": {
+      "component_id": "sha256:16ed1bdfc638b977f8e3912cbb324f6f72b42cb2a0762b50a42dbf94481707aa"
+    },
+    "step.mirror_open_reward_popup": {
+      "component_id": "sha256:7b84ee0ea113a05c3933532eac85a18eb78e381cdad73e3977955026535dd599"
+    },
+    "step.mirror_pass_level_up": {
+      "component_id": "sha256:ef858720c98cbd5402d13e2f4631091c3cbf7b069998791f4afe4be24f0bb63e"
+    },
+    "step.mirror_path_click_train_head": {
+      "component_id": "sha256:70d0212dd821f8e1c76ae4c61bd0d1ce6d2b8b64e5364025b500b5528ad371bb"
+    },
+    "step.mirror_path_enter_node": {
+      "component_id": "sha256:0a7eb75fa1c621a108004cd7e9943627bc054cea09976bb4f3831e8f3ac22232"
+    },
+    "step.mirror_path_probe_node": {
+      "component_id": "sha256:8b6ec8c6111603b1623a197d6ac6966e67cf1d87944119c22943ea663469cc17"
+    },
+    "step.mirror_path_select_node": {
+      "component_id": "sha256:2090c556852e3f95a21fa8e41bff757af4671873ff803b3cdb7ad360af0e05d5"
+    },
+    "step.mirror_path_train_head_drag": {
+      "component_id": "sha256:aeb405c75ea7daa1a38175caa728f038b79db52a7f254c083a592af1b632c292"
+    },
+    "step.mirror_refresh_shop_state": {
+      "component_id": "sha256:234665e71aa35b82ae86e22d401f6dbadc3c0214cec38ddf82ebe39c88aca557"
+    },
+    "step.mirror_reward_card_decline": {
+      "component_id": "sha256:50a7c65fde727d9de5f0e5d39c9e6aa60158cb7de18a1d099dde84252e1bfd39"
+    },
+    "step.mirror_reward_card_enter": {
+      "component_id": "sha256:895b5c6d2accd428fbb91e240e4237c8eb79de029f64af1bcca9b3a4d1b41aaa"
+    },
+    "step.mirror_reward_card_pick": {
+      "component_id": "sha256:8b4691b13575cab622c9244c4712000117f074e0ef63834d00f88e6485902305"
+    },
+    "step.mirror_rewards_acquired": {
+      "component_id": "sha256:447b16254ee9b473ff391c5125b7f96ca4b83271b5bbf6ad139d7ed0cfc16dbb"
+    },
+    "step.mirror_sell_gift_close": {
+      "component_id": "sha256:556d6a2b99fe0289add8b330ac2a0548605113c8b9f27921e312d4b2c6772440"
+    },
+    "step.mirror_sell_gift_measure": {
+      "component_id": "sha256:18631ca4dbfe5cc1b6ac7dade660cd6b3713bae9a9059539e5efd92f892b5814"
+    },
+    "step.mirror_sell_gift_popup": {
+      "component_id": "sha256:d7e57eed876aa9b59f3f2f74a087ae20930f0328f39397b99fa9a40b7b6e390c"
+    },
+    "step.mirror_sell_gift_scroll": {
+      "component_id": "sha256:4b8e9c664ffd3e2a2396be25a40985cd73ce28c8acb925ef4cc7ee48917463f4"
+    },
+    "step.mirror_sell_gift_slot": {
+      "component_id": "sha256:080107f4c0f5fb3bf9a9b309fc6fc0e7c36b979b03a6d95e8930770d8cb0390e"
+    },
+    "step.mirror_shop_fuse_close": {
+      "component_id": "sha256:5d3546878dec04cb2796c3547d53e208e4d836146618b19d5802250adf060fa2"
+    },
+    "step.mirror_shop_fuse_open": {
+      "component_id": "sha256:6bc9ffe493682d023f45f50a78f7c33836d93f4c44ca09d89bfca706a6f47e7f"
+    },
+    "step.mirror_shop_fuse_pick": {
+      "component_id": "sha256:e30c86b30a0143be13338f037948589f53d7ab9185fc5af99fd66657efb5ad8a"
+    },
+    "step.mirror_shop_fuse_scroll": {
+      "component_id": "sha256:0977cb14a508afd388c0b661f24cffb6f2f38fce54a5d98252a34807b94856f2"
+    },
+    "step.mirror_shop_gift_decision": {
+      "component_id": "sha256:d681842ee76ab25b81a9058c659359f7e330f4d535959ac145a2e7216666b6dc"
+    },
+    "step.mirror_shop_gift_pick": {
+      "component_id": "sha256:4c72c43c4e405114293332abe442f4f5cc66f06da77022dd63994a4ff2dc6e5f"
+    },
+    "step.mirror_shop_keyword_refresh": {
+      "component_id": "sha256:35950fb91c4266f91778decb92d0916e719cd9bbae0e2bcd9ed45f768ea0223e"
+    },
+    "step.mirror_shop_leave": {
+      "component_id": "sha256:27ce7b95463b06e296dfa0a3afc1bea981dd5c09528ba201b6739f2cfb1923eb"
+    },
+    "step.mirror_shop_refresh": {
+      "component_id": "sha256:ee3e9963b22939adfe14930ecf6d54e884c3834b56e7c4cc04f781bb47fa59c8"
+    },
+    "step.mirror_shop_scroll": {
+      "component_id": "sha256:9e8019e1556d8145aeb82b828325a4a88a2628a82c51bd6ba6be197f45d72215"
+    },
+    "step.mirror_shop_skill_replace": {
+      "component_id": "sha256:73f298c659db53f8f3747caf65589360de32f27046dc8457fb7fac290ec8d4d1"
+    },
+    "step.mirror_star_bonus": {
+      "component_id": "sha256:3c3bb222ce8e4dc59ffb3f356249cfcf40916a4fa159ea12b81cfb87a0bf52ab"
+    },
+    "step.mirror_team_rotate": {
+      "component_id": "sha256:295b13a41a8cdf17cafc6aa988812937fc6af5613c4b802ae6247058ec2079e5"
+    },
+    "step.mirror_theme_difficulty": {
+      "component_id": "sha256:a1c78b3afe8eca9fee7a52b56e90bcc1fa4aa3ccf3b96ff30432e35142fbbce5"
+    },
+    "step.mirror_theme_pack_collect": {
+      "component_id": "sha256:16e0c65ab942036fbaa0c0cdff227be57a888d0370da09fbbeb5306fe2999dc8"
+    },
+    "step.mirror_theme_pack_refresh": {
+      "component_id": "sha256:5dbe3411f172a88ddd1308d45d2f3e29a8a203286f86825e207e733d7866054b"
+    },
+    "step.mirror_theme_pack_select": {
+      "component_id": "sha256:cc27304ac65d623cebfbaa01788c5589dec8d87420169dd39f966569a6ca0497"
+    },
+    "step.mirror_victory_confirm": {
+      "component_id": "sha256:db64268306e2f85eea94704c53e31ffe72d306476544767959a6fb14b77d7607"
+    },
+    "step.mirror_weekly_reset_cancel": {
+      "component_id": "sha256:c683d9855058e61ec829b1931973ce13492f52fc8b8bbd3b7d8d8300fab2d5f7"
+    },
+    "step.open_drive_page": {
+      "component_id": "sha256:8cd1d9c3736d68eab7597f397e25faffc0dfe5812b2b75d937e2a42aa84926fb"
+    },
+    "step.probe_click_point": {
+      "component_id": "sha256:f6cc5a928c0fd33ce4e9a8bf40b25ad12073160a99df53c3e793492efbc3138c"
+    },
+    "step.probe_cn_drive": {
+      "component_id": "sha256:625c8549a1c1173c36c008bf00127c528415d189018272c863e35a4db4e9fad7"
+    },
+    "step.probe_cn_fuse_exit": {
+      "component_id": "sha256:e36461157924160202c5587321b220e850dd6da97bf1e79837f8051eec7d64c2"
+    },
+    "step.probe_cn_open_gift_card": {
+      "component_id": "sha256:d646047fab7c0fe9370ed3e3cd85b32f0353fdd5e178663622d09da82d648505"
+    },
+    "step.probe_cn_shop_fuse": {
+      "component_id": "sha256:0b96f266ed829989f8222dbb6a8076a717ad1d75b85fcc7980f95c34b6ad70c7"
+    },
+    "step.probe_cn_skill_popup": {
+      "component_id": "sha256:f9d5ac6f7e7177b09541f717af9181a40286da980899fae28baf99c0d4b19780"
+    },
+    "step.probe_cn_stamina_popup": {
+      "component_id": "sha256:a492b4bb4ffc5cfd22f3d83691c93b2281528c8954cf89bd922a4d9c75c0a424"
+    },
+    "step.probe_corner_calib": {
+      "component_id": "sha256:e4ee615993c51e4a327ceb2f36f7c145fe8b9f070dde4985b40b36201f49e8a4"
+    },
+    "step.probe_fuse_layout": {
+      "component_id": "sha256:5ce4fbf96fffbf1cdcd3bf08ac3467b3f96b05b9ac0a4d4d8743545c75e1432c"
+    },
+    "step.probe_mirror_page_kind": {
+      "component_id": "sha256:a6ade9bb4b17d5731721d5ac562d0db2caa729acfb11d7b4dc947464eb46d0a9"
+    },
+    "step.probe_skip_asset": {
+      "component_id": "sha256:21f64a960b3c9a6b61d3a819d95241df36a0707de51373308819bba06d7ec8d5"
+    },
+    "step.probe_theme_new_tag": {
+      "component_id": "sha256:95c1cd9ea679462a1eafd6586621314b695cd5c271fb9f2785586e39ccae8108"
+    },
+    "step.select_team_by_index": {
+      "component_id": "sha256:59d092eb00cb9efa790abdc03ba7c18b9b665d284d5bdb05ea2e5b9bede33c94"
+    },
+    "step.select_team_sinners": {
+      "component_id": "sha256:14c7c1779a4fefa45e5306771a6134d382ef030e278dd4e9a326a4ef532db6b6"
+    },
+    "step.stamina_charge_close": {
+      "component_id": "sha256:83217a4bf149a886a638e68a8965ec6ae0c27a7c001c12a7aa0887634fe1bbef"
+    },
+    "step.stamina_charge_finish": {
+      "component_id": "sha256:ca9cac26b96a759148415243b453c6fedd55bd59029c4815817252389d61cc1d"
+    },
+    "step.stamina_charge_max": {
+      "component_id": "sha256:b4b5b99947c396f921af98278e4de079b448a0c8c5397e16f454e31b7375323d"
+    },
+    "step.stamina_charge_open": {
+      "component_id": "sha256:e6ce88f3ff83359b56b38668af4f4a02447b7914e82867e06b6b000d7283a31c"
+    },
+    "step.start_battle_until": {
+      "component_id": "sha256:d7d01b08aff5408cc6fc8ef755e5a3438e358a5037ef1daa610d0b8357dc52ea"
+    },
+    "step.team_list_drag_once": {
+      "component_id": "sha256:9fa383a6c02f1501260fb9a395786aff3dd96fe91aadf33a03a46dfc80e63824"
+    },
+    "step.team_list_scroll_probe": {
+      "component_id": "sha256:5ec55780c9b419ef46aac05318341afb08e8b28bb2e166c3a90d4d12c57c3e16"
+    },
+    "step.thread_enter_highest_level": {
+      "component_id": "sha256:b33e2a9f4ed5030e55da7143857d6f9484a0b0c5b30d61b7d61e422bf52d4c80"
+    },
+    "step.wait_battle_end": {
+      "component_id": "sha256:668fe0e22fbee00b9fae97f676f561dbf7508e9ad9a653303172dac90917bb53"
+    },
+    "step.wait_normal_transition": {
+      "component_id": "sha256:5a661dd7cb7be7b39df31cd5b503670c1d44d8ce120e63d53b1ef4d370c3b3c8"
+    },
+    "sub_workflow.battle_till_end": {
+      "component_id": "sha256:c6b783b4a87794216b9fb96cfb9337d16fff5c057c5a2f6018ee2a66767792d4"
+    },
+    "sub_workflow.event": {
+      "component_id": "sha256:2fb327dbc494a9226757bb27ef70db9927d3c26377d4c7e0c717ec12f6c58b8f"
+    },
+    "sub_workflow.mail_claim": {
+      "component_id": "sha256:5564bdae8c3131f70ad552114c17bb85a73cbc1cfec05f87f739e4f33c8c343d"
+    },
+    "sub_workflow.mirror_enter": {
+      "component_id": "sha256:04666de2bdd125eea42edbc67adb891de19d06b97df45ba7d207d1c24670db21"
+    },
+    "sub_workflow.mirror_exit": {
+      "component_id": "sha256:2f79394f5fe0e31ac1fa974b59d488e57fe79499a989f9e0ca941918ee58e293"
+    },
+    "sub_workflow.mirror_forfeit": {
+      "component_id": "sha256:468dbabd47476eef31392757e1f0efe7a83ec5f8217338ed59fddbf545251347"
+    },
+    "sub_workflow.mirror_gift_select": {
+      "component_id": "sha256:369a4b964f33dee2707a5bc1a091ab1e37c550149d28d14b7c78275bc51c7e53"
+    },
+    "sub_workflow.mirror_halt": {
+      "component_id": "sha256:99bb1aa5a67b99661651864799aa134a4842074ce39300ce5c1a3d12334c4213"
+    },
+    "sub_workflow.mirror_pathfind": {
+      "component_id": "sha256:9474b871888cdf95e94f58220578341f16ebf071446d45c03a70956ab1eb3c5b"
+    },
+    "sub_workflow.mirror_reward_card": {
+      "component_id": "sha256:2fa7eb902afbded7a0e124ae85488e9b641221329106f4e0b9b62874f1909a25"
+    },
+    "sub_workflow.mirror_reward_settlement": {
+      "component_id": "sha256:d77453e61ad371122804ac40bce3308c27f09df817f0333da3a44ca2aca7fe80"
+    },
+    "sub_workflow.mirror_sell_gift_maintain": {
+      "component_id": "sha256:c21900e9adbe5adfdfac2ce6011721d5a2702bf04d5fb4c7b2b45b101874b7c5"
+    },
+    "sub_workflow.mirror_shop": {
+      "component_id": "sha256:7d28834dbcb7eae774be159b806cabceffa3aa0c6d32e0fc8c5c8cfd57314afd"
+    },
+    "sub_workflow.mirror_shop_fuse": {
+      "component_id": "sha256:4bdb9e1f3daa747bf8fe0f240aee4889d0a7b9a75e2dd23834dc0860f6a2125b"
+    },
+    "sub_workflow.mirror_theme_pack": {
+      "component_id": "sha256:1784cefa9dbf7e2afdcfac44fe45c8133714bc06dd73baa50bc9ee1b5e4368f7"
+    },
+    "sub_workflow.stamina_convert": {
+      "component_id": "sha256:8554b5c0d8d67c5aebc66b01889896ef92eed4fcef37573ca7598c0f71df9b89"
+    },
+    "sub_workflow.team_list_drag_top": {
+      "component_id": "sha256:cbe16f3e7fc20fefabdc6aaf5fb3dc947179283bfe939bcf48bdfe9fdb1231ec"
+    },
+    "task.check_game_ready": {
+      "component_id": "sha256:f8ffa38423bcb4b3c9d10f42f4f0a97ea3aa13ac56a421ac75a5b9e853fb3c1c"
+    },
+    "task.daily_chores": {
+      "component_id": "sha256:d8b18e6ae9b2cdaee00bde4d774a6ac989cd8eeb57ee07bb0117ec15cda31160"
+    },
+    "task.exp": {
+      "component_id": "sha256:1ae7f0fccd862babafbb4f50c28e923f60e398a403c0369fea8c6136504b4220"
+    },
+    "task.leave_luxcavation": {
+      "component_id": "sha256:aac501a8a26ce6b21a17c07c066c5fd6ec90015052037e8044b77be62a2c2077"
+    },
+    "task.mirror": {
+      "component_id": "sha256:cf31e731fb744518ee0dc06aefcc6d07af882b390bc388b8e3b2b587f397ec60"
+    },
+    "task.thread": {
+      "component_id": "sha256:098bf46623cee8207d1b4608f929fcc52504559aff1104b0cd46601a1fa766b1"
+    }
+  },
+  "recovery_rules": {
+    "recovery.downloading": {
+      "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"
+    },
+    "recovery.game_window": {
+      "component_id": "sha256:4d1ca0ac78b83444440aa6e546a8826134029cb91f6953461e49953d6305b376"
+    },
+    "recovery.popup_cannot_operate": {
+      "component_id": "sha256:9aa6648b31fa7beae4cd3b587638ad79110f0c724168d8757dc795aa5754dc96"
+    },
+    "recovery.popup_client_outdated": {
+      "component_id": "sha256:2c4a3f35cc135129455764e07695677ff89ac0f74c97b42445e423f2ff823615"
+    },
+    "recovery.popup_could_not_load_notice": {
+      "component_id": "sha256:509a00ff047fec872f8414b2cab52ce5b7dea312be3188a4ac7ff954e85b7084"
+    },
+    "recovery.popup_download_notice": {
+      "component_id": "sha256:ab3c60f20656193f940347f8bfa0cf21192f9574423a7f8578d330ae8462898d"
+    },
+    "recovery.popup_failed_login_steam": {
+      "component_id": "sha256:d48da3d1348ac16385ea69ab358ca0415f4aa65c5196c7c44c72b2de76f703f0"
+    },
+    "recovery.popup_login_reward": {
+      "component_id": "sha256:99fde51700778e87054081ad344828d8903167777061c8a34a6e3a32e8d00f9c"
+    },
+    "recovery.popup_new_download": {
+      "component_id": "sha256:12c5a9395b1106169313ee839a5e52eef2fda61c163af6e181fc6142137c5bc2"
+    },
+    "recovery.popup_request_already_processed": {
+      "component_id": "sha256:600578c6560171a9ea5af5935c94957305de5447f5b750241c6095d7902e8d26"
+    },
+    "recovery.popup_server_error": {
+      "component_id": "sha256:7aa46f6b3cf0621b7bb6dfde9136389ed2c9004e98b8f44ba15b0f3878ae8307"
+    },
+    "recovery.popup_server_maintenance": {
+      "component_id": "sha256:f2829266b4de6abece14fff11f7d97be94d201420591afe391148b5f64cb22b7"
+    },
+    "recovery.popup_unstable_network": {
+      "component_id": "sha256:259299fc64fa31d76ea462b921a1f62ad6fa88b532cc768351cd827b6f2c64f1"
+    },
+    "recovery.title_to_main": {
+      "component_id": "sha256:c7b8b04aed29245ce57532d51fae9cb6ceb0f7cad63ff458e25091a8668f4eed"
+    }
+  }
+}
