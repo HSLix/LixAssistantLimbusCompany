@@ -137,6 +137,7 @@ def test_native_parking_uses_virtual_desktop_and_injected_move(monkeypatch):
     backend = WindowsInputBackend.__new__(WindowsInputBackend)
     sent = []
     def rect(hwnd, pointer):
+        pointer._obj.left, pointer._obj.top = -1920, 0
         pointer._obj.right, pointer._obj.bottom = -100, 200
         return 1
     def send(count, pointer, size):
@@ -144,16 +145,48 @@ def test_native_parking_uses_virtual_desktop_and_injected_move(monkeypatch):
         sent.append((value.mi.dx, value.mi.dy, value.mi.dwFlags, size))
         return 1
     backend.user32 = SimpleNamespace(GetWindowRect=rect, GetClipCursor=lambda pointer: 0, SendInput=send,
+        MonitorFromPoint=lambda point, flags: 1,
         GetSystemMetrics=lambda i: {76: -1920, 77: 0, 78: 3840, 79: 1080}[i])
     diagnostics = backend.park_cursor(42)
     assert diagnostics["target_screen"] == [-92, 208]
     assert diagnostics["cursor_clip"] is None
     assert sent == [(round(1828 * 65535 / 3839), round(208 * 65535 / 1079),
                      0xC001, ctypes.sizeof(INPUT))]
-    backend.user32.GetSystemMetrics = lambda i: {76: -1920, 77: 0, 78: 1820, 79: 1080}[i]
+    def clip_to_game(pointer):
+        return rect(42, pointer)
+    backend.user32.GetClipCursor = clip_to_game
     with pytest.raises(WindowError, match="No desktop space"):
         backend.park_cursor(42)
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize("right, bottom", [(-100, 1080), (0, 1300)])
+def test_park_avoids_gaps_between_mismatched_monitors(monkeypatch, right, bottom):
+    """右侧主屏与左侧副屏高度不同，窗口右下方落在没有显示器的区域。"""
+    monkeypatch.setattr(ctypes, "set_last_error", lambda value: None, raising=False)
+    backend = WindowsInputBackend.__new__(WindowsInputBackend)
+    sent = []
+
+    def rect(hwnd, pointer):
+        pointer._obj.left, pointer._obj.top = -1800, 50
+        pointer._obj.right, pointer._obj.bottom = right, bottom
+        return 1
+
+    def monitor(point, flags):
+        assert flags == 0
+        return int(-1920 <= point.x < 0 and 0 <= point.y < left_height or
+                   0 <= point.x < 2560 and 0 <= point.y < right_height)
+
+    left_height, right_height = (1080, 1440) if right < 0 else (1440, 1080)
+    backend.user32 = SimpleNamespace(
+        GetWindowRect=rect, GetClipCursor=lambda pointer: 0, MonitorFromPoint=monitor,
+        GetSystemMetrics={76: -1920, 77: 0, 78: 4480, 79: 1440}.__getitem__,
+        SendInput=lambda count, item, size: sent.append((item._obj.mi.dx, item._obj.mi.dy)) or 1,
+    )
+    x, y = backend.park_cursor(42)["target_screen"]
+    assert monitor(ctypes.wintypes.POINT(x, y), 0)
+    assert not (-1800 <= x < right and 50 <= y < bottom)
+    assert sent == [(round((x + 1920) * 65535 / 4479), round(y * 65535 / 1439))]
 
 
 def test_action_can_disable_automatic_parking(tmp_path, monkeypatch):

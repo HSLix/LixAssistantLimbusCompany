@@ -5,6 +5,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_input_activit
 """
 
 from ctypes import wintypes
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -297,6 +298,38 @@ def test_touch_uses_virtual_desktop_origin(phase, origin, screen, expected):
     x, y = expected
     for rect in (touch.rcContact, touch.rcContactRaw):
         assert (rect.left, rect.top, rect.right, rect.bottom) == (x - 2, y - 2, x + 2, y + 2)
+
+
+@pytest.mark.parametrize("operation", ["click", "drag"])
+def test_right_primary_injects_client_points_once_across_screen_boundary(session, operation):
+    """窗口横跨两屏，客户区坐标经屏幕负坐标转换后，触点应连续跨过主屏左边界。"""
+    native = native_backend()
+    platform = WindowsWindowPlatform.__new__(WindowsWindowPlatform)
+    platform.window_info = session.window.window_info
+    platform.user32 = native.user32
+    native.platform = platform
+    injected = []
+
+    def convert(hwnd, point):
+        point._obj.x -= 300
+        point._obj.y += 100
+        return True
+
+    def inject(device, info, count):
+        point = info._obj.touchInfo.pointerInfo.ptPixelLocation
+        injected.append((point.x, point.y))
+        return True
+
+    native.user32.ClientToScreen = convert
+    native.user32.GetSystemMetrics = {76: -1920, 77: -360}.__getitem__
+    native.user32.InjectSyntheticPointerInput = inject
+    session.window.backend.client_point = native.client_point
+    session.window.backend.touch = native.touch
+    # 从零计时，让模拟时钟能精确到达点击的 0.08 秒截止点。
+    session.clock.now = 0
+    session.inputs.execute(operation, dict(x=100, y=50, end_x=500, end_y=150, seconds=0))
+    assert injected == ([(1720, 510), (1720, 510)] if operation == "click" else
+                        [(1720, 510), (2120, 610), (2120, 610)])
 
 
 def test_first_takeover_keeps_mouse_action_and_client_point(session, tmp_path):
@@ -760,8 +793,9 @@ def test_evidence_path_follows_refreshed_observation_after_focus_wait(tmp_path, 
     assert state["result"]["status"] == "success", state["result"]
     result = state["result"]["output"]
     assert result["observation"] == 2
-    assert result["evidence_path"].endswith("/2.avif")
-    assert [p.name for p in (tmp_path / "evidence" / str(state["run_id"])).iterdir()] == ["2.avif"]
+    evidence = tmp_path / "evidence" / str(state["run_id"])
+    assert Path(result["evidence_path"]) == evidence / "2.avif"
+    assert [p.name for p in evidence.iterdir()] == ["2.avif"]
 
 
 def test_ocr_retries_if_focus_wait_refreshes_source_image(tmp_path, monkeypatch):

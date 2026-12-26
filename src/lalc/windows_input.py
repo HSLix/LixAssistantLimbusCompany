@@ -203,6 +203,7 @@ class WindowsInputBackend:
             "GetKeyState": ([ctypes.c_int], wintypes.SHORT),
             "GetLastInputInfo": ([ctypes.POINTER(LASTINPUTINFO)], wintypes.BOOL),
             "WindowFromPoint": ([wintypes.POINT], wintypes.HWND),
+            "MonitorFromPoint": ([wintypes.POINT, wintypes.DWORD], wintypes.HANDLE),
             "GetAncestor": ([wintypes.HWND, wintypes.UINT], wintypes.HWND),
             "MapVirtualKeyW": ([wintypes.UINT, wintypes.UINT], wintypes.UINT),
             "GetKeyNameTextW": ([wintypes.LONG, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
@@ -433,21 +434,29 @@ class WindowsInputBackend:
         return self.platform.client_to_screen(hwnd, x, y)
 
     def park_cursor(self, hwnd: int) -> dict:
-        """向窗口右下角外侧发送带注入标志的绝对移动，不触发自身物理接管。"""
+        """优先移到窗口右下角外侧，异形桌面上改选实际屏幕内的窗口外位置。"""
         rect = wintypes.RECT()
         if not self.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
             raise ctypes.WinError(ctypes.get_last_error())
         left, top, width, height = (self.user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
-        x, y = rect.right + 8, rect.bottom + 8
         clip = wintypes.RECT()
         clipped = self.user32.GetClipCursor(ctypes.byref(clip))
-        diagnostics = {"target_screen": [x, y],
-                       "window_rect": [rect.left, rect.top, rect.right, rect.bottom],
+        diagnostics = {"window_rect": [rect.left, rect.top, rect.right, rect.bottom],
                        "virtual_desktop": [left, top, width, height],
                        "cursor_clip": [clip.left, clip.top, clip.right, clip.bottom] if clipped else None}
-        if width <= 1 or height <= 1 or not (left <= x < left + width and top <= y < top + height):
-            from .focused import WindowError
-            raise WindowError(f"No desktop space beyond the game's bottom-right corner: {diagnostics}")
+        mid_x, mid_y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        # 虚拟桌面的包围矩形可能含空洞。用有符号屏幕坐标检查，发送时再换算原点。
+        for x, y in ((rect.right + 8, rect.bottom + 8), (rect.right + 8, mid_y),
+                     (mid_x, rect.bottom + 8), (rect.left - 8, mid_y), (mid_x, rect.top - 8)):
+            if width <= 1 or height <= 1 or not (left <= x < left + width and top <= y < top + height):
+                continue
+            if clipped and not (clip.left <= x < clip.right and clip.top <= y < clip.bottom):
+                continue
+            if self.user32.MonitorFromPoint(wintypes.POINT(x, y), 0):
+                break
+        else:
+            raise WindowError(f"No desktop space available for cursor parking: {diagnostics}")
+        diagnostics["target_screen"] = [x, y]
         item = INPUT()
         item.type = 0
         item.mi = MOUSEINPUT(round((x - left) * 65535 / (width - 1)),
