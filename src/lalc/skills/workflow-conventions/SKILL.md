@@ -23,7 +23,9 @@ description: LALC Workflow 的共用编写规范。创建、修改或审查 Plan
 - 已发布 Manifest／源码及 Trusted Actions 不可修改。新增源码走专用创建工具，不自动登记未引用文件；不生成绕过 ctx 的文件操作、网络、子进程、顶层副作用或后台调用。
 - 允许的轮询必须有明确边界；总预算不能被“仍在已知页面”重置，外层上限也约束不了尚未返回的 Step。动作 Step 不在内部重试业务输入。
 - Recovery Rule 只处理独特特征确认的外部异常，不在每个正常轮询中遍历错误弹窗；规则只推进当前异常，有界等待后可交回，不需内部循环到整条异常链结束。编写或排查规则时读取 [references/recovery-rules.md](references/recovery-rules.md)。
-- 有界等待的普通轮询用 ctx.action("observe.capture_screen", save=False) 更新内存帧。关键节点需要留证时用默认保存，或在判断失败后用 ctx.log("未找到目标", screenshot=True) 保存当前帧，不为留证重拍。
+- 有界等待的普通轮询用 ctx.capture() 更新内存帧。关键节点需要留证时用 ctx.capture(save=True)，或在判断失败后用 ctx.log("未找到目标", screenshot=True) 保存当前帧，不为留证重拍。
+- 当前帧默认用 ctx.match(asset) 取最高分或 None，计数、消歧和位置排序用 ctx.match_all(asset)。ctx.click(button) 保留点击前截图。模板、OCR、ctx.color_ratio("#RRGGBB", tolerance=10) 支持 region=(左, 上, 右, 下) 比例元组或原像素字典，区域由调用方指定。
+- ctx.wait_for_appear 和 ctx.wait_for_disappear 接受素材名或无参判定函数，每轮刷新内存截图。成功后默认额外等待 0.5 秒，settle=0 可关闭。超时返回 False，不追加等待。判定函数应只读当前帧。动画结束后若还要定位，重新取帧。
 - match_asset／match_feature／ocr 和 observe.wait 都不刷新画面。同轮纯判断共用一帧，先匹配再按需 OCR。动作、等待或子流程返回后，重新截图并重新计算派生状态。
 - 同一帧需要读取多个区域的文字时，建议调用一次 `observe.ocr` 做全屏识别（省略 `region`），再用返回的 `items` 中的 `box` 或 `centerxy` 按区域筛选并复用结果。逐个传入 `region` 做多次局部 OCR，累计耗时通常比一次全屏 OCR 更长。若全屏 OCR 在目标区域漏检或误识别，可用 `region` 对该区域补做局部 OCR，局部识别有时更准确。
 - 修改已有 Candidate 文件时，用 `edit(path, edits=[{oldText, newText}])` 只提交要改的片段。同一文件内独立且不重叠的修改可放进同一次调用，每个 oldText 都从同一份原文选取短且唯一的片段。匹配失败时重读再修正。oldText／newText 可直接使用中文。

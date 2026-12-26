@@ -61,7 +61,7 @@ def capture_screen(ctx, *, save: bool = True, auto_park_cursor: bool = True) -> 
     return ctx.capture_screen(save=save, auto_park_cursor=auto_park_cursor)
 
 
-def ocr(ctx, *, region: dict[str, int] | None = None, min_score: float = 0.0,
+def ocr(ctx, *, region: dict[str, int] | tuple[float, float, float, float] | None = None, min_score: float = 0.0,
         det_options: dict[str, Any] | None = None) -> dict[str, int | dict[str, int] | list[dict[str, str | float | dict[str, int] | list[int] | list[list[int]]]]]:
     """识别当前已捕获帧中的文字，不重新截图；不支持韩文。
 
@@ -70,8 +70,8 @@ def ocr(ctx, *, region: dict[str, int] | None = None, min_score: float = 0.0,
 
     参数：
         ctx：执行器自动传入的运行上下文，调用 ctx.action 时不要手动提供。
-        region：客户区原图像素矩形 {x, y, width, height}；默认 None 表示全图。
-            坐标须为整数，宽高须为正且矩形完全位于客户区内；返回坐标仍相对于原图。
+        region：支持比例元组 (左, 上, 右, 下) 或客户区原图像素矩形 {x, y, width, height}；默认 None 表示全图。
+            像素字典须为整数，宽高须为正且矩形完全位于客户区内；返回坐标仍相对于原图。
         min_score：保留文字项的最低置信度，范围 0–1，默认 0.0；提高会过滤更多低置信度文字。
         det_options：仅本次调用生效的 RapidOCR 文字检测设置，未指定的项沿用原默认值。
             thresh：文字像素阈值，0–1，默认 0.3。
@@ -102,22 +102,30 @@ def ocr(ctx, *, region: dict[str, int] | None = None, min_score: float = 0.0,
     return ctx.ocr(region=region, min_score=min_score, det_options=det_options)
 
 
-def match_asset(ctx, *, asset: str, priority_tags: list[str] | None = None, region: dict[str, int] | None = None,
+def color_ratio(ctx, *, color: str, region: dict[str, int] | tuple[float, float, float, float] | None = None,
+                tolerance: int = 0) -> float:
+    """统计当前帧区域内符合 #RRGGBB 的像素占比，逐通道容差为 0 至 255。"""
+    return ctx._color_ratio(color, region, tolerance)
+
+
+def match_asset(ctx, *, asset: str, priority_tags: list[str] | None = None, region: dict[str, int] | tuple[float, float, float, float] | None = None,
                 threshold: float = 0.9, nms: bool = True,
-                nms_iou_threshold: float = 0.5) -> list[dict[str, str | int | float | list[str] | tuple[int, int] | dict[str, float]]]:
+                nms_iou_threshold: float = 0.5, best_only: bool = False) -> list[dict[str, str | int | float | list[str] | tuple[int, int] | dict[str, float]]]:
     """在当前已捕获帧中按 Asset 逻辑名执行原尺寸模板匹配，不重新截图或自动保存截图。
 
     合并选定模板批次的结果，再统一 NMS；按分数降序、同分按 y、x 和模板哈希排序。
-    返回全部命中及 centerxy、分数、模板来源、标签、归一化框和 observation；无命中返回 []。
+    默认返回全部命中及 centerxy、分数、模板来源、标签、归一化框和 observation；无命中返回 []。
     多个命中由业务 Step 判断歧义并记录 warning，不自动选一个或执行点击；非空结果更新使用索引。
+
+    best_only=True 时列表仅保留最高分的一项。
 
     参数：
         ctx：执行器自动传入的运行上下文，调用 ctx.action 时不要手动提供。
         asset：共享素材库中的完整逻辑名，例如 ui/claim；不含文件扩展名或图片哈希。
         priority_tags：优先标签列表，默认 None；None 或 [] 表示尝试全部模板。
             包含任一优先标签的模板先整组匹配；有命中则只返回该批，否则匹配剩余模板。
-        region：客户区原图像素矩形 {x, y, width, height}；默认 None 表示全图。
-            各值须为整数，宽高为正且不能越界；命中框和中心仍使用原图坐标。
+        region：支持比例元组 (左, 上, 右, 下) 或客户区原图像素矩形 {x, y, width, height}；默认 None 表示全图。
+            比例边界为 0 至 1，像素字典各值为整数，宽高为正且不能越界；命中框和中心仍使用原图坐标。
         threshold：模板匹配最低分数，范围 0–1，默认 0.9；越高越严格，不是 SIFT 内点比例。
         nms：是否抑制同一批次中重叠的命中框，默认 True；False 保留全部达标候选。
         nms_iou_threshold：NMS 的矩形交并比阈值，范围 0–1，默认 0.5。
@@ -140,7 +148,7 @@ def match_asset(ctx, *, asset: str, priority_tags: list[str] | None = None, regi
         命中坐标已加回 region 偏移；width、height 等于所用模板的原始宽高。
     """
     return ctx.match_asset(asset, priority_tags=priority_tags, region=region, threshold=threshold, nms=nms,
-                           nms_iou_threshold=nms_iou_threshold)
+                           nms_iou_threshold=nms_iou_threshold, best_only=best_only)
 
 
 def match_asset_group(ctx, *, group: str, region: dict[str, int] | None = None,
@@ -460,6 +468,7 @@ def application_actions() -> dict[str, TrustedAction]:
     """构建应用唯一动作表；测试可由应用层提供替身表。"""
     return {
         "observe.capture_screen": TrustedAction(capture_screen, "observe"),
+        "observe.color_ratio": TrustedAction(color_ratio, "observe"),
         "observe.ocr": TrustedAction(ocr, "observe"),
         "observe.match_asset": TrustedAction(match_asset, "observe"),
         "observe.match_asset_group": TrustedAction(match_asset_group, "observe"),

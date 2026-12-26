@@ -138,6 +138,9 @@ def execute(ctx: RunContext) -> None:
     ctx.action(logical_name="observe.wait", seconds=0.1)
     assert_type(ctx.call("steps.example", value=1), Any)
     assert_type(ctx.game_language, str)
+    assert_type(ctx.match("ui/claim", region=(0, 0, 1, 1)), dict[str, Any] | None)
+    assert_type(ctx.wait_for_appear(lambda: ctx.match("ui/claim")), bool)
+    assert_type(ctx.wait_for_disappear("ui/claim", settle=0), bool)
     assert_type(ctx.capture_screen(), dict[str, Any])
     assert_type(ctx.match_asset("ui/claim"), list[dict[str, Any]])
     assert_type(ctx.crop_asset("ui/claim", region={}), dict[str, Any])
@@ -169,7 +172,7 @@ def execute(ctx: RunContext) -> None:
     report = json.loads(result.stdout)
     assert report['summary']['filesAnalyzed'] == 2, result.stdout + result.stderr
     diagnostics = report['generalDiagnostics']
-    assert all(item['file'] == str(fixture) and item['severity'] == 'error' for item in diagnostics), diagnostics
+    assert all(Path(item['file']) == fixture and item['severity'] == 'error' for item in diagnostics), diagnostics
     assert {item['range']['start']['line'] for item in diagnostics} == {
         index for index, line in enumerate(source.splitlines()) if '# error' in line
     }, diagnostics

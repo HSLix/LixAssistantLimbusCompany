@@ -515,7 +515,17 @@ class ApplicationService:
             return result
         raise ValueError("Unknown Asset metadata operation.")
 
-    def _ocr(self, *, region: dict[str, int] | None = None, min_score: float = 0.0,
+    def _color_ratio(self, color, region, tolerance) -> float:
+        """仅读取有效的当前帧，颜色检测不刷新或保存截图。"""
+        from .recognition import color_ratio
+
+        session = self._focused_session
+        if session is None or session.image is None or session.size is None:
+            raise WindowError("No current screenshot for color detection; capture explicitly first.")
+        session.check()
+        return color_ratio(session.image, session.size, color, region, tolerance)
+
+    def _ocr(self, *, region: dict[str, int] | tuple[float, float, float, float] | None = None, min_score: float = 0.0,
              det_options: dict[str, Any] | None = None) -> dict[str, Any]:
         """读取已有截图；推理前后核验输入所有权及窗口，不刷新或保存。"""
         from .recognition import client_image
@@ -881,6 +891,7 @@ class ApplicationService:
             game_language=self.game_language, match_asset=self._match_asset, crop_asset=self._crop_asset,
             stage_asset_crop=self._stage_asset_crop, finish_asset_crop=self._finish_asset_crop,
             asset_metadata=self._asset_metadata,
+            color_ratio=self._color_ratio,
             ocr=self._ocr,
             task_finished=self._finish_plan_task,
             run_state=run_state, page_resources=self.page_resources, recovery_limit=options["recovery_limit"],

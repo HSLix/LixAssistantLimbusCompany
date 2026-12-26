@@ -937,14 +937,20 @@ class ManifestManager:
         actions: dict[str, str],
         errors: list[ValidationError],
     ) -> None:
+        shortcuts = {
+            "capture": "observe.capture_screen", "click": "control.click",
+            "match": "observe.match_asset", "match_all": "observe.match_asset",
+            "color_ratio": "observe.color_ratio", "wait_for_appear": "observe.wait",
+            "wait_for_disappear": "observe.wait",
+        }
         game_window = role == "recovery_rule" and _game_window_recovery(tree)
         for function_name, nodes in self._top_functions(tree).items():
             permission = ACTION_ACCESS.get((role, function_name))
             if permission is None:
                 continue
             for function in nodes:
-                for call in self._ctx_calls(function, "action"):
-                    target = self._literal_call_target(call)
+                for call in self._ctx_calls(function, ("action", *shortcuts)):
+                    target = shortcuts.get(call.func.attr) or self._literal_call_target(call)
                     if target is None:
                         errors.append(
                             self._node_error(
@@ -1287,7 +1293,8 @@ class ManifestManager:
             return False
 
     @staticmethod
-    def _ctx_calls(tree: ast.AST, method: str = "call") -> list[ast.Call]:
+    def _ctx_calls(tree: ast.AST, method: str | tuple[str, ...] = "call") -> list[ast.Call]:
+        methods = (method,) if isinstance(method, str) else method
         return [
             node
             for node in ast.walk(tree)
@@ -1295,7 +1302,7 @@ class ManifestManager:
             and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "ctx"
-            and node.func.attr == method
+            and node.func.attr in methods
         ]
 
     @staticmethod

@@ -588,7 +588,7 @@ class AssetLibrary:
         observation: int, emit: Callable[[str, dict[str, Any]], None],
         priority_tags: list[str] | None = None, region: dict[str, int] | None = None,
         threshold: float = 0.9, nms: bool = True, nms_iou_threshold: float = 0.5,
-        record_usage: bool = True, _feature_options: dict[str, Any] | None = None,
+        record_usage: bool = True, best_only: bool = False, _feature_options: dict[str, Any] | None = None,
         _group: bool = False, _checkpoint: Callable[[], None] | None = None,
         _regions: list[dict[str, int]] | None = None,
     ) -> list[dict[str, Any]] | list[list[dict[str, Any]]]:
@@ -659,7 +659,7 @@ class AssetLibrary:
                 for area, detections in zip(areas, results):
                     # 区域内跨模板统一 NMS，避免过早丢掉同模板的候选框。
                     if _feature_options is None:
-                        found = detect_template(image, template, region=area, threshold=threshold, nms=False)
+                        found = detect_template(image, template, region=area, threshold=threshold, nms=False, best_only=best_only)
                     else:
                         from .feature_matching import detect_features
                         found = detect_features(image, template, region=area, **_feature_options)
@@ -674,7 +674,9 @@ class AssetLibrary:
             if any(results):
                 for index, detections in enumerate(results):
                     detections.sort(key=lambda d: (-d["score"], d["y"], d["x"], d["sha256"]))
-                    if nms:
+                    if best_only:
+                        results[index] = detections[:1]
+                    elif nms:
                         results[index] = suppress_overlaps(detections, nms_iou_threshold)
                 batch = label
                 break

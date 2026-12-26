@@ -88,6 +88,8 @@ def _codes(result) -> set[str]:
         ("task.py", 'ctx.condition("recovery.dismiss")', "condition_call_invalid"),
         ("recovery.py", 'ctx.condition("steps.finish")', "component_call_forbidden"),
         ("step.py", 'ctx.call("steps.finish")', "component_call_forbidden"),
+        ("step.py", 'ctx.click((1, 2))', "trusted_action_forbidden"),
+        ("task.py", 'ctx.click((1, 2))', "trusted_action_forbidden"),
         ("step.py", 'ctx.action("control.key_press", key="esc")', "trusted_action_forbidden"),
     ],
 )
