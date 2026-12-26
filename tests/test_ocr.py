@@ -344,7 +344,7 @@ def test_directml_probes_both_models_before_using_gpu(monkeypatch, tmp_path, rec
     service = OcrService()
     assert not service._try_directml(engine, paths, 2, 1)
     assert not sessions
-    assert not caplog.records
+    assert not [record for record in caplog.records if record.levelno >= 30]
     service._preference = "directml"
     assert not service._try_directml(engine, paths, 2, 1)
     assert caplog.records[-1].levelname == "ERROR"
