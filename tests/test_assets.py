@@ -548,3 +548,17 @@ def test_real_frame_matches_same_position_in_full_and_local_search(tmp_path):
 
     assert centers() == centers(dict(x=496, y=198, width=200, height=200)) == [((596, 298), 7)]
     assert not centers(dict(x=0, y=0, width=200, height=200))
+
+
+def test_cached_templates_reuse_decode_but_still_verify_bytes(tmp_path):
+    """同内容小模板只解码一次，命中缓存也不能绕过素材校验。"""
+    from lalc import recognition
+
+    item = entry(tmp_path, "cached", np.full((8, 12, 3), 137, dtype=np.uint8))
+    library = AssetLibrary(tmp_path)
+    first = recognition.decode_template(library.read(item))
+    assert not first.flags.writeable
+    assert recognition.decode_template(library.read(item)) is first
+    (library.root / item["path"]).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        library.match("cached", pixels(screenshot()), (12, 8), run_id=None, observation=1, emit=lambda *_: None)

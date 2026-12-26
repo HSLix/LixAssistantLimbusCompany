@@ -176,22 +176,22 @@ class FocusedAutomationSession:
         if self.image is None or self.size is None:
             raise WindowError("No current screenshot to save.")
         width, height = self.size
-        rgb = bytearray(width * height * 3)
-        rgb[0::3], rgb[1::3], rgb[2::3] = self.image[2::4], self.image[1::4], self.image[0::4]
-        row_size = width * 3
-        pixels = b"".join(b"\0" + rgb[start:start + row_size] for start in range(0, len(rgb), row_size))
-
-        def chunk(kind: bytes, data: bytes) -> bytes:
-            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
         if path.suffix == ".avif":
             from io import BytesIO
             from PIL import Image
             output = BytesIO()
-            Image.frombytes("RGB", (width, height), bytes(rgb)).save(
+            Image.frombytes("RGB", self.size, self.image, "raw", "BGRX").save(
                 output, format="AVIF", quality=65, speed=8)
             content = output.getvalue()
         else:
+            rgb = bytearray(width * height * 3)
+            rgb[0::3], rgb[1::3], rgb[2::3] = self.image[2::4], self.image[1::4], self.image[0::4]
+            row_size = width * 3
+            pixels = b"".join(b"\0" + rgb[start:start + row_size] for start in range(0, len(rgb), row_size))
+
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
             content = (b"\x89PNG\r\n\x1a\n"
                        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                        + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))

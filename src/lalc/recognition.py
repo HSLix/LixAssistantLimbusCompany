@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 
 import cv2
@@ -32,13 +33,32 @@ def decode_image(content: bytes) -> np.ndarray:
     return image
 
 
+@lru_cache(maxsize=64)
+def _cached_template(content: bytes) -> np.ndarray:
+    """只共享已校验的小模板，防止调用方修改后影响下一次匹配。"""
+    image = decode_image(content)
+    image.setflags(write=False)
+    return image
+
+
+def decode_template(content: bytes) -> np.ndarray:
+    """按内容复用常用小 PNG，超出大小限制的图像不留在缓存中。"""
+    if len(content) <= 256 * 1024 and content.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        width = int.from_bytes(content[16:20], "big")
+        height = int.from_bytes(content[20:24], "big")
+        if width * height <= 256 * 256:
+            return _cached_template(content)
+    return decode_image(content)
+
+
 def client_image(pixels: bytes, size: tuple[int, int]) -> np.ndarray:
     """将窗口平台的 BGRA 字节转换为识别用 BGR，不经过截图文件。"""
 
     width, height = size
     if len(pixels) != width * height * 4:
         raise ValueError("Screenshot byte length does not match its client size.")
-    return np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)[:, :, :3].copy()
+    bgra = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)
+    return cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
 
 
 def detect_template(

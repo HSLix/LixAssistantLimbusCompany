@@ -49,3 +49,24 @@
 
 最初四组测试 134 通过、3 失败。Windows OpenCV 4.14 在宽松条件下产生 1 个异常框，默认过滤后仍命中 5 个正常节点，其中一个节点与原记录不同。保留原样本与本机两种坐标集合的检查。自动 OCR 回退允许 INFO 日志，显式 DirectML 失败仍要求 ERROR。
 调整后素材、特征匹配、窗口观察、OCR 与工作流可观测性共 173 项通过。
+
+## Phase 1 · 第一批改动
+
+以 171e50d 为对照，Windows 游戏窗口变为 1280×720，不能与前一尺寸直接比较。固定同一实机帧，交替测量旧版与新版，预热后 P50 / P95，单位毫秒。
+
+| 项目 | 样本数 | 旧版 | 新版 |
+|---|---:|---:|---:|
+| BGRA 转 BGR | 100 | 4.451 / 5.524 | 0.733 / 0.905 |
+| AVIF 编码及写入 | 20 | 66.618 / 76.597 | 59.545 / 69.174 |
+| 130×80 PNG 重复解码与缓存命中 | 200 | 0.225 / 0.356 | 0.002 / 0.006 |
+
+OpenCV 直接转换帧，Pillow 直接读取 BGRX，AVIF 不再组装 PNG 扫描行。模板按已验证内容缓存，最多 64 个小 PNG，文件路径、哈希与标签仍逐次校验。解码对比不含读文件及匹配，未证实全图匹配提速。固定回放第二次全图 45.94 ms、区域 7.13 ms，负载不同，仅作参考。
+
+新版同窗口交替实测 20 次，取帧并保存为 96.955 / 103.016，纯内存取帧为 33.177 / 36.161。两者是不同调用模式，不是版本提升。已更新开发规范，验证两次内存轮询只在显式请求时保存末帧。为兼容旧工作流，保留默认保存行为。未改写已发布资源或手工 Candidate。
+
+本批定向回归 218 项通过（未启动真实 Agent）。执行命令：
+
+    $env:QT_QPA_PLATFORM = "offscreen"
+    .venv\Scripts\python.exe -m pytest -q tests/test_assets.py tests/test_feature_matching.py tests/test_focused_observation.py tests/test_ocr.py tests/test_workflow_observability.py tests/test_capture_cursor.py tests/test_capture_increment.py tests/test_sift_trusted_action.py tests/test_agent_skills.py tests/test_asset_aliases.py
+
+下一批从实际等待步骤核对取帧次数、留证依赖和限定区域，使用新工作流版本逐步迁移普通轮询。验证超时诊断、恢复与实际任务延迟后再推广。暂不添加目录缓存、后台截图线程或新的设置开关。

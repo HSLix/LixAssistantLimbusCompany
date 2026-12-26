@@ -544,3 +544,19 @@ def test_focus_checks_interruptions_before_sending_another_request(monkeypatch, 
     with pytest.raises(UserInterruption if interrupt == "cancel" else WindowError):
         platform.focus(42, checkpoint=checkpoint)
     assert requests == [0.0]
+
+
+def test_avif_preserves_bgra_color_and_ignores_padding(tmp_path):
+    """AVIF 直接消费窗口 BGRX 字节，零填充通道不能导致黑图或红蓝颠倒。"""
+    from PIL import Image
+
+    platform = FakeWindowPlatform()
+    platform.width = platform.height = 32
+    session = FocusedAutomationSession(platform, lambda *_: None)
+    session.capture(auto_park_cursor=False)
+    session.image = bytes([12, 80, 225, 0]) * 1024
+    path = tmp_path / "frame.avif"
+    session.save(path)
+    with Image.open(path) as image:
+        assert image.size == (32, 32)
+        assert image.convert("RGB").getpixel((16, 16)) == pytest.approx((225, 80, 12), abs=5)

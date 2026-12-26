@@ -594,7 +594,7 @@ class AssetLibrary:
     ) -> list[dict[str, Any]] | list[list[dict[str, Any]]]:
         """每次读取目录及标签；多区域模式按输入顺序返回各区独立命中。"""
         import math
-        from .recognition import checked_region, client_image, decode_image, detect_template, suppress_overlaps
+        from .recognition import checked_region, client_image, decode_template, detect_template, suppress_overlaps
         asset_name(name)
         preferred_tags = self.tags(priority_tags)
         for value in (threshold, nms_iou_threshold):
@@ -655,7 +655,7 @@ class AssetLibrary:
                 if _checkpoint is not None:
                     _checkpoint()
                 attempted.append(entry)
-                template = decode_image(self.read({key: entry[key] for key in ("path", "sha256")}))
+                template = decode_template(self.read({key: entry[key] for key in ("path", "sha256")}))
                 for area, detections in zip(areas, results):
                     # 区域内跨模板统一 NMS，避免过早丢掉同模板的候选框。
                     if _feature_options is None:
