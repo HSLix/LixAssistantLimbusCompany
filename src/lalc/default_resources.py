@@ -45,6 +45,45 @@ def record_viewed_resource(root, resource):
         atomic_write_json(root / "viewed-resource-versions.json", viewed)
 
 
+def installed_resource_version(root):
+    """仅完整导入后记为已安装，预览和取消不影响版本。"""
+    try:
+        value = json.loads((root / "installed-resource.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    return value.get("version") if isinstance(value, dict) and isinstance(value.get("version"), str) else None
+
+
+def first_official_import(root):
+    """已有资源的旧用户和曾导入后清理的用户都保留自己的配置。"""
+    return not (root / "installed-resource.json").exists() and is_empty_for_default_resources(root)
+
+
+def official_names(package, language):
+    """从包内分组元数据读取配置名，旧整页配置回退到页面标识。"""
+    names = []
+    for obj in package.objects:
+        if obj["kind"] != "page_settings":
+            continue
+        files = package.files(obj)
+        if GROUPED_SETTINGS_FILE in files:
+            groups = page_settings_groups(obj["id"], files)["groups"]
+            names.extend(group["names"].get(language, key) for key, group in groups.items())
+        else:
+            names.append(obj["id"])
+    return list(dict.fromkeys(names))
+
+
+def bundled_names(root, path, language):
+    """首次确认前只读取校验过的随包配置名称。"""
+    package = SharingPackage(path, root)
+    try:
+        check_default_package(package)
+        return official_names(package, language)
+    finally:
+        package.close()
+
+
 def bundled_default_resources():
     """资源包与 Windows 程序并列交付。"""
     return Path(sys.executable).parent / DEFAULT_RESOURCE_NAME if getattr(sys, "frozen", False) else None
@@ -124,10 +163,15 @@ def import_default_resources(manager, path):
         if not is_empty_for_default_resources(manager.data_root):
             raise ValueError("导入期间出现了用户资源，请使用常规分享包导入。")
         groups = {number: set(check["groups"]) for number, check in checks.items() if "groups" in check}
-        result = import_selected(manager, package, checks, set(checks), asset_actions={}, reviewed={},
+        selected = {obj["number"] for obj in package.objects
+                    if obj["kind"] != "page_settings" or first_official_import(manager.data_root)}
+        result = import_selected(manager, package, checks, selected, asset_actions={}, reviewed={},
                                  allow_unreviewed=True, settings_groups=groups)
         if failed := result["failed"]:
             raise ValueError(f"已导入 {len(result['completed'])} 项，{failed['id']} 导入失败：{failed['error']}")
+        from .framework_update import installed_build
+        version = installed_build().get("default_resources_version") if path == bundled_default_resources() else None
+        atomic_write_json(manager.data_root / "installed-resource.json", {"version": version})
         return result
     finally:
         package.close()

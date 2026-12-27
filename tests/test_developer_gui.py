@@ -586,7 +586,8 @@ def test_settings_checks_unsaved_form_and_invalidates_stale_result(gui, monkeypa
     import threading
     app, window = gui
     page = window.settings_page
-    assert page.provider.currentData() == "deepseek" and page.provider.count() == 2
+    assert page.provider.currentData() == "deepseek" and page.provider.count() == 4
+    assert {page.provider.itemData(i) for i in range(4)} == {"deepseek", "llama.cpp", "splash", "openai-compatible"}
     page.provider.setCurrentIndex(page.provider.findData("llama.cpp"))
     assert page.output_limit.count() == 1
     assert page.output_limit.currentText() == "使用服务端默认值"
@@ -605,10 +606,13 @@ def test_settings_checks_unsaved_form_and_invalidates_stale_result(gui, monkeypa
     page.set_api_key()
     page.key.setText("gui-secret")
     page.check(True)
-    assert entered.wait(1)
-    page.model.setText("changed")
-    release.set()
-    wait_jobs(app, window)
+    try:
+        # Windows 首次读取游戏版本可能超过一秒，失败时仍需让检查线程退出。
+        assert entered.wait(10)
+        page.model.setText("changed")
+    finally:
+        release.set()
+        wait_jobs(app, window)
     assert calls == [("http://host/custom/api", "gui-secret")]
     assert "设置已变更" in page.check_status.text()
     assert (window.service.data_root / "agent-settings.json").read_bytes() == saved_before_check
@@ -649,7 +653,7 @@ def test_settings_error_can_reopen_copy_and_open_logs(gui, monkeypatch):
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
     page.diagnostics.open_logs()
-    assert opened == [str(page.diagnostics.path.absolute())]
+    assert [Path(path) for path in opened] == [page.diagnostics.path.absolute()]
 
 
 def test_repair_error_is_not_agent_reply_and_normal_answer_stays_reply(gui, monkeypatch):
@@ -796,7 +800,7 @@ def test_more_menu_opens_external_pages_folder(gui, monkeypatch, can_open):
     monkeypatch.setattr(ErrorDialog, "open", lambda dialog: errors.append(dialog.details.toPlainText()))
     page.pages_action.trigger()
     assert directory.is_dir()
-    assert opened == [str(directory.absolute())]
+    assert [Path(path) for path in opened] == [directory.absolute()]
     assert bool(errors) != can_open
 
 
@@ -822,7 +826,7 @@ def test_capture_creates_asset_directory_before_opening(gui, monkeypatch, case):
     if case == "path_is_file":
         assert directory.read_text(encoding="utf-8") == "keep" and not opened
     else:
-        assert directory.is_dir() and opened == [str(directory.absolute())]
+        assert directory.is_dir() and [Path(path) for path in opened] == [directory.absolute()]
         if case == "existing":
             assert (directory / "keep.txt").read_text(encoding="utf-8") == "keep"
 

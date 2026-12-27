@@ -45,6 +45,7 @@ def wait_for_export(predicate):
     deadline = time.monotonic() + 5
     while not predicate() and time.monotonic() < deadline:
         QTest.qWait(10)
+        time.sleep(.005)  # Windows 下让后台 Python 目录读取线程有机会取得 GIL。
     assert predicate()
 
 
@@ -53,7 +54,8 @@ def load_export(dialog, *kinds):
     wait_for_export(lambda: {"workflow", "assets"} <= dialog.selectors.keys())
     for kind in kinds:
         dialog.select_tabs.setCurrentItem(kind)
-        wait_for_export(lambda: kind in dialog.selectors)
+        wait_for_export(lambda: kind in dialog.selectors or dialog.catalog_panels[kind][2].isVisible())
+        assert kind in dialog.selectors, dialog.catalog_panels[kind][1].text()
 
 
 def make_package(source, tmp_path, *, pages_only=False, valid_page=False):
@@ -144,16 +146,13 @@ def test_official_download_uses_summary_then_details_or_quick_import(window, sou
         assert not (window.service.data_root / "assets").exists()
         assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == local
     else:
-        assert seen == ([{"mirror.settings"}, "restart"] if action == "restart" else [{"mirror.settings"}])
+        assert seen == (["restart"] if action == "restart" else [])
         assert (window.service.data_root / "pages/mirror/page.py").is_file()
         assert not marker.exists()
         assert [path.read_bytes() for path in (window.service.data_root / "assets/ui").glob("*.png")] == [png("red")]
         assert manifest_path.read_bytes() == original_manifest
         assert len(list(window.host.manager.manifests_dir.glob("*.json"))) == 2
-        assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == {
-            "shop_gifts": {"preferences": {"old": "prefer", "new": "prefer"}},
-            "star_levels": {"new": 2},
-        }
+        assert UserSettings(window.service.data_root).value["pages"]["mirror.settings"] == local
 
 
 def test_export_defaults_and_direct_save(window, source, tmp_path, monkeypatch):
@@ -658,3 +657,50 @@ def test_export_labels_keep_ids_and_match_session_history_order(window, source, 
         assert workflow.data(Qt.ItemDataRole.UserRole) == manifest_id
     finally:
         dialog.close()
+
+def test_auto_resource_import_preserves_configuration(window, source, tmp_path, monkeypatch):
+    """首次显示包内官方分组名，后续自动替换素材、页面，但不回填清空的配置。"""
+    from datetime import datetime, timezone
+    from dataclasses import replace
+    from lalc.default_resources import export_default_resources, installed_resource_version
+    from lalc.framework_update import ResourceRelease
+    from lalc.sharing_gui import open_sharing
+    from lalc.user_pages import UserSettings
+
+    manager, marker = source
+    archive = tmp_path / "official.zip"
+    (manager.data_root / "pages/mirror.py").write_text('PAGE_ID = "mirror.settings"\n', encoding="utf-8")
+    UserSettings(manager.data_root).save("pages", "mirror.settings", {"star_levels": {"A": 2}})
+    export_default_resources(manager.data_root, archive)
+    now = datetime(2026, 11, 23, 14, 30, tzinfo=timezone.utc)
+    resource = ResourceRelease("default-resources-20261123T143000Z.zip", "https://example.test/r",
+                               "a" * 64, 100, now, now)
+    monkeypatch.setattr("lalc.framework_update.download_resource",
+                        lambda item, path, **_: path.write_bytes(archive.read_bytes()))
+    seen = []
+    window.imported_page_settings = lambda ids: seen.append(ids)
+
+    def confirm(dialog):
+        assert dialog.names == ["Starlight"]
+        dialog.submit()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ResourceImportDialog, "exec", confirm)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(args[-1]))
+    root = window.service.data_root
+    assert open_sharing(window, exporting=False, resource=resource, automatic=True, defer_restart=True)
+    assert seen == [{"mirror.settings"}]
+    assert UserSettings(root).value["pages"]["mirror.settings"]["star_levels"] == {"A": 2}
+    UserSettings(root).save("pages", "mirror.settings", {"star_levels": {}})
+    local_page = root / "pages/mirror/page.py"
+    local_page.write_text('PAGE_ID = "mirror.settings"\n# modified', encoding="utf8")
+    asset = next((root / "assets/ui").glob("*.png"))
+    asset.write_bytes(png("blue"))
+    newer = replace(resource, exported=now.replace(day=24), name="default-resources-20261124T143000Z.zip")
+    monkeypatch.setattr(ResourceImportDialog, "exec", lambda *_: pytest.fail("duplicate approval"))
+    assert open_sharing(window, exporting=False, resource=newer, automatic=True, defer_restart=True)
+    assert installed_resource_version(root) == "20261124T143000Z"
+    assert UserSettings(root).value["pages"]["mirror.settings"] == {"star_levels": {}}
+    assert "# modified" not in local_page.read_text(encoding="utf8")
+    assert [p.read_bytes() for p in (root / "assets/ui").glob("*.png")] == [png("red")]
+    assert seen == [{"mirror.settings"}]

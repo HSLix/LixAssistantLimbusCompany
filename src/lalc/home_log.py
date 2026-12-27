@@ -115,8 +115,7 @@ class HomeLog(QWidget):
 
     def open_history(self):
         owner = self.editor.owner
-        owner.switchTo(owner.log_page)
-        owner.log_page.open_log(self.run_id)
+        owner.open_log(self.run_id)
 
     def expand(self, value):
         if self.focused and not value:

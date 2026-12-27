@@ -876,6 +876,7 @@ class SettingsPage(QWidget):
         self.dirty = False
         self.revision = 0
         layout = QVBoxLayout(self)
+        from .i18n import current_language
         self.global_controls = {}
         option_labels = ({"manifest_reference_enabled": tr('Allow querying published Manifests and restoring the Candidate'),
                           "history_enabled": tr('Allow searching Agent history'),
@@ -909,7 +910,7 @@ class SettingsPage(QWidget):
                 ("context_compaction_tokens", tr('Target total tokens'), 1, 2147483647),
                 ("context_summary_min_tokens", tr('Minimum summary space (tokens)'), 1, 2147483647),
                 ("context_deepseek_limit", tr('DeepSeek compaction threshold (tokens)'), 1, 2147483647),
-                ("context_llama_limit", tr('llama.cpp compaction threshold (tokens)'), 1, 2147483647),
+                ("context_llama_limit", ("兼容接口压缩触发值（token）" if current_language() == "zh_CN" else "Compatible API compaction threshold (tokens)"), 1, 2147483647),
                 ("context_image_limit", tr('Recent images per message'), 1, 2147483647),
             ):
                 layout.addWidget(QLabel(label))
@@ -922,13 +923,21 @@ class SettingsPage(QWidget):
             notice = QLabel(tr('Changes apply to the next message. The model safety window may lower the threshold. Old images require history access.'))
             notice.setWordWrap(True)
             layout.addWidget(notice)
+        from .run_editor import label as localized
+        from qfluentwidgets import EditableComboBox
         self.provider = QComboBox()
         self.provider.addItem("llama.cpp", userData="llama.cpp")
         self.provider.addItem("DeepSeek", userData="deepseek")
+        self.provider.addItem("Splash (Mac)", userData="splash")
+        self.provider.addItem(localized("OpenAI 兼容接口", "OpenAI compatible"), userData="openai-compatible")
         self.form_provider = "llama.cpp"
         layout.addWidget(QLabel(tr('Provider')))
         layout.addWidget(self.provider)
-        self.url, self.model = QLineEdit(), QLineEdit()
+        self.provider_hint = QLabel()
+        self.provider_hint.setWordWrap(True)
+        layout.addWidget(self.provider_hint)
+        self.url, self.model = QLineEdit(), EditableComboBox()
+        self.model.activated.connect(lambda _: self.auto_save())
         self.limit = QSpinBox()
         self.limit.setRange(2, 2147483647)
         self.key = None
@@ -1068,6 +1077,8 @@ class SettingsPage(QWidget):
             self.submit()
             save_selection(self.host.service.data_root, self.side, provider)
             self.reload()
+            if self.window.coordinator is not None:
+                self.window.coordinator.refresh_agent()
             if self.side == "developer" and hasattr(self.window, "repair_page"):
                 self.window.repair_page.show_context_usage()
         self.window._interact(switch)
@@ -1094,6 +1105,15 @@ class SettingsPage(QWidget):
                 message = result["message"]
                 if result["ok"]:
                     if not model:
+                        if values["provider"] != "deepseek":
+                            selected = self.model.text()
+                            self.loading = True
+                            try:
+                                self.model.clear()
+                                self.model.addItems(result.get("model_ids", []))
+                                self.model.setText(selected)
+                            finally:
+                                self.loading = False
                         message = tr("Connected and authenticated; model list available ({0} entries). Inference was not tested.").format(result.get("model_count", "—"))
                     elif values["provider"] == "deepseek":
                         message = tr("deepseek-flash is available and supports images. Inference was not tested.")
@@ -1128,6 +1148,16 @@ class SettingsPage(QWidget):
             self.provider.setCurrentIndex(self.provider.findData(value["provider"]))
             self.form_provider = value["provider"]
             self.deepseek_options.setVisible(value["provider"] == "deepseek")
+            from .run_editor import label as localized
+            self.model.clear()
+            self.model.dropButton.setVisible(value["provider"] != "deepseek")
+            self.provider_hint.setVisible(value["provider"] != "deepseek")
+            self.provider_hint.setText(
+                (localized("填写 Mac 上可访问的 Splash 地址，例如 http://192.168.1.10:8000/v1。",
+                           "Enter a reachable Splash URL on your Mac, e.g. http://192.168.1.10:8000/v1. ")
+                 if value["provider"] == "splash" else "") +
+                localized("测试连接后可选择模型。请选用支持图片和工具调用的模型。",
+                          "Test the connection to list models. Choose a model with image and tool support."))
             self.model.setReadOnly(value["provider"] == "deepseek")
             self.model_button.setText(tr('Check model availability') if value["provider"] == "deepseek" else tr('Check model loading status'))
             self.thinking.setChecked(value["thinking"])
@@ -1180,6 +1210,9 @@ class SettingsPage(QWidget):
             self.check_status.setText(tr('Settings changed. Check again; previous results remain in the logs.'))
         coordinator = getattr(self.window, "coordinator", None)
         if coordinator is not None:
+            for other in self.window.agent_forms():
+                if other is not self and other.form_provider == self.form_provider and not other.dirty:
+                    other.reload()
             coordinator.refresh_agent()
         return saved
 

@@ -105,11 +105,11 @@ def test_user_settings_are_locked_and_restore_after_release(windows):
     try:
         coordinator.render_state(user.service.status)
         assert not user.start_button.isEnabled() and not user.latest_button.isEnabled()
-        assert not user.user_enabled.isEnabled()
+        assert not developer.user_enabled.isEnabled()
         assert all(not p.widget.isEnabled() for p in user.business_pages)
         remote.release(token)
         coordinator.render_state(user.service.status)
-        assert user.user_enabled.isEnabled()
+        assert developer.user_enabled.isEnabled()
     finally:
         remote.close()
 

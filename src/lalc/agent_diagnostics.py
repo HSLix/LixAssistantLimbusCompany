@@ -73,6 +73,7 @@ def check_settings(data_root: Path, values: dict, *, key=None, check_model=False
         log.key = key if key is not None else resolve_key(SimpleNamespace(ask_api_key=False), settings, data_root)
         models = _models(settings["base_url"].rstrip("/"), log.key)
         result = {"ok": True, "model_count": len(models), "message": f"连接成功，认证通过，可读取模型列表（{len(models)} 项）；未测试推理。"}
+        result["model_ids"] = [m["id"] for m in models]
         if check_model:
             if not settings["model"]:
                 raise AgentDiagnosticError("请填写需要检查的模型 ID。", "model_status")
@@ -83,7 +84,11 @@ def check_settings(data_root: Path, values: dict, *, key=None, check_model=False
                 result.update(message="deepseek-flash 可用；支持图片输入，未测试推理。")
                 status = "unknown"
             else:
-                status = matches[0].get("status", {}).get("value", "unknown")
+                status = matches[0].get("status")
+                if isinstance(status, dict):
+                    status = status.get("value")
+                if not isinstance(status, str):
+                    status = "unknown"
             labels = {"loaded": "已加载", "unloaded": "未加载", "loading": "加载中", "unknown": "服务未提供状态"}
             result["model_status"] = status
             if settings["provider"] != "deepseek":

@@ -291,3 +291,26 @@ def test_manifest_reference_option_migration_persistence_and_validation(tmp_path
     assert (tmp_path / 'agent-settings.json').read_bytes() == before
     settings.save_options(tmp_path, manifest_reference_enabled=True)
     assert settings.settings_document(tmp_path)['manifest_reference_enabled'] is True
+
+@pytest.mark.parametrize("provider", ["splash", "openai-compatible"])
+def test_compatible_profiles_migrate_and_accept_standard_models(tmp_path, monkeypatch, provider):
+    """旧版凭据不复制给新服务，标准 models 列表可用于图像能力未声明的服务。"""
+    import lalc.pi_probe as probe
+    saved = settings.settings_document(tmp_path)
+    saved["profiles"] = {k: saved["profiles"][k] for k in ("llama.cpp", "deepseek")}
+    saved["profiles"]["llama.cpp"]["secret_name"] = "local-only"
+    saved["provider_secrets"]["llama.cpp"] = "local-only"
+    (tmp_path / "agent-settings.json").write_text(json.dumps(saved), encoding="utf8")
+    settings.save_selection(tmp_path, "user", provider)
+    value = settings.load_settings(tmp_path, side="user")
+    assert value["secret_name"] is None and value["base_url"].endswith("/v1")
+    assert settings.load_settings(tmp_path, {"provider": "llama.cpp"})["secret_name"] == "local-only"
+    monkeypatch.setattr(probe.shutil, "which", lambda _: "/pi")
+    monkeypatch.setattr(probe.subprocess, "run", lambda *a, **kw: argparse.Namespace(stdout=probe.PI_VERSION))
+    args = arguments(base_url="http://mac:8000/v1", provider=provider, model="example", max_requests=2, pi="pi")
+    with configured_pi(args, tmp_path, "lalc-no-key", "prompt", models=[{"id": "example"}]) as (command, env, temporary, model):
+        assert env["LALC_PI_BASE_URL"] == args.base_url
+    with pytest.raises(ValueError, match="image input support"):
+        with configured_pi(args, tmp_path, "lalc-no-key", "prompt",
+                           models=[{"id": "example", "input_modalities": ["text"]}]):
+            pytest.fail("accepted explicit text-only service")

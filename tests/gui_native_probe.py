@@ -43,7 +43,7 @@ def main():
         owner.host = DeveloperHost(owner.service, root / "candidate")
         user, developer = owner.open_window(), owner.open_window(True)
         assert isinstance(user, FluentWindow) and isinstance(developer, FluentWindow)
-        assert not user.agent_controls.isEnabled()
+        assert developer.agent_controls.isEnabled() and user.debug_stack.count() == 3
         for window in (user, developer):
             window.navigationInterface.expand(useAni=False)
         user.activateWindow()

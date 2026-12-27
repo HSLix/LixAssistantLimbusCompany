@@ -106,7 +106,8 @@ def owner(tmp_path, app, monkeypatch, request):
     for window in (coordinator.user, coordinator.developer):
         if window:
             window.setEnabled(True)
-            window.settings_page.dirty = False
+            for form in window.agent_forms():
+                form.dirty = False
             window.shutdown()
             window.close()
     app.processEvents()
@@ -160,7 +161,7 @@ def test_installed_page_follows_theme_without_replacing_widgets_or_values(owner)
 
 def test_pages_run_real_plan_with_pure_settings_and_independent_snapshot(owner, app, monkeypatch):
     user = owner.user
-    assert user.pages.count() == 6
+    assert user.pages.count() == 5
     assert len(user.business_pages) == 2 and not user.warning_history
     assert list(user.task_rows) == ["sample.loop"]
     enabled, count = user.task_rows["sample.loop"]
@@ -289,12 +290,13 @@ def test_invalid_plan_support_declaration_rejected(declaration, tmp_path):
 
 
 def test_single_editor_handoff_autosaves_and_restores_independent_selection(owner, app):
-    user = owner.user
-    deepseek_limit = user.settings_page.limit.value()
-    user.settings_page.url.setText("http://local-before/v1")
+    user = owner.open_window(True)
+    deepseek_limit = user.runtime_settings.limit.value()
+    user.runtime_settings.url.setText("http://local-before/v1")
+    user.runtime_settings.submit()
     developer = owner.open_window(True)
     assert load_settings(owner.service.data_root)["base_url"] == "http://local-before/v1"
-    assert not user.settings_page.isEnabled()
+    assert user.runtime_settings.isEnabled()
     assert user.agent_controls.isEnabled() and user.user_enabled.isEnabled()
     assert developer.settings_page.isEnabled()
     page = developer.settings_page
@@ -312,34 +314,37 @@ def test_single_editor_handoff_autosaves_and_restores_independent_selection(owne
         saved = settings_document(owner.service.data_root)
         assert user.user_enabled.isChecked() is enabled
         assert saved == {**document, "user_enabled": enabled}
-        assert not user.settings_page.isEnabled()
-        user.settings_page.submit()
+        assert user.runtime_settings.isEnabled()
+        user.runtime_settings.submit()
         assert settings_document(owner.service.data_root) == saved
     assert developer.close()
+    user = owner.open_window(True)
     assert user.user_enabled.isEnabled() and user.user_enabled.isChecked()
-    assert user.settings_page.isEnabled()
-    assert user.settings_page.provider.currentData() == "deepseek"
-    assert user.settings_page.url.text() == "http://local-before/v1"
-    user.settings_page.provider.setCurrentIndex(user.settings_page.provider.findData("llama.cpp"))
-    assert user.settings_page.url.text() == "http://local-after/v1"
-    assert user.settings_page.limit.value() == 7
-    user.settings_page.provider.setCurrentIndex(user.settings_page.provider.findData("deepseek"))
-    assert user.settings_page.limit.value() == deepseek_limit
+    assert user.runtime_settings.isEnabled()
+    assert user.runtime_settings.provider.currentData() == "deepseek"
+    assert user.runtime_settings.url.text() == "http://local-before/v1"
+    user.runtime_settings.provider.setCurrentIndex(user.runtime_settings.provider.findData("llama.cpp"))
+    assert user.runtime_settings.url.text() == "http://local-after/v1"
+    assert user.runtime_settings.limit.value() == 7
+    user.runtime_settings.provider.setCurrentIndex(user.runtime_settings.provider.findData("deepseek"))
+    assert user.runtime_settings.limit.value() == deepseek_limit
     assert load_settings(owner.service.data_root)["provider"] == "llama.cpp"
     assert load_settings(owner.service.data_root, side="user")["provider"] == "deepseek"
 
 
 def test_invalid_text_is_saved_and_handed_off_for_later_correction(owner):
-    user = owner.user
-    user.settings_page.url.setText("invalid")
+    user = owner.open_window(True)
+    user.runtime_settings.url.setText("invalid")
+    user.runtime_settings.submit()
     developer = owner.open_window(True)
     assert developer.settings_page.url.text() == "invalid"
-    assert not user.settings_page.isEnabled()
+    assert user.runtime_settings.isEnabled()
     with pytest.raises(ValueError):
         load_settings(owner.service.data_root)
     assert developer.close()
-    assert user.settings_page.isEnabled()
-    assert user.settings_page.url.text() == "invalid"
+    user = owner.open_window(True)
+    assert user.runtime_settings.isEnabled()
+    assert user.runtime_settings.url.text() == "invalid"
 
 
 def test_settings_can_save_during_agent_activity(owner):
@@ -417,14 +422,14 @@ def test_warning_latches_across_window_close_until_new_application(owner):
 
 def test_save_failure_preserves_input_and_blocks_handoff_and_reload(owner, monkeypatch):
     import lalc.agent_settings as settings
-    page = owner.user.settings_page
+    page = owner.open_window(True).runtime_settings
     page.url.setText("http://unsaved/v1")
     def fail(*_):
         raise OSError("save failed")
     monkeypatch.setattr(settings, "atomic_write_json", fail)
     with pytest.raises(OSError, match="save failed"):
-        owner.open_window(True)
-    assert owner.developer is None and page.dirty
+        owner.submit_window_settings()
+    assert page.dirty
     assert page.url.text() == "http://unsaved/v1"
     with pytest.raises(OSError, match="save failed"):
         owner.request_reload()
@@ -525,9 +530,9 @@ def create_page(context):
         if second:
             assert isinstance(owner.user, FluentWindow) and isinstance(owner.developer, FluentWindow)
             assert {p.page_id for p in owner.user.business_pages} == {"probe", "new"}
-            assert owner.user.pages.count() == 6
-            assert not owner.user.settings_page.isEnabled()
-            assert owner.user.user_enabled.isEnabled()
+            assert owner.user.pages.count() == 5
+            assert owner.developer.runtime_settings.isEnabled()
+            assert owner.developer.user_enabled.isEnabled()
             assert context.language == "en_US"
             assert owner.user.start_button.text() == "Start Plan"
             assert not hasattr(owner.developer, "trial_button")

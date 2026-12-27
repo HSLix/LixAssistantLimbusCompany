@@ -21,7 +21,7 @@ FIELDS = ("provider", "base_url", "model", "max_requests", "secret_name", "outpu
 DEFAULTS = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-flash",
             "max_requests": 100, "secret_name": None, "output_limit": "server_default",
             "thinking": True, "reasoning_effort": "high"}
-PROVIDERS = {"llama.cpp", "deepseek"}
+PROVIDERS = {"llama.cpp", "deepseek", "splash", "openai-compatible"}
 SETTINGS_LOCK = threading.RLock()
 OPTION_DEFAULTS = {"manifest_reference_enabled": True, "history_enabled": True, "runtime_feedback_enabled": False,
                    "other_run_logs_enabled": True,
@@ -56,6 +56,9 @@ def checked_options(value: dict) -> dict:
 
 def provider_defaults(provider: str) -> dict:
     """分别提供服务默认值，避免本地配置继承云端 URL 和模型。"""
+    if provider in {"splash", "openai-compatible"}:
+        return {"base_url": "http://localhost:8000/v1", "model": None,
+                "thinking": False, "reasoning_effort": "high"}
     return ({"base_url": "https://api.deepseek.com", "model": "deepseek-flash", "thinking": True,
              "reasoning_effort": "high"} if provider == "deepseek" else
             {"base_url": "http://localhost:12138/v1", "model": None, "thinking": False, "reasoning_effort": "high"})
@@ -67,7 +70,7 @@ def validate_settings(value: dict, *, for_use: bool = True) -> dict:
         raise ValueError("Invalid Agent settings fields")
     provider = value.get("provider", DEFAULTS["provider"])
     if provider not in PROVIDERS:
-        raise ValueError("仅支持 llama.cpp 或 deepseek provider")
+        raise ValueError("不支持该 Agent provider")
     result = {**DEFAULTS, **provider_defaults(provider), **value}
     if result["output_limit"] != "server_default":
         raise ValueError("单次输出上限当前仅支持使用服务端默认值")
@@ -124,6 +127,11 @@ def settings_document(data_root: Path, overrides: dict | None = None) -> dict:
         return {"profiles": profiles, "provider_secrets": legacy["provider_secrets"],
                 "user_provider": legacy["provider"], "developer_provider": legacy["provider"],
                 "user_enabled": False, **options}
+    # 从双服务版本迁移时不复制地址、模型或凭据，避免跨服务发送密钥。
+    if isinstance(saved["profiles"], dict) and set(saved["profiles"]) == {"llama.cpp", "deepseek"}:
+        for provider in PROVIDERS - saved["profiles"].keys():
+            value = validate_settings({"provider": provider})
+            saved["profiles"][provider] = {field: value[field] for field in FIELDS}
     if (not isinstance(saved["profiles"], dict) or set(saved["profiles"]) != PROVIDERS or
             any(saved.get(side + "_provider") not in PROVIDERS for side in ("user", "developer")) or
             type(saved.get("user_enabled")) is not bool):
@@ -143,7 +151,7 @@ def load_settings(data_root: Path, overrides: dict | None = None, *, side="devel
         document = settings_document(data_root, overrides)
         provider = overrides.get("provider", document[side + "_provider"])
         if provider not in PROVIDERS:
-            raise ValueError("仅支持 llama.cpp 或 deepseek provider")
+            raise ValueError("不支持该 Agent provider")
         return validate_settings({**document["profiles"][provider],
                                   "provider_secrets": document["provider_secrets"], **overrides}, for_use=for_use)
 

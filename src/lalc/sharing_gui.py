@@ -948,6 +948,8 @@ class ImportDialog(QDialog):
     def set_kind_selected(self, kind, checked):
         visible_only = checked and self.changes_only.isChecked()
         if kind == "page_settings":
+            if not self.page_settings.isEnabled():
+                return
             self.page_settings.toggle_all(checked, visible_only=visible_only)
             self.choose_settings()
             return
@@ -1463,6 +1465,8 @@ class ImportDialog(QDialog):
             if QMessageBox.question(self, tr("Unreviewed pages"), message, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
         settings_groups, overwrites = {}, []
+        if not self.page_settings.isEnabled():
+            self.selected.difference_update(obj["number"] for obj in self.by_kind["page_settings"])
         for number, key in sorted(self.page_settings.selected()):
             if key is not None:
                 settings_groups.setdefault(number, set()).add(key)
@@ -1481,7 +1485,8 @@ class ImportDialog(QDialog):
             only_missing = self.only_missing_settings.isChecked()
             self.result_data, self.restart_requested = run_import(self, self.window_host, lambda: import_selected(self.manager, self.package, self.checks, self.selected,
                 asset_actions=self.asset_actions, reviewed=self.reviewed, allow_unreviewed=bool(unreviewed),
-                settings_groups=settings_groups, confirm_settings_overwrites=bool(overwrites), only_missing_settings=only_missing))
+                settings_groups=settings_groups, confirm_settings_overwrites=bool(overwrites), only_missing_settings=only_missing),
+                defer_restart=getattr(self, "defer_restart", False))
             if self.result_data["failed"] and not self.restart_requested:
                 for obj in self.package.objects:
                     if any(item["kind"] == obj["kind"] and item["id"] == obj["id"] for item in self.result_data["completed"]):
@@ -1513,13 +1518,15 @@ class ImportDialog(QDialog):
         self.page_settings.blockSignals(False)
 
 
-def run_import(parent, window, operation):
+def run_import(parent, window, operation, *, defer_restart=False):
     """执行导入，通知已变更的页面配置并展示完整或部分结果。"""
     result = sharing_task(parent, operation, title="Import sharing package")
     imported_settings = {item["id"] for item in result["completed"]
                          if item["kind"] == "page_settings" and item.get("status") == "imported"}
     if imported_settings:
         window.imported_page_settings(imported_settings)
+    if defer_restart and not result["failed"]:
+        return result, False
     lines = [tr("Completed: {0}").format(len(result["completed"]))]
     for item in result["completed"]:
         status = {"skipped": tr("Skipped"), "imported": tr("Imported"), "installed": tr("Installed")}.get(item.get("status"), item.get("manifest_id", item.get("path", "")))
@@ -1533,7 +1540,7 @@ def run_import(parent, window, operation):
     if installed_pages:
         lines.append(tr("Pages were installed. Restart the application to use them."))
     message = window.clean_details("\n".join(lines))
-    if not (imported_settings or installed_pages):
+    if defer_restart or not (imported_settings or installed_pages):
         QMessageBox.information(parent, tr("Import results"), message)
         return result, False
     dialog = QMessageBox(QMessageBox.Icon.Information, tr("Import results"), "", parent=parent)
@@ -1556,9 +1563,15 @@ class ResourceImportDialog(QDialog):
         self.resize(490, 150)
         self.restart_requested = False
         self.window_host, self.package, self.checks = window, package, checks
+        from .default_resources import first_official_import, official_names
+        from .run_editor import label
         self.manager = window.host.manager
+        self.first_import = first_official_import(self.manager.data_root)
+        self.result_data = None
+        self.defer_restart = False
         self.selected = {obj["number"] for obj in package.objects
-                         if not checks[obj["number"]].get("same") and not checks[obj["number"]].get("missing_same")}
+                         if (obj["kind"] != "page_settings" or self.first_import)
+                         and not checks[obj["number"]].get("same") and not checks[obj["number"]].get("missing_same")}
         self.asset_actions = {obj["number"]: "replace" for obj in package.objects
                               if obj["kind"] in {"assets", "skills"} and checks[obj["number"]].get("conflict")}
         self.settings_groups = {number: set(check["groups"]) for number, check in checks.items() if "groups" in check}
@@ -1567,8 +1580,17 @@ class ResourceImportDialog(QDialog):
                    or page_selection_errors(self.manager, package, checks, self.selected, {})
                    or asset_selection_errors(self.manager, package, checks, self.selected, self.asset_actions))
         layout = QVBoxLayout(self)
-        layout.addWidget(notice(tr("Resource checks found issues. Open details to review them.") if blocked else
-                                tr("Resource checks are complete. You can import now. Conflicting resources will be replaced. Missing page settings will be filled in and existing settings kept.")))
+        self.blocked = bool(blocked)
+        self.names = official_names(package, current_language()) if self.first_import else []
+        if blocked:
+            layout.addWidget(notice(tr("Resource checks found issues. Open details to review them.")))
+        elif not self.selected:
+            layout.addWidget(notice(label("本地内容已是最新。", "Local resources are up to date.")))
+        else:
+            layout.addWidget(notice(label("将替换冲突素材、技能和扩展页面，保留本地配置。",
+                                          "Replace conflicting assets, skills and extension pages. Keep local settings.")))
+        if self.names:
+            layout.addWidget(notice(label("首次导入将使用官方配置：", "Initial official settings: ") + " · ".join(self.names)))
         controls = QHBoxLayout()
         detail_button = PushButton(tr("View details"))
         detail_button.clicked.connect(self.accept)
@@ -1587,16 +1609,16 @@ class ResourceImportDialog(QDialog):
         if not self.commit.isEnabled():
             return
         try:
-            _, self.restart_requested = run_import(self, self.window_host, lambda: import_selected(
+            self.result_data, self.restart_requested = run_import(self, self.window_host, lambda: import_selected(
                 self.manager, self.package, self.checks, self.selected, asset_actions=self.asset_actions,
                 reviewed={}, allow_unreviewed=self.install_pages, settings_groups=self.settings_groups,
-                only_missing_settings=True))
+                only_missing_settings=True), defer_restart=self.defer_restart)
         except Exception as error:
             QMessageBox.warning(self, tr("Import failed"), self.window_host.clean_details(str(error)))
         self.reject()
 
 
-def open_sharing(window, *, exporting, resource=None):
+def open_sharing(window, *, exporting, resource=None, automatic=False, defer_restart=False, preview=False):
     """活动互斥覆盖选择、Review 和提交；退出任意路径释放锁及暂存资料。"""
     if window.jobs or window.closing:
         raise ValueError(tr("An operation has not finished."))
@@ -1640,16 +1662,40 @@ def open_sharing(window, *, exporting, resource=None):
                 checks = sharing_task(window, lambda: inspect_objects(window.host.manager, package), title="Import sharing package")
             except InterruptedError:
                 return
-            dialog = ResourceImportDialog(window, package, checks)
-            if dialog.exec() == QDialog.DialogCode.Accepted:
+            quick = ResourceImportDialog(window, package, checks)
+            quick.defer_restart = defer_restart
+            dialog = quick
+            # 仅校验通过的官方包允许快捷安装，首次配置必须先展示实际名称。
+            if automatic and not quick.blocked and not quick.names:
+                if quick.selected:
+                    quick.submit()
+            elif preview or quick.exec() == QDialog.DialogCode.Accepted:
                 dialog = ImportDialog(window, package, checks=checks)
+                dialog.defer_restart = defer_restart
+                if not quick.first_import:
+                    dialog.page_settings.setEnabled(False)
                 dialog.exec()
         else:
             dialog = ImportDialog(window, package)
             dialog.exec()
         if resource is not None:
             from .default_resources import record_viewed_resource
+            from .resource_version import RESOURCE_VERSION_FORMAT
+            from .runtime import atomic_write_json
             record_viewed_resource(root, resource)
+            result = getattr(dialog, "result_data", None)
+            complete = not quick.blocked and not quick.selected
+            if result and not result["failed"]:
+                required = {(obj["kind"], obj["id"]) for obj in package.objects
+                            if obj["number"] in quick.selected and obj["kind"] != "page_settings"}
+                imported = {(item["kind"], item["id"]) for item in result["completed"]
+                            if item.get("status") != "skipped"}
+                complete = required <= imported
+            if complete:
+                atomic_write_json(root / "installed-resource.json",
+                                  {"version": resource.exported.strftime(RESOURCE_VERSION_FORMAT)})
     # 重启的空闲检查要求共享活动已结束。
     if dialog.restart_requested:
         window.coordinator.request_reload()
+    if resource is not None:
+        return complete

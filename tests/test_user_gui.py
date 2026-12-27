@@ -215,7 +215,9 @@ def test_shared_windows_and_independent_idle_close(windows):
     assert owner.open_window(True) is developer
     assert user.pages.widget(0).objectName() == 'dashboard'
     pages = {developer.pages.widget(i).objectName() for i in range(developer.pages.count())}
-    assert {'developer-capture', 'developer-recognition', 'developer-settings', 'developer-workbench'} <= pages
+    assert pages == {"developer-settings", "runtime-settings", "developer-workbench"}
+    assert [user.debug_stack.widget(i).objectName() for i in range(3)] == [
+        "developer-capture", "developer-recognition", "developer-remote-mcp"]
     assert developer.close()
     assert owner.developer is None and owner.user is user
     assert owner.open_window(True) is not developer
@@ -345,13 +347,13 @@ def test_current_framework_and_unseen_resource_are_independent(windows):
     status = ReleaseStatus("News", None, None, github_version=(6, 0, 0), resource=resource, resources_checked=True)
     user.show_framework_releases(status)
     assert user.framework_status.text() == tr("The framework is up to date.")
-    assert not user.update_button.isEnabled()
+    assert user.update_button.isEnabled()
     assert user.framework_update_badge.isHidden()
     assert not user.resource_update_badge.isHidden()
     assert user.resource_button.isEnabled() and user.resource_button.text() == tr("Download and preview")
     record_viewed_resource(user.service.data_root, resource)
     user.show_framework_releases(status)
-    assert user.resource_button.isHidden() and user.resource_update_badge.isHidden()
+    assert user.resource_button.isHidden() and not user.resource_update_badge.isHidden()
     assert user.resource_preview_again.text() == tr("Preview again")
     assert not user.resource_preview_again.isHidden()
 
@@ -375,10 +377,21 @@ def test_mirror_only_resource_reflects_cdk_without_another_check(windows):
     assert user.resource_button.isEnabled()
 
 
-def test_developer_tools_are_last_in_user_settings(windows):
-    _, _, user, _ = windows
-    layout = user.general_settings.widget().layout()
-    assert layout.itemAt(layout.count() - 2).widget().objectName() == "developer-tools"
+def test_debug_and_tool_windows(windows):
+    app, owner, user, developer = windows
+    user.switchTo(user.debug_page)
+    user.debug_tabs.widget("developer-recognition").click()
+    assert user.debug_stack.currentWidget() is user.recognition_page
+    user.debug_tabs.widget("developer-remote-mcp").click()
+    assert user.debug_stack.currentWidget() is user.remote_mcp_page
+    user.switchTo(user.general_settings)
+    user.logs_button.click()
+    assert user.log_dialog.isVisible() and user.pages.currentWidget() is user.general_settings
+    user.log_dialog.close()
+    user.navigationInterface.widget("disclaimer").clicked.emit(True)
+    assert user.disclaimer_dialog.isVisible()
+    user.agent_status.click()
+    assert owner.developer is developer and developer.isVisible()
 
 
 def test_legacy_avatar_and_external_navigation(windows, monkeypatch):
@@ -394,10 +407,9 @@ def test_legacy_avatar_and_external_navigation(windows, monkeypatch):
     avatar = user.navigationInterface.widget("author-avatar")
     assert isinstance(avatar, NavigationAvatarWidget) and avatar.name == "陆爻齐-LuYaoQi"
     assert "github-repository" not in user.navigationInterface.panel.items
-    header = user.findChild(QWidget, 'version-updates').layout().itemAt(0).layout()
-    buttons = [header.itemAt(i).widget() for i in range(header.count())]
-    shortcuts = [widget for widget in buttons if isinstance(widget, QToolButton)]
-    assert user.mirror_settings_button in buttons
+    card = user.findChild(QWidget, 'version-updates')
+    shortcuts = [card.findChild(QToolButton, key) for key in ("quark-drive", "github-repository")]
+    assert card.isAncestorOf(user.mirror_settings_button)
     assert [widget.objectName() for widget in shortcuts] == ['quark-drive', 'github-repository']
     assert shortcuts[0].toolTip() == tr('Quark Drive')
     shortcuts[0].click()
@@ -481,6 +493,7 @@ def test_default_resources_prompt_only_imports_on_confirmation(windows, tmp_path
     path = tmp_path / "default-resources.zip"
     path.touch()
     calls = []
+    monkeypatch.setattr(default_resources, "bundled_names", lambda *_: ["主题包配置"])
     monkeypatch.setattr(default_resources, "bundled_default_resources", lambda: path)
     monkeypatch.setattr(default_resources, "is_empty_for_default_resources", lambda _: True)
     monkeypatch.setattr(default_resources, "import_default_resources", lambda manager, path: calls.append(path))
@@ -533,7 +546,7 @@ def test_application_and_both_windows_use_shipped_icon(tmp_path, monkeypatch, fr
 def test_fluent_navigation_keeps_fixed_routes_and_always_visible_task_scrollbar(windows):
     from PySide6.QtCore import Qt
     _, _, user, developer = windows
-    assert [user.pages.widget(i).objectName() for i in range(4)] == ["dashboard", "run-logs", "data-maintenance", "general-settings"]
+    assert [user.pages.widget(i).objectName() for i in range(3)] == ["dashboard", "developer-debug", "general-settings"]
     user.switchTo(user.general_settings)
     assert user.pages.currentWidget() is user.general_settings
     assert not user.pages.isAnimationEnabled()
@@ -550,14 +563,15 @@ def test_empty_navigation_groups_expand_and_compact_without_extra_pages(windows)
     app, _, user, developer = windows
     panel = user.navigationInterface.panel
     widgets = [panel.topLayout.itemAt(i).widget() for i in range(panel.topLayout.count())][2:]
-    assert len(widgets) == 7
-    general, dashboard, logs, maintenance, settings, separator, workflow = widgets
+    assert len(widgets) == 6
+    general, dashboard, debug, settings, separator, workflow = widgets
     assert isinstance(general, NavigationItemHeader) and general.text() == "通用"
     assert isinstance(workflow, NavigationItemHeader) and workflow.text() == "业务设置"
     assert isinstance(separator, NavigationSeparator)
     assert dashboard._icon == FluentIcon.HOME and settings._icon == FluentIcon.SETTING
-    assert maintenance._icon == FluentIcon.DELETE
-    assert user.pages.count() == 4 and not user.business_pages
+    assert debug._icon == FluentIcon.CODE
+    assert panel.displayMode == NavigationDisplayMode.EXPAND
+    assert user.pages.count() == 3 and not user.business_pages
     assert not developer.navigationInterface.findChildren(NavigationItemHeader)
     assert panel.expandWidth == 220
     user.navigationInterface.expand(useAni=False)
@@ -598,7 +612,7 @@ def test_data_maintenance_date_selection_and_confirmation(windows, monkeypatch):
         return log_sizes(rows, **options)
 
     monkeypatch.setattr(page.data, 'log_sizes', delayed_sizes)
-    user.switchTo(page)
+    user.cleanup_button.click()
 
     def wait_until(test):
         deadline = time.monotonic() + 3
@@ -611,8 +625,9 @@ def test_data_maintenance_date_selection_and_confirmation(windows, monkeypatch):
     assert page.table.item(0, 5).text() == '—'
     page.open_details(0, 6)
     wait_until(lambda: user.log_page.selected_key == 7)
-    assert user.pages.currentWidget() is user.log_page
-    user.switchTo(page)
+    assert user.log_dialog.isVisible()
+    user.log_dialog.close()
+    user.cleanup_button.click()
     wait_until(lambda: page.table.rowCount() == 1)
     day = QDate(datetime.fromisoformat('2026-11-11T12:00:00+00:00').astimezone().date())
     page.start.setDate(day.addDays(1))
@@ -690,7 +705,7 @@ def test_data_maintenance_cache_shortcuts_and_scroll(windows, monkeypatch):
 
     monkeypatch.setattr(page.data, 'inventory', inventory)
     monkeypatch.setattr(page.data, 'log_sizes', lambda rows, **_: {row['key']: 10 for row in rows})
-    user.switchTo(page)
+    user.cleanup_button.click()
     assert page.loading_card.isVisible()
     assert '正在加载运行日志' in page.loading_title.text() and page.end.date == QDate.currentDate()
     assert not page.start.date.isValid()
@@ -759,7 +774,7 @@ def test_user_run_blocks_developer_activity_but_allows_settings_and_idle_close(w
         assert entered.wait(2)
         app.processEvents()
         assert user.trial_dialog is not None
-        assert not developer.capture_page.capture_button.isEnabled()
+        assert not user.capture_page.capture_button.isEnabled()
         assert developer.settings_page.url.isEnabled()
         developer.settings_page.url.setText('http://saved-for-next-round/v1')
         with pytest.raises(StartError):
@@ -865,7 +880,7 @@ try:
 finally:
     instance.close()
 '''
-    env = {**os.environ, 'QT_QPA_PLATFORM': 'cocoa' if sys.platform == 'darwin' else 'offscreen'}
+    env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'QT_QPA_PLATFORM': 'cocoa' if sys.platform == 'darwin' else 'offscreen'}
     process = subprocess.Popen([sys.executable, '-c', script, str(ready), str(received)], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
@@ -1041,7 +1056,62 @@ def test_trace_updates_do_not_reload_settings_or_versions(windows, monkeypatch):
     from lalc.agent_settings import save_selection
     save_selection(user.service.data_root, 'user', 'llama.cpp', enabled=True)
     user.refresh_manifest_card()
-    assert user.user_enabled.isChecked() and not user._agent_ready
+    assert user.coordinator.developer.user_enabled.isChecked() and not user._agent_ready
     save_selection(user.service.data_root, 'user', 'llama.cpp', enabled=False)
     owner.refresh_agent()
     assert user._agent_ready and user.start_button.isEnabled()
+
+def test_release_notices_and_combined_install(windows, monkeypatch, tmp_path):
+    """相同公告只弹一次，资源可独立更新，联合更新只交接一次重启。"""
+    from datetime import datetime, timezone
+    from dataclasses import replace
+    from lalc import framework_update as update, sharing_gui
+    from lalc.runtime import atomic_write_json
+
+    _, owner, user, _ = windows
+    user.framework_build = {"version": "6.0.0"}
+    user.can_install_update = True
+    news = update.ReleaseStatus("News", None, None, github_version=(6, 0, 0))
+    user.show_framework_releases(news)
+    assert user.updates_dialog.isVisible()
+    assert user.news_item.isHidden()
+    user.updates_dialog.close()
+    user.show_framework_releases(news)
+    assert not user.updates_dialog.isVisible()
+    stamp = datetime(2026, 11, 23, 14, 30, tzinfo=timezone.utc)
+    resource = update.ResourceRelease("default-resources-20261123T143000Z.zip", "https://example.test/r",
+                                      "a" * 64, 42, stamp, stamp)
+    status = replace(news, resource=resource, resources_checked=True)
+    user.show_framework_releases(status)
+    assert user.updates_dialog.isVisible() and not user.news_item.isHidden()
+    assert user.auto_approve.isChecked() and user.update_button.isEnabled()
+    seen = []
+
+    def install(window, **kwargs):
+        seen.append((kwargs["automatic"], kwargs["defer_restart"], kwargs["preview"]))
+        if kwargs["defer_restart"]:
+            atomic_write_json(window.service.data_root / "installed-resource.json", {"version": "20261123T143000Z"})
+            return True
+        return False
+
+    monkeypatch.setattr(sharing_gui, "open_sharing", install)
+    user.resource_button.click()
+    user.auto_approve.click()
+    user.update_button.click()
+    assert seen == [(False, False, True), (False, False, True)]
+    user.auto_approve.click()
+    user.updates_dialog.close()
+    user.show_framework_releases(status)
+    assert not user.updates_dialog.isVisible()
+    pkg = update.Package((6, 0, 1), "https://example.test/fw", "b" * 64)
+    user.show_framework_releases(replace(status, github=pkg, github_version=pkg.version))
+    assert user.updates_dialog.isVisible()
+    workspace = tmp_path / "prepared"
+    monkeypatch.setattr(update, "prepare_update", lambda *args: seen.append("framework") or workspace)
+    monkeypatch.setattr(user, "launch", lambda operation, done: done(operation()))
+    monkeypatch.setattr(owner, "request_reload", lambda restart: seen.append("reload"))
+    user.update_button.click()
+    assert seen[2:] == ["framework", (True, True, False)]
+    assert user.resource_update_badge.isHidden() and user.update_workspace == workspace
+    user.update_button.click()
+    assert seen[-1] == "reload" and seen.count("reload") == 1

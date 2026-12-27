@@ -336,13 +336,21 @@ def configured_pi(args, root: Path, key: str, system_prompt: str, *, require_ima
     if len(matching) != 1:
         raise AgentDiagnosticError("Select exactly one model with --model：模型不存在或 ID 不唯一。", "model_status")
     model = matching[0]
-    status = model.get("status", {}).get("value")
+    status = model.get("status")
+    if isinstance(status, dict):
+        status = status.get("value")
     if status is not None and status != "loaded":
         logging.getLogger(__name__).info("模型状态 %s，继续请求，由服务端决定加载策略。", status)
     provider = getattr(args, "provider", None) or "llama.cpp"
     if provider == "deepseek" and args.model != "deepseek-flash":
         raise AgentDiagnosticError("DeepSeek 当前仅支持 deepseek-flash", "settings")
-    if require_image and provider != "deepseek" and "image" not in model.get("architecture", {}).get("input_modalities", []):
+    # 标准 /models 可只返回 id。显式声明仅支持文本时仍拒绝需要截图的请求。
+    architecture = model.get("architecture")
+    modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+    if modalities is None:
+        modalities = model.get("input_modalities")
+    if (require_image and provider != "deepseek" and (provider == "llama.cpp" or modalities is not None)
+            and "image" not in (modalities or [])):
         raise AgentDiagnosticError("Selected service model does not declare image input support", "model_preflight")
     context_window = 1000000 if provider == "deepseek" else int(model.get("context_length") or model.get("max_context_length") or 65536)
     with WorkDirectory(prefix="lalc-pi-") as temporary:

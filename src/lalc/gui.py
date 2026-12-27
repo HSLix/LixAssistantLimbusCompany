@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -19,14 +20,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QBoxLayout, QDialogButtonBox,
     QHBoxLayout,
-    QVBoxLayout,
+    QVBoxLayout, QStackedWidget,
     QWidget,
     QMessageBox, QScrollArea, QFileDialog,
     QGraphicsOpacityEffect, QListWidgetItem, QSizePolicy, QFrame, QProgressBar, QTextBrowser, QLabel as NativeLabel,
 )
 
 from qfluentwidgets import (
-    FluentWindow, FluentIcon, InfoBarIcon,
+    FluentWindow, FluentIcon, InfoBarIcon, SegmentedWidget,
     CardWidget, CaptionLabel, HorizontalSeparator, SubtitleLabel, TitleLabel, PrimaryPushButton, ListWidget, FlowLayout, SearchLineEdit,
     NavigationAvatarWidget, NavigationItemPosition,
     TransparentToolButton, ToolButton, HyperlinkButton, IconWidget, MessageBox, MessageBoxBase, StrongBodyLabel,
@@ -295,9 +296,8 @@ class MainWindow(FluentWindow):
         self._fatal_reported = False
         self.trial_dialog = None
         from .developer import DeveloperHost
-        from .developer_gui import CapturePage, SettingsPage, RepairPage
-        from .template_match_gui import RecognitionPage
-        from .remote_mcp_gui import RemoteMcpPage
+        from .developer_gui import SettingsPage, RepairPage
+        from .run_editor import label
         self.host = host or DeveloperHost(service, default_candidate_root(service.data_root))
         self.jobs = []
         self.owns_run = False
@@ -306,18 +306,35 @@ class MainWindow(FluentWindow):
         self.close_timer.setInterval(100)
         self.close_timer.timeout.connect(self._finish_close)
         self.setWindowIcon(QApplication.windowIcon())
-        self.setWindowTitle(tr('LALC — Developer'))
+        self.setWindowTitle(label("LALC — Agent（实验）", "LALC — Agent (experimental)"))
         self.resize(1150, 900)
         self.navigationInterface.setExpandWidth(220)
         root = QWidget()
         layout = QVBoxLayout(root)
         self.pages = self.stackedWidget
         self.pages.setAnimationEnabled(False)
-        self.capture_page = CapturePage(self)
-        self.recognition_page = RecognitionPage(self)
+        self.runtime_view = QScrollArea()
+        self.runtime_view.setWidgetResizable(True)
+        from .agent_settings import settings_document
+        self.agent_controls = CardWidget()
+        agent_layout = QVBoxLayout(self.agent_controls)
+        agent_layout.setContentsMargins(16, 16, 16, 16)
+        heading = QHBoxLayout()
+        heading.addWidget(SubtitleLabel(tr('User Agent')), 1)
+        self.user_enabled = QCheckBox(tr('Enable User Agent'))
+        self.user_enabled.setChecked(settings_document(service.data_root)["user_enabled"])
+        self.user_enabled.toggled.connect(lambda _: self._interact(self.save_user_enabled))
+        heading.addWidget(self.user_enabled)
+        agent_layout.addLayout(heading)
+        self.agent_summary = QLabel()
+        agent_layout.addWidget(self.agent_summary)
+        self.runtime_settings = SettingsPage(self, side="user")
+        agent_layout.addWidget(self.runtime_settings)
+        agent_layout.addStretch()
+        self.runtime_view.setWidget(self.agent_controls)
+        self.runtime_settings.setVisible(self.user_enabled.isChecked())
         self.settings_page = SettingsPage(self)
         self.repair_page = RepairPage(self)
-        self.remote_mcp_page = RemoteMcpPage(self)
         self.settings_view = QScrollArea()
         self.settings_view.setWidgetResizable(True)
         self.settings_view.setWidget(self.settings_page)
@@ -327,17 +344,43 @@ class MainWindow(FluentWindow):
         self.operation_event.connect(self.repair_page.show_event)
         self.feedback_requested.connect(self.repair_page.show_feedback)
         self.page_preview_requested.connect(self.repair_page.show_page_preview)
-        for page, identity, name, icon in (
-            (self.capture_page, "developer-capture", tr('Capture'), FluentIcon.CAMERA),
-            (self.recognition_page, "developer-recognition", tr('Recognition Lab'), FluentIcon.SEARCH),
-            (self.settings_view, "developer-settings", tr('Agent Settings'), FluentIcon.SETTING),
-            (self.repair_page, "developer-workbench", tr('Agent Workbench'), FluentIcon.CHAT),
-            (self.remote_mcp_page, "developer-remote-mcp", tr('Remote MCP'), FluentIcon.LINK),
-        ):
-            page.setObjectName(identity)
-            item = self.addSubInterface(page, icon, name)
-            if page is self.remote_mcp_page:
-                self.remote_mcp_nav = item
+        self.settings_view.setObjectName("developer-settings")
+        self.runtime_view.setObjectName("runtime-settings")
+        self.repair_page.setObjectName("developer-workbench")
+        # 单独嵌入开发窗口时没有用户主窗口，调试工具仍由当前窗口托管。
+        if coordinator is None:
+            for page, icon, name in self.debug_tools():
+                item = self.addSubInterface(page, icon, name)
+                if page is self.remote_mcp_page:
+                    self.remote_mcp_nav = item
+            self.init_mcp_indicator()
+        self.addSubInterface(self.repair_page, FluentIcon.CHAT, tr("Agent Workbench"))
+        self.addSubInterface(self.runtime_view, FluentIcon.PLAY, label("运行时修复", "Runtime repair"))
+        self.addSubInterface(self.settings_view, FluentIcon.SETTING, label("开发与对话设置", "Development settings"))
+        self.navigationInterface.expand(useAni=False)
+        self.pages.currentChanged.connect(self._refresh_workbench_on_entry)
+        self.widgetLayout.removeWidget(self.stackedWidget)
+        layout.addWidget(self.stackedWidget, 1)
+        self.notifications = NotificationList(self)
+        self.widgetLayout.addWidget(root)
+        self.render_state(service.status)
+
+    def debug_tools(self):
+        """调试工具由主窗口托管，远程控制与 Agent 会话的生命周期独立。"""
+        from .developer_gui import CapturePage
+        from .template_match_gui import RecognitionPage
+        from .remote_mcp_gui import RemoteMcpPage
+        self.capture_page = CapturePage(self)
+        self.recognition_page = RecognitionPage(self)
+        self.remote_mcp_page = RemoteMcpPage(self)
+        self.capture_page.setObjectName("developer-capture")
+        self.recognition_page.setObjectName("developer-recognition")
+        self.remote_mcp_page.setObjectName("developer-remote-mcp")
+        return ((self.capture_page, FluentIcon.CAMERA, tr("Capture")),
+                (self.recognition_page, FluentIcon.SEARCH, tr("Recognition Lab")),
+                (self.remote_mcp_page, FluentIcon.LINK, tr("Remote MCP")))
+
+    def init_mcp_indicator(self):
         self.remote_mcp_dot = NativeLabel(self.remote_mcp_nav)
         self.remote_mcp_dot.setFixedSize(8, 8)
         self.remote_mcp_dot.move(29, 5)
@@ -346,12 +389,14 @@ class MainWindow(FluentWindow):
         self.navigationInterface.displayModeChanged.connect(
             lambda _: QTimer.singleShot(0, self, lambda: self.render_mcp_navigation(
                 self.remote_mcp_page.remote.snapshot())))
-        self.pages.currentChanged.connect(self._refresh_workbench_on_entry)
-        self.widgetLayout.removeWidget(self.stackedWidget)
-        layout.addWidget(self.stackedWidget, 1)
-        self.notifications = NotificationList(self)
-        self.widgetLayout.addWidget(root)
-        self.render_state(service.status)
+
+    def save_user_enabled(self):
+        from .agent_settings import settings_document, save_selection
+        provider = settings_document(self.service.data_root)["user_provider"]
+        save_selection(self.service.data_root, "user", provider, enabled=self.user_enabled.isChecked())
+        self.runtime_settings.setVisible(self.user_enabled.isChecked())
+        if self.coordinator:
+            self.coordinator.refresh_agent()
 
     def _refresh_workbench_on_entry(self, _):
         """重新进入工作台时发现其他入口新增的 Session。"""
@@ -388,7 +433,7 @@ class MainWindow(FluentWindow):
         job.start()
 
     def cancel_operation(self):
-        if (remote := getattr(self.service, "_remote_mcp", None)) is not None:
+        if hasattr(self, "remote_mcp_page") and (remote := getattr(self.service, "_remote_mcp", None)) is not None:
             remote.cancel_active()
         for job in self.jobs:
             job.cancel()
@@ -396,7 +441,7 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         """退出等待取消、输入释放、日志和子进程清理，期间保持事件循环。"""
-        remote = getattr(self.service, "_remote_mcp", None)
+        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "remote_mcp_page") else None
         owns_run = self.owns_run or bool(remote and remote.owner)
         active = bool(self.jobs) or (owns_run and self.service.status["phase"] == "running") or bool(remote and remote.active)
         if active:
@@ -414,17 +459,21 @@ class MainWindow(FluentWindow):
                 self.close_timer.start()
             return
         self.close_timer.stop()
-        if hasattr(self, "settings_page") and self.settings_page.isEnabled():
-            self._interact(self.settings_page.submit)
-            if self.settings_page.dirty:
-                event.ignore()
-                return
+        for page in self.agent_forms():
+            if page.key is not None or page.dirty:
+                self._interact(page.submit)
+                if page.key is not None or page.dirty:
+                    event.ignore()
+                    return
         event.accept()
         if self.coordinator is not None:
             self.coordinator.closed(self)
 
+    def agent_forms(self):
+        return (self.settings_page, self.runtime_settings) if hasattr(self, "runtime_settings") else ()
+
     def _finish_close(self):
-        remote = getattr(self.service, "_remote_mcp", None)
+        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "remote_mcp_page") else None
         owns_run = self.owns_run or bool(remote and remote.owner)
         if not self.jobs and not (remote and remote.active) and (not owns_run or self.service._thread is None or not self.service._thread.is_alive()):
             self.close()
@@ -446,14 +495,16 @@ class MainWindow(FluentWindow):
             from .agent_diagnostics import error_details, details_text
             from .agent_repair import RepairLog
             settings_page = getattr(self, "settings_page", None)
-            keys = {*secrets, *self.host.secrets.values(), settings_page.pending_key() if settings_page else None} - {None, ""}
+            if hasattr(self, "runtime_view") and self.pages.currentWidget() is self.runtime_view:
+                settings_page = self.runtime_settings
+            keys = {*secrets, *self.host.secrets.values(), *(form.pending_key() for form in self.agent_forms())} - {None, ""}
             workbench = getattr(self, "repair_page", None)
             conversation = workbench.host.conversation if workbench and workbench.session else self.host.conversation
             if conversation:
                 keys.update(conversation.log.keys)
             page = self.pages.currentWidget() if hasattr(self, "pages") else None
-            if page is getattr(self, "settings_view", None) or page is getattr(self, "general_settings", None):
-                page = self.settings_page
+            if settings_page and page in (self.settings_view, self.runtime_view):
+                page = settings_page
             panel = getattr(page, "diagnostics", None)
             log = conversation.log if page is not None and page is getattr(self, "repair_page", None) and conversation else None
             if (panel or page is settings_page) and log is None:
@@ -489,7 +540,7 @@ class MainWindow(FluentWindow):
     def render_state(self, state: dict) -> None:
         trial = bool((state.get("entry") or {}).get("developer_trial"))
         remote_trial = bool((state.get("entry") or {}).get("remote_operation_id"))
-        if remote_trial and state["phase"] == "running":
+        if remote_trial and hasattr(self, "remote_mcp_page") and state["phase"] == "running":
             self.owns_run = True
         if (trial or self.owns_run) and not remote_trial and state["phase"] == "running":
             self.owns_run = True
@@ -512,18 +563,28 @@ class MainWindow(FluentWindow):
                 self.fatal_error(result_diagnostics(result))
         busy = state["phase"] == "running" or bool(state.get("activity")) or bool(self.jobs) or self.closing
         controlled = bool(state.get("remote_control"))
+        self.settings_page.render(busy or controlled)
+        self.repair_page.render(busy or controlled)
+        self.runtime_settings.render(busy or controlled)
+        self.user_enabled.setEnabled(not controlled)
+        self.render_debug(state)
+
+    def render_debug(self, state):
+        if not hasattr(self, "remote_mcp_page"):
+            return
+        busy = (state["phase"] == "running" or bool(state.get("activity")) or bool(self.jobs)
+                or self.closing or hasattr(self, "editor") and self.editor.child_busy)
+        controlled = bool(state.get("remote_control"))
         self.capture_page.render(busy)
         self.capture_page.resize_button.setEnabled(not busy and not controlled)
         self.recognition_page.render(bool(self.jobs) or self.closing if controlled else busy)
         if controlled:
             self.recognition_page.capture_button.setEnabled(not busy)
-        self.settings_page.render(busy or controlled)
-        self.repair_page.render(busy or controlled)
         self.render_mcp_navigation(self.remote_mcp_page.refresh_state(state))
 
     def render_mcp_navigation(self, snapshot):
         """用当前授权服务状态更新开发者侧栏提示。"""
-        name = tr('Remote MCP')
+        name = getattr(self, "debug_title", tr('Remote MCP'))
         active = snapshot['enabled'] and snapshot['authorized'] and not snapshot['revoking']
         self.remote_mcp_nav.setText(f'{name} · {tr("MCP is on")}' if active else name)
         self.remote_mcp_dot.setVisible(active and self.remote_mcp_nav.isCompacted)
@@ -679,7 +740,7 @@ class UserWindow(MainWindow):
         self.task_scroll.setStyleSheet("QScrollArea {border: none; background: transparent;} QWidget#task-list {background: transparent;}")
         left.addWidget(self.task_scroll, 1)
         self.agent_status = QPushButton()
-        self.agent_status.clicked.connect(self.show_agent_settings)
+        self.agent_status.clicked.connect(lambda: self._interact(self.open_developer))
         self.start_hint = QLabel()
         self.start_hint.setWordWrap(True)
         left.addWidget(self.start_hint)
@@ -687,7 +748,10 @@ class UserWindow(MainWindow):
         self.start_button.clicked.connect(lambda: self._interact(self.start_plan))
         left.addWidget(self.start_button)
         self.notifications = NotificationList(self)
-        information = QVBoxLayout()
+        from .run_editor import RunEditor, label as run_label
+        self.updates_title = run_label("公告与更新", "News and updates")
+        update_content = QWidget()
+        information = QHBoxLayout(update_content)
         information.setSpacing(12)
         from .framework_update import installed_build, installed_variant, REQUIRED_FILES
         self.framework_build = installed_build()
@@ -703,9 +767,11 @@ class UserWindow(MainWindow):
         self.framework_download_progress.connect(self.show_framework_download_progress)
         self.announcement = ReleaseAnnouncement()
         self.announcement.setOpenLinks(False)
+        self.announcement.setFrameShape(QFrame.Shape.NoFrame)
+        self.announcement.setStyleSheet("QTextBrowser {background: transparent; border: none;}")
         self.announcement.anchorClicked.connect(lambda url: QDesktopServices.openUrl(url) if url.scheme() == 'https' else None)
         self.announcement.setPlaceholderText(tr('No release announcement available.'))
-        self.announcement.setMaximumHeight(240)
+        self.announcement.setMinimumWidth(300)
         view_release = QPushButton(tr('View latest GitHub Release'))
         view_release.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(LATEST_RELEASE_URL)))
         disclaimer = QLabel(
@@ -728,11 +794,11 @@ class UserWindow(MainWindow):
         self.update_button = PrimaryPushButton(tr('Update'))
         self.update_button.setEnabled(False)
         self.update_button.hide()
-        self.update_button.clicked.connect(lambda: self._interact(self.update_framework))
+        self.update_button.clicked.connect(lambda: self._interact(self.apply_updates))
         self.resource_status = QLabel()
         self.resource_status.setTextFormat(Qt.TextFormat.PlainText)
         self.resource_status.setWordWrap(True)
-        self.resource_button = PrimaryPushButton(tr('Download and preview'))
+        self.resource_button = QPushButton(tr('Download and preview'))
         self.resource_preview_again = QPushButton(tr('Preview again'))
         for button in (self.resource_button, self.resource_preview_again):
             button.clicked.connect(lambda: self._interact(self.open_resource_update))
@@ -744,9 +810,8 @@ class UserWindow(MainWindow):
         updates.setObjectName('version-updates')
         update_layout = QVBoxLayout(updates)
         update_layout.setContentsMargins(20, 20, 20, 20)
-        header = QHBoxLayout()
-        header.addWidget(SubtitleLabel(tr('Version & Update')))
-        header.addStretch()
+        self.update_heading = SubtitleLabel(self.updates_title)
+        update_layout.addWidget(self.update_heading)
         self.mirror_icon = QIcon(str(Path(__file__).with_name('mirror_chyan.png')))
         self.mirror_settings_button = QPushButton(self.mirror_icon, tr('Set up MirrorChyan'))
         self.mirror_settings_button.setObjectName('mirror-cdk-shortcut')
@@ -761,19 +826,20 @@ class UserWindow(MainWindow):
         github.setToolTip(tr('GitHub repository'))
         github.setAccessibleName(github.toolTip())
         github.clicked.connect(self.open_repository)
-        header.addWidget(self.mirror_settings_button)
-        for button in (quark, github):
-            button.setFixedSize(34, 34)
-            button.setIconSize(QSize(18, 18))
-            header.addWidget(button)
-        header.addWidget(self.check_update_button)
-        update_layout.addLayout(header)
+        self.auto_approve = QCheckBox(run_label("自动审批冲突项", "Automatically approve conflicts"))
+        self.auto_approve.setChecked(True)
+        self.approval_hint = CaptionLabel(run_label("允许替换冲突素材和技能、安装或替换扩展页面。保留本地配置。",
+            "Replace conflicting assets and skills, install or replace extension pages. Keep local settings."))
+        self.approval_hint.setWordWrap(True)
+        self.auto_approve.toggled.connect(self.approval_hint.setVisible)
+        self.auto_approve.setToolTip(run_label("取消勾选后，先查看资源包再自行选择导入项。",
+                                              "Clear to review and select resources before importing."))
         self.framework_update_badge = QLabel(tr('Update available'))
         self.resource_update_badge = QLabel(tr('Update available'))
         for icon, title, labels, buttons, badge in (
             (FluentIcon.APPLICATION, tr('Framework'),
              (self.framework_version, framework_build_type, self.framework_status, self.framework_progress),
-             (self.update_button,), self.framework_update_badge),
+             (), self.framework_update_badge),
             (FluentIcon.FOLDER, tr('Official resource package'), (self.resource_status,),
              (self.resource_button, self.resource_preview_again), self.resource_update_badge),
         ):
@@ -799,27 +865,59 @@ class UserWindow(MainWindow):
                 details.addWidget(label)
             row.addLayout(details, 1)
             for button in buttons:
-                row.addWidget(button, alignment=Qt.AlignmentFlag.AlignVCenter)
+                details.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             update_layout.addLayout(row)
         self.framework_update_badge.hide()
+        self.framework_target = self.newest = None
+        self.resource_pending = False
         self.render_resource_update()
-        information.addWidget(updates)
-        for title, widgets in ((tr('Announcements'), (self.announcement, view_release)), (tr('Disclaimer'), (disclaimer,))):
-            card = CardWidget()
-            content = QVBoxLayout(card)
-            content.setContentsMargins(20, 20, 20, 20)
-            content.addWidget(SubtitleLabel(title))
-            for widget in widgets:
-                content.addWidget(widget)
-            information.addWidget(card)
-        from .run_editor import RunEditor, label as run_label
+        update_layout.addWidget(self.auto_approve)
+        update_layout.addWidget(self.approval_hint)
+        update_layout.addStretch()
+        actions = QHBoxLayout()
+        actions.addWidget(self.update_button, 1)
+        actions.addWidget(self.check_update_button)
+        update_layout.addLayout(actions)
+        update_layout.addWidget(HorizontalSeparator())
+        auto = QHBoxLayout()
+        auto.addWidget(StrongBodyLabel(run_label("一键更新", "Automatic")))
+        auto.addWidget(self.mirror_settings_button)
+        auto.addWidget(github)
+        github.setToolTip("GitHub")
+        update_layout.addLayout(auto)
+        sources = CaptionLabel(run_label("优先使用已配置的 MirrorChyan，否则使用 GitHub。",
+                                         "Prefer configured MirrorChyan, falling back to GitHub."))
+        sources.setWordWrap(True)
+        update_layout.addWidget(sources)
+        manual = QHBoxLayout()
+        manual.addWidget(StrongBodyLabel(run_label("手动更新", "Manual")))
+        manual.addWidget(quark)
+        manual.addWidget(QLabel(tr("Quark Drive")))
+        manual.addStretch()
+        update_layout.addLayout(manual)
+        notes = CardWidget()
+        note_layout = QVBoxLayout(notes)
+        note_layout.setContentsMargins(20, 20, 20, 20)
+        note_layout.addWidget(SubtitleLabel(tr('Announcements')))
+        note_layout.addWidget(self.announcement, 1)
+        note_layout.addWidget(view_release)
+        information.addWidget(updates, 1)
+        information.addWidget(notes, 1)
+        self.updates_dialog = self.tool_dialog(self.updates_title, update_content, 950, 690, scroll=True)
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setInterval(750)
+        self.notice_timer.timeout.connect(self.maybe_show_release)
+        self.auto_approve.hide()
+        self.approval_hint.hide()
+        disclaimer_title = run_label("软件声明", "Disclaimer")
+        self.disclaimer_dialog = self.tool_dialog(disclaimer_title, disclaimer, 510, 210)
         self.editor = RunEditor(self)
         dash.addWidget(self.editor, 1)
         self.navigationInterface.addItemHeader(tr('GENERAL'))
         self.addSubInterface(dashboard, FluentIcon.HOME, run_label("运行", "Run"))
         from .run_log_gui import RunLogPage
         self.log_page = RunLogPage(service.data_root, self, list_manifests=self.host.manager.list_manifests)
-        self.addSubInterface(self.log_page, FluentIcon.DOCUMENT, tr('Logs'))
+        self.log_dialog = self.tool_dialog(tr('Logs'), self.log_page, 1080, 760)
         settings = QWidget()
         settings.setObjectName("general-settings-content")
         options = QVBoxLayout(settings)
@@ -827,7 +925,27 @@ class UserWindow(MainWindow):
         options.setSpacing(16)
         options.addWidget(TitleLabel(tr('General Settings')))
         left.insertWidget(1, version)
-        options.addWidget(self.agent_status)
+        shortcuts = QHBoxLayout()
+        version_row = QHBoxLayout()
+        self.version_summary = QLabel()
+        self.version_summary.setWordWrap(True)
+        version_row.addWidget(self.version_summary, 1)
+        self.settings_update = QPushButton(FluentIcon.SYNC, tr("Check for updates"))
+        self.settings_update.clicked.connect(self.settings_update_clicked)
+        version_row.addWidget(self.settings_update)
+        self.news_button = QPushButton(run_label("查看公告", "View announcement"))
+        version_row.addWidget(self.news_button)
+        options.addLayout(version_row)
+        self.news_button.clicked.connect(self.open_updates)
+        self.logs_button = QPushButton(FluentIcon.DOCUMENT, tr('Logs'))
+        self.logs_button.clicked.connect(lambda: self.open_log())
+        self.cleanup_button = QPushButton(FluentIcon.DELETE, tr('Data & Cleanup').replace('&', '&&'))
+        self.cleanup_button.clicked.connect(lambda: self.present(self.cleanup_dialog))
+        self.agent_title = run_label("Agent（实验）", "Agent (experimental)")
+        self.agent_status.setText(self.agent_title)
+        for button in (self.logs_button, self.cleanup_button, self.agent_status):
+            shortcuts.addWidget(button, 1)
+        options.addLayout(shortcuts)
         from .home_version import VersionPolicy
         self.policy = VersionPolicy(self)
         self.inline_run = False
@@ -853,37 +971,6 @@ class UserWindow(MainWindow):
         undo.setWordWrap(True)
         network.addWidget(undo)
         options.addWidget(self.network_card)
-        options.addLayout(information)
-        from .developer_gui import SettingsPage
-        from .agent_settings import settings_document
-        self.agent_controls = CardWidget()
-        agent_layout = QVBoxLayout(self.agent_controls)
-        agent_layout.setContentsMargins(16, 16, 16, 16)
-        heading = QHBoxLayout()
-        heading.addWidget(SubtitleLabel(tr('User Agent')), 1)
-        self.user_enabled = QCheckBox(tr('Enable User Agent'))
-        self.user_enabled.setChecked(settings_document(service.data_root)["user_enabled"])
-        self.user_enabled.toggled.connect(lambda _: self._interact(self.save_user_enabled))
-        heading.addWidget(self.user_enabled)
-        agent_layout.addLayout(heading)
-        self.agent_summary = QLabel()
-        agent_layout.addWidget(self.agent_summary)
-        self.settings_page = SettingsPage(self, side="user")
-        agent_layout.addWidget(self.settings_page)
-        options.addWidget(self.agent_controls)
-        self.edit_owner_notice = QLabel()
-        options.addWidget(self.edit_owner_notice)
-        tools = CardWidget()
-        tools.setObjectName('developer-tools')
-        tools_layout = QVBoxLayout(tools)
-        tools_layout.setContentsMargins(16, 16, 16, 16)
-        tools_layout.addWidget(SubtitleLabel(tr('Developer Tools')))
-        purpose = QLabel(tr('Develop or repair workflows and start conversations with the built-in Agent.'))
-        purpose.setWordWrap(True)
-        tools_layout.addWidget(purpose)
-        developer = QPushButton(tr('Open Developer GUI'))
-        developer.clicked.connect(lambda: self._interact(self.open_developer))
-        tools_layout.addWidget(developer)
         sharing = CardWidget()
         sharing_layout = QVBoxLayout(sharing)
         sharing_layout.setContentsMargins(16, 16, 16, 16)
@@ -1014,7 +1101,29 @@ class UserWindow(MainWindow):
             entry.clicked.connect(lambda _, path=path: self.open_directory(path))
             application_layout.addWidget(entry)
         options.addWidget(application)
-        options.addWidget(tools)
+        self.debug_page = QScrollArea()
+        self.debug_page.setObjectName("developer-debug")
+        self.debug_page.setWidgetResizable(True)
+        self.debug_page.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        self.debug_page.setWidget(content)
+        content.setAutoFillBackground(False)
+        debug = QVBoxLayout(content)
+        debug.setContentsMargins(20, 20, 20, 20)
+        debug_title = run_label("开发调试", "Development and debugging")
+        debug.addWidget(TitleLabel(debug_title))
+        self.debug_title = debug_title
+        self.debug_tabs = SegmentedWidget(content)
+        self.debug_stack = QStackedWidget()
+        debug.addWidget(self.debug_tabs)
+        debug.addWidget(self.debug_stack, 1)
+        for page, icon, title in self.debug_tools():
+            self.debug_stack.addWidget(page)
+            self.debug_tabs.addItem(page.objectName(), title,
+                                    onClick=lambda *_, page=page: self.debug_stack.setCurrentWidget(page))
+        self.debug_tabs.setCurrentItem(self.capture_page.objectName())
+        self.remote_mcp_nav = self.addSubInterface(self.debug_page, FluentIcon.CODE, debug_title)
+        self.init_mcp_indicator()
         options.addStretch()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1024,7 +1133,7 @@ class UserWindow(MainWindow):
         self.general_settings = scroll
         from .data_maintenance_gui import DataMaintenancePage
         self.data_maintenance = DataMaintenancePage(self)
-        self.addSubInterface(self.data_maintenance, FluentIcon.DELETE, tr('Data & Cleanup'))
+        self.cleanup_dialog = self.tool_dialog(tr('Data & Cleanup'), self.data_maintenance, 1060, 740)
         self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
         self.navigationInterface.addSeparator()
         self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
@@ -1035,6 +1144,14 @@ class UserWindow(MainWindow):
                 continue
             name = run_label("镜牢通用设置", "Mirror settings") if page.page_id == "mirror.settings" else page.name
             self.addSubInterface(page.widget, page.icon or FluentIcon.APPLICATION, name)
+        for key, icon, title, action in (
+            ('release-news', FluentIcon.INFO, self.updates_title, self.open_updates),
+            ('disclaimer', FluentIcon.DOCUMENT, disclaimer_title, lambda: self.present(self.disclaimer_dialog)),
+        ):
+            self.navigationInterface.addItem(key, icon, title, onClick=action, selectable=False,
+                                             position=NavigationItemPosition.BOTTOM, tooltip=title)
+        self.news_item = self.navigationInterface.widget('release-news')
+        self.refresh_release_notice()
         self.navigationInterface.addItem('easter-egg', FluentIcon.CERTIFICATE, tr('Easter egg'),
                                          onClick=self.show_easter_egg, selectable=False,
                                          position=NavigationItemPosition.BOTTOM, tooltip=tr('Easter egg'))
@@ -1046,6 +1163,7 @@ class UserWindow(MainWindow):
         for error in self.page_errors:
             self.add_warning(error)
             self.notifications.notify(tr('External page failed to load'), self.clean_details(error))
+        self.navigationInterface.expand(useAni=False)
         self.manifest_timer = QTimer(self)
         self.manifest_timer.setInterval(2000)
         self.manifest_timer.timeout.connect(self.refresh_manifest_card)
@@ -1105,6 +1223,14 @@ class UserWindow(MainWindow):
             return
         title = tr('Import default resources')
         message = tr('No resources have been set up yet. Import the bundled Workflow, Assets, extension pages and Skills? Installed pages can run code when LALC is reloaded.')
+        from .default_resources import bundled_names, first_official_import
+        from .i18n import current_language
+        from .run_editor import label
+        if first_official_import(self.service.data_root):
+            names = sharing_task(self, lambda: bundled_names(self.service.data_root, path, current_language()),
+                                 title="Import sharing package")
+            if names:
+                message += label("\n\n首次导入将使用官方配置：", "\n\nInitial official settings: ") + " · ".join(names)
         if QMessageBox.question(self, title, message, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
@@ -1114,6 +1240,9 @@ class UserWindow(MainWindow):
         except InterruptedError:
             return
         self.refresh_manifest_card()
+        if self.release_status is not None:
+            self.render_resource_update()
+            self.render_update_actions()
         QMessageBox.information(self, title, tr('Default resources imported. Reload LALC to load the pages, then select the imported Workflow version.'))
 
     def show_mirror_cdk_state(self):
@@ -1130,6 +1259,7 @@ class UserWindow(MainWindow):
 
     def open_mirror_settings(self):
         """切换到通用设置并滚动到 CDK 一栏。"""
+        self.updates_dialog.close()
         self.switchTo(self.general_settings)
         QTimer.singleShot(0, lambda: self.general_settings.ensureWidgetVisible(self.mirror_cdk_row, 0, 12))
 
@@ -1159,6 +1289,10 @@ class UserWindow(MainWindow):
     def check_framework_releases(self):
         """版本查询与首页操作独立，窗口关闭后丢弃结果。"""
         from .framework_update import ReleaseStatus, check_releases
+        if self.checking_releases or self.update_workspace is not None or not self.check_update_button.isEnabled():
+            return
+        self.settings_update.setEnabled(False)
+        self.settings_update.setText(tr('Checking for updates…'))
         self.checking_releases = True
         self.coordinator.refresh_language_choice()
         self.check_update_button.setEnabled(False)
@@ -1192,6 +1326,7 @@ class UserWindow(MainWindow):
             self.coordinator.refresh_language_choice()
         self.release_status = result
         self.render_resource_update()
+        self.announcement.clear()
         if result.announcement is None:
             self.announcement.setPlaceholderText(tr('Could not load the GitHub release announcement.'))
         else:
@@ -1202,15 +1337,12 @@ class UserWindow(MainWindow):
         github = result.github_version or github_package
         mirror = result.mirror
         newest = max(filter(None, (github, mirror)), default=None)
+        self.newest = newest
         current = version_number(self.framework_build['version'])
         available = newest and (github_package == newest or mirror == newest and self.mirror_cdk_saved)
         self.framework_target = newest if available and current and newest > current else None
         self.framework_update_badge.setVisible(bool(newest and current and newest > current
                                                     and '-beta.' not in self.framework_build['version']))
-        self.update_button.setEnabled(bool(self.framework_target) and self.can_install_update)
-        self.update_button.setVisible(self.update_button.isEnabled())
-        self.update_button.setText(tr('Update to {0}').format('.'.join(map(str, self.framework_target)))
-                                   if self.framework_target else tr('Update'))
         if '-beta.' in self.framework_build['version']:
             self.framework_status.setText(tr('Download Beta builds manually from GitHub Releases.'))
         elif newest and current and newest > current:
@@ -1229,12 +1361,16 @@ class UserWindow(MainWindow):
         else:
             self.framework_status.setText(tr('Could not check for a framework update.'))
 
+        self.render_update_actions()
+        self.maybe_show_release()
+
     def render_resource_update(self):
         """独立显示正式资源包；已查看的附件不再提示有更新。"""
-        from .default_resources import viewed_resource_packages
+        from .default_resources import viewed_resource_packages, installed_resource_version
         from .resource_version import RESOURCE_VERSION_FORMAT
         result = self.release_status
         resource = result.resource if result is not None else None
+        self.resource_pending = False
         self.resource_button.hide()
         self.resource_preview_again.hide()
         self.resource_update_badge.hide()
@@ -1248,14 +1384,21 @@ class UserWindow(MainWindow):
             self.resource_status.setText(message)
             return
         date = (resource.exported or resource.uploaded).astimezone().strftime('%Y-%m-%d %H:%M:%S')
-        viewed = resource.exported.strftime(RESOURCE_VERSION_FORMAT) in viewed_resource_packages(self.service.data_root)
+        version = resource.exported.strftime(RESOURCE_VERSION_FORMAT)
+        viewed = version in viewed_resource_packages(self.service.data_root)
+        installed = installed_resource_version(self.service.data_root)
+        updated = bool(installed and installed >= version)
         self.resource_status.setText(tr('Latest resource package: {0}\nAlready viewed.').format(date) if viewed
                                      else tr('Latest resource package: {0}\nA new package is available to import.').format(date))
         self.resource_button.setVisible(not viewed)
         self.resource_preview_again.setVisible(viewed)
-        self.resource_update_badge.setVisible(not viewed)
+        if updated:
+            from .run_editor import label
+            self.resource_status.setText(label("已导入 · ", "Imported · ") + date)
+        self.resource_update_badge.setVisible(not updated)
         available = bool(resource.url and resource.sha256 or
                          result.resource_mirror == resource.exported and self.mirror_cdk_saved)
+        self.resource_pending = not updated and available
         self.resource_button.setEnabled(available)
         self.resource_preview_again.setEnabled(available)
         if not available:
@@ -1267,13 +1410,48 @@ class UserWindow(MainWindow):
                 message = tr('Latest resource package: {0}\nDownload temporarily unavailable.')
             self.resource_status.setText(message.format(date))
 
-    def open_resource_update(self):
-        """下载校验后走普通分享导入，关闭预览不写入任何资源。"""
+    def render_update_actions(self):
+        """根据可用渠道分别计算框架和资源包的动作。"""
+        from .run_editor import label
+        framework = bool(self.can_install_update and self.framework_target)
+        resource = self.resource_pending
+        self.auto_approve.setVisible(resource)
+        self.approval_hint.setVisible(resource and self.auto_approve.isChecked())
+        self.update_button.setVisible(resource or framework)
+        self.update_button.setEnabled(resource or framework)
+        if resource and framework:
+            title = label("一键更新全部", "Update both")
+        elif resource:
+            title = label("更新官方资源包", "Update resources")
+        elif framework:
+            title = tr("Update to {0}").format(".".join(map(str, self.framework_target)))
+        else:
+            title = tr("Update")
+        self.update_button.setText(title)
+        self.refresh_release_notice()
+
+    def open_resource_update(self, *, install=False, combined=False):
+        """单独预览不触发快捷安装，联合更新统一由框架处理重启。"""
         from .sharing_gui import open_sharing
-        if self.release_status is not None and self.release_status.resource is not None:
-            open_sharing(self, exporting=False, resource=self.release_status.resource)
+        if self.release_status is None or not self.release_status.resource:
+            return False
+        try:
+            return open_sharing(self, exporting=False, resource=self.release_status.resource,
+                                automatic=install and self.auto_approve.isChecked(),
+                                defer_restart=combined, preview=not install or not self.auto_approve.isChecked())
+        finally:
             self.render_resource_update()
+            self.render_update_actions()
             self.refresh_manifest_card()
+
+    def apply_updates(self):
+        """先校验程序包再导入资源，避免程序下载失败后继续修改本地资源。"""
+        if self.jobs or self.closing or self.coordinator.busy(self.service.status) or self.editor.child_busy:
+            raise ValueError(tr("An operation has not finished."))
+        if self.update_workspace is not None or self.framework_target and self.can_install_update:
+            self.update_framework()
+        elif self.resource_pending:
+            self.open_resource_update(install=True)
 
     def update_framework(self):
         """点击更新后才下载，文件就绪后单独确认重启。"""
@@ -1287,6 +1465,10 @@ class UserWindow(MainWindow):
             return
         self.update_button.setEnabled(False)
         self.check_update_button.setEnabled(False)
+        self.settings_update.setEnabled(False)
+        self.auto_approve.setEnabled(False)
+        self.resource_button.setEnabled(False)
+        self.resource_preview_again.setEnabled(False)
         self.framework_status.setText(tr('Downloading and verifying the update…'))
         self.framework_update_badge.hide()
 
@@ -1306,20 +1488,28 @@ class UserWindow(MainWindow):
 
         def ready(workspace):
             self.framework_progress.hide()
+            self.auto_approve.setEnabled(True)
+            self.render_resource_update()
+            self.settings_update.setEnabled(True)
             if workspace == 'version_changed':
                 self.check_update_button.setEnabled(True)
+                self.settings_update.setText(tr('Check for updates'))
                 self.framework_status.setText(tr('The framework version changed. Check for updates again.'))
                 return
             self.update_workspace = workspace
             if workspace:
-                self.show_prepared_update()
+                try:
+                    if self.resource_pending:
+                        self.open_resource_update(install=True, combined=True)
+                finally:
+                    self.show_prepared_update()
             else:
                 self.check_update_button.setEnabled(True)
                 message = (tr('Could not download or verify the update. Check your CDK or try again later.')
                            if self.release_status.mirror == self.framework_target and self.mirror_cdk_saved else
                            tr('Could not download or verify the update. Try checking for updates again.'))
                 self.framework_status.setText(message)
-            self.update_button.setEnabled(bool(workspace))
+                self.render_update_actions()
 
         self.launch(prepare, ready)
 
@@ -1336,13 +1526,20 @@ class UserWindow(MainWindow):
 
     def show_prepared_update(self):
         self.check_update_button.setEnabled(False)
+        self.auto_approve.hide()
+        self.approval_hint.hide()
+        self.resource_button.hide()
+        self.resource_preview_again.hide()
         self.update_button.show()
         self.update_button.setEnabled(True)
         self.update_button.setText(tr('Restart and install update'))
         self.framework_status.setText(tr('The update has been verified and is ready to install.'))
 
+        self.refresh_release_notice()
+
     def restore_framework_update(self, previous):
         """接回已取得的发布信息与待安装下载物。"""
+        self.auto_approve.setChecked(previous.auto_approve.isChecked())
         if previous.release_status is not None:
             self.show_framework_releases(previous.release_status)
         self.update_workspace = previous.update_workspace
@@ -1370,10 +1567,103 @@ class UserWindow(MainWindow):
             self.editor.child.shutdown()
         super().shutdown()
 
-    def show_agent_settings(self):
-        """从首页进入设置并定位到 Agent 卡片。"""
-        self.switchTo(self.general_settings)
-        QTimer.singleShot(0, lambda: self.general_settings.ensureWidgetVisible(self.agent_controls, 0, 12))
+    def tool_dialog(self, title, content, width, height, *, scroll=False):
+        """工具窗口随主窗口销毁，关闭后保留筛选和编辑状态。"""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        if scroll:
+            area = QScrollArea()
+            area.setFrameShape(QFrame.Shape.NoFrame)
+            area.setWidgetResizable(True)
+            area.setWidget(content)
+            layout.addWidget(area)
+        else:
+            layout.addWidget(content)
+        dialog.resize(QSize(width, height).boundedTo(self.screen().availableGeometry().size()))
+        return dialog
+
+    @staticmethod
+    def present(dialog):
+        dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def open_log(self, key=None):
+        """从设置、运行页或清理列表打开同一个日志窗口。"""
+        self.present(self.log_dialog)
+        if key is not None:
+            self.log_page.open_log(key)
+
+    def settings_update_clicked(self):
+        if self.update_button.isEnabled():
+            self.open_updates()
+            if not self.resource_pending or self.update_workspace is not None:
+                self.update_button.click()
+        else:
+            self.check_framework_releases()
+
+    def release_keys(self):
+        """公告正文、框架版本和资源导出时间独立去重，单个渠道失败不清空记录。"""
+        result = self.release_status
+        keys = {}
+        if result and result.announcement:
+            keys["announcement"] = hashlib.sha256(result.announcement.encode()).hexdigest()
+        if self.newest and not self.framework_update_badge.isHidden():
+            keys["framework"] = ".".join(map(str, self.newest))
+        if result and result.resource and not self.resource_update_badge.isHidden():
+            keys["resource"] = result.resource.exported.isoformat()
+        return keys
+
+    def maybe_show_release(self):
+        """只在主窗口空闲时弹出，不抢首次安装或运行中的焦点。"""
+        self.notice_timer.stop()
+        if self.checking_releases or self.closing or self.coordinator.user is not self or not self.isVisible():
+            return
+        path = self.service.data_root / "release-notices.json"
+        try:
+            seen = json.loads(path.read_text(encoding="utf8"))
+            if not isinstance(seen, dict):
+                seen = {}
+        except (OSError, ValueError):
+            seen = {}
+        keys = self.release_keys()
+        if not any(seen.get(k) != v for k, v in keys.items()):
+            return
+        if not self.updates_dialog.isVisible():
+            if (QApplication.activeModalWidget() or self.coordinator.busy(self.service.status)
+                    or self.editor.child_busy or self.isMinimized()):
+                self.notice_timer.start()
+                return
+            self.present(self.updates_dialog)
+        from .runtime import atomic_write_json
+        try:
+            atomic_write_json(path, seen | keys)
+        except OSError:
+            self.service.logger.warning("Could not save release notice state", exc_info=True)
+
+    def open_updates(self):
+        self.present(self.updates_dialog)
+        self.maybe_show_release()
+
+    def refresh_release_notice(self):
+        """设置保留版本和更新入口，侧栏仅在待更新时显示。"""
+        from .run_editor import label
+        version = self.framework_build["version"] or "—"
+        pending = not self.framework_update_badge.isHidden() or not self.resource_update_badge.isHidden()
+        ready = self.update_workspace is not None
+        title = tr("Restart and install update") if ready else tr("Update available") if pending else self.updates_title
+        count = int(not self.framework_update_badge.isHidden()) + int(not self.resource_update_badge.isHidden())
+        self.update_heading.setText(label("有 2 项更新", "2 updates available") if count == 2 and not ready else title)
+        self.news_item.setText(title)
+        self.news_item.setToolTip(title)
+        self.news_item.setVisible(pending or ready)
+        summary = title if pending or ready else self.framework_status.text()
+        self.version_summary.setText(label("应用更新   ", "App updates   ") + version +
+                                     ("  ·  " + summary if summary else ""))
+        self.settings_update.setEnabled(not self.checking_releases)
+        self.settings_update.setText(label("查看更新", "View updates") if self.resource_pending and not ready else
+                                     self.update_button.text() if self.update_button.isEnabled() else tr("Check for updates"))
 
     def open_directory(self, path):
         """日志入口沿用现有目录打开与统一错误处理。"""
@@ -1679,8 +1969,8 @@ class UserWindow(MainWindow):
         keys = set(self.host.secrets.values())
         if self.host.conversation:
             keys.update(self.host.conversation.log.keys)
-        if hasattr(self, "settings_page") and self.settings_page.pending_key():
-            keys.add(self.settings_page.pending_key())
+        if self.coordinator.developer:
+            keys.update(key for form in self.coordinator.developer.agent_forms() if (key := form.pending_key()))
         return redact(text, keys)
 
     def add_warning(self, message):
@@ -1847,12 +2137,6 @@ class UserWindow(MainWindow):
         saved = self.page_store.task_setting(identity)
         self.page_store.save_task(identity, enabled.isChecked(), count.value() if count is not None else saved["count"])
 
-    def save_user_enabled(self):
-        from .agent_settings import settings_document, save_selection
-        provider = settings_document(self.service.data_root)["user_provider"]
-        save_selection(self.service.data_root, "user", provider, enabled=self.user_enabled.isChecked())
-        self.coordinator.refresh_agent()
-
     def plan_snapshot(self):
         """提交配置后固定 Manifest 和调度输入，不回读运行中的 GUI。"""
         from .user_pages import task_inputs
@@ -1860,7 +2144,8 @@ class UserWindow(MainWindow):
             raise ValueError(tr("Page settings were imported. Reload the application before running."))
         from .agent_settings import settings_document, load_settings, configuration_complete
         if settings_document(self.service.data_root)["user_enabled"]:
-            self.settings_page.submit()
+            if self.coordinator.developer:
+                self.coordinator.developer.runtime_settings.submit()
             value = load_settings(self.service.data_root, side="user", for_use=False)
             if not configuration_complete(value, temporary_keys=self.host.secrets):
                 raise ValueError(tr('Complete the Agent settings or turn off User Agent'))
@@ -1926,8 +2211,7 @@ class UserWindow(MainWindow):
         if self.current_manifest_id != state["default_manifest_id"] or not hasattr(self, "_tasks_initialized"):
             self._tasks_initialized = True
             self.refresh_tasks()
-        if hasattr(self, "settings_page"):
-            self.settings_page.render(busy)
+        self.render_debug(state)
         if hasattr(self, "reload_button"):
             self.reload_button.setEnabled(not busy and not self.jobs and not self.coordinator.reloading)
         identity = state["default_manifest_id"]
@@ -1939,7 +2223,7 @@ class UserWindow(MainWindow):
         self.start_hint.setText(tr("Page settings were imported. Reload the application before running.") if settings_reload else
                                 "" if ready else tr('Complete the Agent settings or turn off User Agent'))
         self.start_hint.setVisible(not ready)
-        self.start_button.setEnabled(not busy and ready)
+        self.start_button.setEnabled(not busy and ready and not self.jobs)
         controlled = bool(state.get("remote_control"))
         self.editor.setEnabled((not local_busy or self.owns_run) and not self.jobs)
         self.editor.version.setEnabled(not controlled)
@@ -1953,7 +2237,6 @@ class UserWindow(MainWindow):
         self.editor.hint.setVisible(not ready)
         self.network_card.setEnabled(not busy and not self.jobs and not settings_reload)
         self.latest_button.setEnabled(not controlled)
-        self.user_enabled.setEnabled(not controlled)
         for enabled, count in self.task_rows.values():
             enabled.setEnabled(not controlled)
             if count is not None:
@@ -2046,13 +2329,11 @@ class GuiCoordinator:
             raise ValueError(tr('The application is reloading. Try again later.'))
         name = "developer" if developer else "user"
         window = getattr(self, name)
-        if developer and window is None and self.user is not None:
-            self.user.settings_page.submit()
         if window is None:
             window = MainWindow(self.service, self.lifecycle, host=self.host, coordinator=self) if developer else UserWindow(
                 self.service, self.lifecycle, host=self.host, coordinator=self)
             setattr(self, name, window)
-            if developer:
+            if not developer:
                 QTimer.singleShot(0, window, window.remote_mcp_page.restore_control)
             if not developer and self.initialize_user_window:
                 QTimer.singleShot(0, window, window.check_framework_releases)
@@ -2068,24 +2349,20 @@ class GuiCoordinator:
         return window
 
     def refresh_agent(self):
-        if self.user is None:
-            return
         from .agent_settings import settings_document
         document = settings_document(self.service.data_root)
-        owned = self.developer is not None
-        self.user.settings_page.setEnabled(not owned)
-        self.user.edit_owner_notice.setText(tr('Edit in Developer GUI') if owned else "")
-        self.user.edit_owner_notice.setVisible(owned)
-        self.user.user_enabled.blockSignals(True)
-        self.user.user_enabled.setChecked(document["user_enabled"])
-        self.user.user_enabled.blockSignals(False)
-        self.user.settings_page.setVisible(document["user_enabled"])
         from .agent_settings import load_settings, configuration_complete
         complete = configuration_complete(load_settings(self.service.data_root, side="user", for_use=False),
                                           temporary_keys=self.host.secrets)
         status = (tr('Enabled') if document["user_enabled"] else tr('Disabled')) + " · " + (tr('Configured') if complete else tr('Needs configuration'))
-        self.user.agent_status.setText(tr("User Agent: {0} · {1}").format(document['user_provider'], status))
-        self.user.agent_summary.setText(status)
+        if self.developer:
+            with QSignalBlocker(self.developer.user_enabled):
+                self.developer.user_enabled.setChecked(document["user_enabled"])
+            self.developer.runtime_settings.setVisible(document["user_enabled"])
+            self.developer.agent_summary.setText(status)
+        if not self.user:
+            return
+        self.user.agent_status.setToolTip(tr("User Agent: {0} · {1}").format(document['user_provider'], status))
         self.user._agent_ready = not document["user_enabled"] or complete
         self.user.render_state(self.service.status)
 
@@ -2109,7 +2386,8 @@ class GuiCoordinator:
         """先提交两个窗口中的可编辑表单，再保存任务和外置页面。"""
         for window in (self.user, self.developer):
             if window is not None:
-                window.settings_page.submit()
+                for form in window.agent_forms():
+                    form.submit()
         if self.user is not None:
             for identity in self.user.task_rows:
                 self.user.save_task(identity)
@@ -2138,9 +2416,9 @@ class GuiCoordinator:
         old_user, old_developer, old_pages = self.user, self.developer, self.page_state
         old_warnings = self.warning_history
         runtime_feedback = getattr(self.service, "on_runtime_feedback", None)
-        remote = self.service.remote_mcp if old_developer is not None else None
+        remote = self.service.remote_mcp if old_user is not None else None
         if remote is not None:
-            remote_callbacks = remote.on_feedback, remote.on_page_preview
+            remote_callbacks = remote.on_feedback, remote.on_page_preview, remote.on_manifest_switch
         new_user = new_developer = None
         pages = []
         active = app.activeWindow()
@@ -2163,6 +2441,9 @@ class GuiCoordinator:
                         new_user.language_choice.setCurrentIndex(new_user.language_choice.findData(selection))
                     new_user.steam_directory.setText(old_user.steam_directory.text())
                     new_user.restore_framework_update(old_user)
+                    index = old_user.debug_stack.currentIndex()
+                    new_user.debug_stack.setCurrentIndex(index)
+                    new_user.debug_tabs.setCurrentItem(new_user.debug_stack.currentWidget().objectName())
                 if old_developer is not None:
                     new_developer = MainWindow(self.service, self.lifecycle, host=self.host, coordinator=self)
                     new_developer.repair_page.restore_language_switch_draft(old_developer.repair_page)
@@ -2183,7 +2464,7 @@ class GuiCoordinator:
             self.warning_history = old_warnings
             self.service.on_runtime_feedback = runtime_feedback
             if remote is not None:
-                remote.on_feedback, remote.on_page_preview = remote_callbacks
+                remote.on_feedback, remote.on_page_preview, remote.on_manifest_switch = remote_callbacks
             for window in (new_user, new_developer):
                 if window is not None:
                     window.deleteLater()
@@ -2250,15 +2531,14 @@ class GuiCoordinator:
             for page in window.business_pages:
                 page.widget.setParent(None)
             self.user = None
-        elif window is self.developer:
             if self.service.remote_mcp.transport is not None:
                 self.service.remote_mcp.close()
             self.service.remote_mcp.on_feedback = None
             self.service.remote_mcp.on_page_preview = None
+            self.service.remote_mcp.on_manifest_switch = None
+        elif window is self.developer:
             self.developer = None
-            if self.user is not None:
-                self.user.settings_page.reload()
-                self.refresh_agent()
+            self.refresh_agent()
         window.deleteLater()
         if self.user is None and self.developer is None:
             QApplication.instance().exit(0)
@@ -2325,9 +2605,9 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
         if ready is not None:
             QTimer.singleShot(0, ready)
         windows = restore or (("developer" if developer else "user"),)
-        if ("developer" not in windows and (service.data_root / "remote-mcp" / "config.json").is_file()
+        if ("user" not in windows and (service.data_root / "remote-mcp" / "config.json").is_file()
                 and service.remote_mcp.saved_transport != "off"):
-            windows = (*windows, "developer")
+            windows = (*windows, "user")
         for name in windows:
             coordinator.open_window(name == "developer")
         QTimer.singleShot(0, coordinator.start_ocr_check)

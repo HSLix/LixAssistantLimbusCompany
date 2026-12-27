@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     settings.add_argument("--model")
     settings.add_argument("--max-requests", type=int)
     for command in (repair, settings):
-        command.add_argument("--provider", choices=("llama.cpp", "deepseek"),
+        command.add_argument("--provider", choices=("llama.cpp", "deepseek", "splash", "openai-compatible"),
                              default=None)
         command.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=None)
         command.add_argument("--reasoning-effort", choices=("low", "high", "max"))

@@ -67,8 +67,8 @@ def test_activity_blocks_language_selection_and_reload(owner):
     user = owner.user
     game_language = owner.service.game_language
     developer = owner.open_window(True)
-    assert user.agent_controls.isEnabled()
-    assert not user.settings_page.isEnabled()
+    assert developer.agent_controls.isEnabled()
+    assert developer.runtime_settings.isEnabled()
     assert user.language_choice.isEnabled()
     assert not hasattr(developer, "language_choice")
     before = user.start_button.text()
@@ -176,14 +176,15 @@ def test_mcp_stays_ready_and_callbacks_move_to_rebuilt_window(owner, monkeypatch
         owner.switch_language("en_US")
         assert remote.transport == "stdio" and remote.enabled and remote.authorized
         assert remote.on_feedback != old_callback
-        assert remote.on_feedback == owner.developer.remote_mcp_page.feedback_requested.emit
+        assert remote.on_feedback == owner.user.remote_mcp_page.feedback_requested.emit
         remote.owner = {"id": "client", "label": "client"}
         owner.render_state(owner.service.status)
         assert not owner.user.language_choice.isEnabled()
         with pytest.raises(ValueError, match="busy"):
             owner.switch_language("zh_CN")
         assert owner.user.close()
-        assert not owner.open_window().language_choice.isEnabled()
+        assert remote.owner is None
+        assert owner.open_window().language_choice.isEnabled()
     finally:
         remote.owner, remote.transport, remote.enabled, remote.authorized = None, None, False, False
 

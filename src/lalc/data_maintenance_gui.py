@@ -676,8 +676,7 @@ class DataMaintenancePage(QWidget):
     def open_details(self, row, column):
         if self.category == "logs" and column == 6:
             key = self.filtered[row]["key"]
-            self.window.switchTo(self.window.log_page)
-            self.window.log_page.open_log(key)
+            self.window.open_log(key)
 
     def preview(self):
         keys = tuple(dict.fromkeys(row["key"] for row in self.filtered if row["key"] in self.selected))
@@ -712,7 +711,7 @@ class DataMaintenancePage(QWidget):
                 if row["key"] in self.selected and row["name"]:
                     component_names.setdefault(row["key"], []).append(row["name"])
             component_names = {key: ", ".join(sorted(set(names))) for key, names in component_names.items()}
-        dialog = CleanupDialog(plan, dates, self.window, component_names)
+        dialog = CleanupDialog(plan, dates, self.window.cleanup_dialog, component_names)
         if dialog.exec():
             self.window.launch(lambda: self.data.execute(plan), lambda retained: self.cleaned(plan.category, retained))
         dialog.deleteLater()

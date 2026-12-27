@@ -42,12 +42,12 @@ def test_agent_readiness_matches_start_entry(owner, monkeypatch, provider, addre
     monkeypatch.setattr(user.service, "start_plan", lambda **kwargs: calls.append(kwargs))
     assert user.start_button.isEnabled() == ready
     assert user.start_hint.isHidden() == ready
-    assert user.settings_page.isHidden() != enabled
+    assert owner.open_window(True).runtime_settings.isHidden() != enabled
     if ready:
         user.start_plan()
         assert len(calls) == 1
     else:
-        assert "待配置" in user.agent_status.text()
+        assert "待配置" in user.agent_status.toolTip()
         with pytest.raises(ValueError, match="补全 Agent 配置"):
             user.start_plan()
         assert not calls
@@ -57,30 +57,27 @@ def test_disabled_agent_does_not_submit_hidden_form(owner, monkeypatch):
     def unexpected():
         pytest.fail("关闭 Agent 后不提交隐藏表单")
     with monkeypatch.context() as patch:
-        patch.setattr(owner.user.settings_page, "submit", unexpected)
+        patch.setattr(owner.open_window(True).runtime_settings, "submit", unexpected)
         patch.setattr(owner.service, "start_plan", lambda **_: None)
         owner.user.start_plan()
 
 
-def test_user_groups_navigation_and_developer_lock(owner, app):
-    user, page = owner.user, owner.user.settings_page
+def test_user_groups_in_shared_agent_window(owner, app):
+    user = owner.open_window(True)
+    page = user.runtime_settings
     assert not hasattr(page, "diagnostics") and page.key is None
     assert page.isHidden()
     user.user_enabled.setChecked(True)
     assert not page.isHidden() and page.advanced.isHidden()
     page.advanced_button.click()
     assert not page.advanced.isHidden()
-    user.agent_status.click()
+    owner.user.agent_status.click()
     app.processEvents()
-    assert user.pages.currentWidget() is user.general_settings
-    assert not user.update_button.isEnabled()
-    developer = owner.open_window(True)
-    assert user.agent_controls.isEnabled()
-    assert not page.isEnabled()
-    assert user.edit_owner_notice.text() == "请在开发者面板中修改"
-    assert hasattr(developer.settings_page, "diagnostics")
-    assert developer.close()
-    assert user.agent_controls.isEnabled()
+    assert owner.developer is user and page.isEnabled()
+    assert hasattr(user.settings_page, "diagnostics")
+    user.switchTo(user.runtime_view)
+    assert page.isVisible()
+    assert user.close()
 
 
 def key_dialog(page):
@@ -92,8 +89,8 @@ def key_dialog(page):
 @pytest.fixture(params=["user", "developer"])
 def api_key_page(owner, request):
     if request.param == "user":
-        owner.user.user_enabled.setChecked(True)
-        return owner.user.settings_page
+        owner.open_window(True).user_enabled.setChecked(True)
+        return owner.open_window(True).runtime_settings
     return owner.open_window(True).settings_page
 
 
@@ -171,13 +168,13 @@ def test_error_details_expand_and_copy_full_text(app):
 
 
 def test_pending_key_requires_explicit_confirmation_before_handoff_or_reload(owner, app):
-    owner.user.user_enabled.setChecked(True)
-    page = owner.user.settings_page
+    owner.open_window(True).user_enabled.setChecked(True)
+    page = owner.open_window(True).runtime_settings
     dialog, _ = key_dialog(page)
     page.key.setText("unconfirmed-key")
     with pytest.raises(ValueError, match="确认或取消"):
-        owner.open_window(True)
-    assert owner.developer is None and owner.user.agent_controls.isEnabled()
+        owner.submit_window_settings()
+    assert owner.developer.agent_controls.isEnabled()
     with pytest.raises(ValueError, match="确认或取消"):
         owner.request_reload()
     assert not owner.reloading and not owner.host.secrets
@@ -216,7 +213,8 @@ def test_task_list_uses_remaining_height_and_no_matching_tasks_message(owner, ap
 
 
 def test_user_check_errors_use_dialog_without_diagnostics_and_do_not_validate_new_input(owner, monkeypatch):
-    user, page = owner.user, owner.user.settings_page
+    user = owner.open_window(True)
+    page = user.runtime_settings
     user.user_enabled.setChecked(True)
     result = {"ok": False, "message": "连接失败", "error": {"message": "连接失败", "traceback": "original error"}}
     dialogs = []
@@ -276,10 +274,10 @@ def test_open_developer_directly_without_notice(owner, monkeypatch):
     from PySide6.QtWidgets import QMessageBox, QPushButton
     monkeypatch.setattr(QMessageBox, 'information', lambda *args: pytest.fail('打开面板不应弹用途提醒'))
     button = next(button for button in owner.user.findChildren(QPushButton)
-                  if button.text() == '打开开发者面板')
+                  if button.text() == 'Agent（实验）')
     button.click()
     developer = owner.developer
     assert developer is not None
-    assert developer.windowTitle() == 'LALC — 开发者面板'
+    assert developer.windowTitle() == 'LALC — Agent（实验）'
     button.click()
     assert owner.developer is developer
