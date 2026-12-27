@@ -22,7 +22,7 @@ def workflow(tmp_path, monkeypatch):
     (root / "components").mkdir()
     digest = sha256_bytes(EMPTY_PLAN.encode())
     component = root / "components" / f"{digest}.py"
-    component.write_text(EMPTY_PLAN, encoding="utf-8")
+    component.write_bytes(EMPTY_PLAN.encode("utf-8"))
     identity = str(uuid.uuid4())
     manifest = {"schema_version": 2, "manifest_id": identity,
                 "components": {"plans.default": {"component_id": f"sha256:{digest}"}},

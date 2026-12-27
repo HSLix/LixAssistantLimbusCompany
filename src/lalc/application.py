@@ -229,7 +229,7 @@ class ApplicationService:
         self, logical_name: str | None, inputs: dict[str, Any], *, manifest_id: str | None = None,
         _developer_trial: bool = False, _trial_session_id: str | None = None,
         use_saved_config: bool = True, task_repetitions: dict[str, int] | None = None,
-        settings: dict[str, Any] | None = None, _agent_policy=None,
+        settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None,
     ) -> int:
         """同步校验启动请求，再在单一后台线程执行已捕获的 Manifest。"""
 
@@ -270,6 +270,15 @@ class ApplicationService:
                                         for name, item in saved["tasks"].items()}
                     settings = saved["pages"]
                 run_state = RunState(task_repetitions, settings)
+                sequence = []
+                if _sequence is not None:
+                    from .sequences import freeze_steps
+                    steps, pages = _sequence
+                    if (use_saved_config or component.role != "automation_plan"
+                            or any(item["id"] not in component.supported_task_ids for item in steps)):
+                        raise ValueError("执行序列与当前工作流不匹配。")
+                    sequence = freeze_steps(steps, run_state.task_repetitions, run_state.settings, pages)
+                    run_state = sequence[0][0]
                 normalized_inputs = WorkflowExecutor.prepare_inputs(component, inputs)
                 from .agent_settings import settings_document
                 options = (settings_document(self.data_root) if _agent_policy is None else
@@ -279,6 +288,8 @@ class ApplicationService:
                 raise StartError("inputs_invalid", str(error)) from error
 
             entry = {"logical_name": logical_name, "component_id": component.component_id, "role": component.role}
+            if sequence:
+                entry["plan_steps"] = deepcopy(steps)
             entry["developer_trial"] = _developer_trial
             if _developer_trial and _trial_session_id is not None:
                 entry["trial_session_id"] = _trial_session_id
@@ -298,7 +309,7 @@ class ApplicationService:
             self._thread = threading.Thread(
                 target=self._worker,
                 args=(self._run, snapshot, logical_name, component.component_id, normalized_inputs, gate,
-                      run_state, options),
+                      run_state, options, sequence),
                 name=f"lalc-run-{run_id}",
                 daemon=True,
             )
@@ -310,10 +321,10 @@ class ApplicationService:
         self, *, manifest_id: str | None = None,
         task_repetitions: dict[str, int] | None = None,
         settings: dict[str, Any] | None = None, _developer_trial: bool = False,
-        use_saved_config: bool = True, _trial_session_id: str | None = None, _agent_policy=None,
+        use_saved_config: bool = True, _trial_session_id: str | None = None, _agent_policy=None, _sequence=None,
     ) -> int:
         """只启动已发布 Manifest 的唯一 Python Plan，冻结两份输入快照。"""
-        return self.start(None, {}, task_repetitions=task_repetitions, settings=settings,
+        return self.start(None, {}, task_repetitions=task_repetitions, settings=settings, _sequence=_sequence,
                           use_saved_config=use_saved_config,
                           manifest_id=manifest_id, _developer_trial=_developer_trial,
                           _trial_session_id=_trial_session_id, _agent_policy=_agent_policy)
@@ -515,7 +526,17 @@ class ApplicationService:
             return result
         raise ValueError("Unknown Asset metadata operation.")
 
-    def _ocr(self, *, region: dict[str, int] | None = None, min_score: float = 0.0,
+    def _color_ratio(self, color, region, tolerance) -> float:
+        """仅读取有效的当前帧，颜色检测不刷新或保存截图。"""
+        from .recognition import color_ratio
+
+        session = self._focused_session
+        if session is None or session.image is None or session.size is None:
+            raise WindowError("No current screenshot for color detection; capture explicitly first.")
+        session.check()
+        return color_ratio(session.image, session.size, color, region, tolerance)
+
+    def _ocr(self, *, region: dict[str, int] | tuple[float, float, float, float] | None = None, min_score: float = 0.0,
              det_options: dict[str, Any] | None = None) -> dict[str, Any]:
         """读取已有截图；推理前后核验输入所有权及窗口，不刷新或保存。"""
         from .recognition import client_image
@@ -864,6 +885,7 @@ class ApplicationService:
         gate: RunGate,
         run_state: RunState,
         options: dict[str, Any],
+        sequence=(),
     ) -> dict[str, Any]:
         component = manifest.components[logical_name]
         assert component.component_id == component_id
@@ -881,6 +903,7 @@ class ApplicationService:
             game_language=self.game_language, match_asset=self._match_asset, crop_asset=self._crop_asset,
             stage_asset_crop=self._stage_asset_crop, finish_asset_crop=self._finish_asset_crop,
             asset_metadata=self._asset_metadata,
+            color_ratio=self._color_ratio,
             ocr=self._ocr,
             task_finished=self._finish_plan_task,
             run_state=run_state, page_resources=self.page_resources, recovery_limit=options["recovery_limit"],
@@ -900,7 +923,21 @@ class ApplicationService:
                     GameWindowUnavailable("game_window_unavailable", str(error), cause=error),
                     logical_name=logical_name,
                 )
-            result = executor.run(logical_name, component, inputs)
+            if sequence:
+                from .sequences import StepResources
+                for index, (state, order) in enumerate(sequence):
+                    gate.checkpoint()
+                    executor.run_state = state
+                    executor._page_resources = (StepResources(self.page_resources, order)
+                                                if order else self.page_resources)
+                    with self._condition:
+                        self._record_locked("sequence_step", {"index": index, "total": len(sequence),
+                                                              "task_repetitions": state.snapshot()["task_repetitions"]})
+                    result = executor.run(logical_name, executor.manifest.components[logical_name], inputs)
+                    if result["status"] != "success":
+                        break
+            else:
+                result = executor.run(logical_name, component, inputs)
             if component.role == "task_workflow":
                 assert self._ledger is not None
                 self._ledger.finish_task(

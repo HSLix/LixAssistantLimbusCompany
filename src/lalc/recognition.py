@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
+import re
 
 import cv2
 import numpy as np
 
 
-def checked_region(region: dict[str, int] | None, width: int, height: int) -> dict[str, int]:
+def checked_region(region: dict[str, int] | tuple[float, float, float, float] | None, width: int, height: int) -> dict[str, int]:
     """验证客户区像素矩形，不自动裁边或改变调用者指定的范围。"""
 
     if region is None:
         return {"x": 0, "y": 0, "width": width, "height": height}
+    if type(region) is tuple:
+        if len(region) != 4 or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in region):
+            raise ValueError("Expected four normalized region edges in [0, 1].")
+        left, top, right, bottom = region
+        if left >= right or top >= bottom:
+            raise ValueError("Normalized region must have positive area.")
+        x, y = math.floor(left * width), math.floor(top * height)
+        return dict(x=x, y=y, width=math.ceil(right * width) - x, height=math.ceil(bottom * height) - y)
     if type(region) is not dict or set(region) != {"x", "y", "width", "height"}:
         raise ValueError("Region requires x, y, width, height.")
     if any(type(value) is not int for value in region.values()):
@@ -21,6 +31,19 @@ def checked_region(region: dict[str, int] | None, width: int, height: int) -> di
     if min(x, y) < 0 or min(w, h) <= 0 or x + w > width or y + h > height:
         raise ValueError("Region must be non-empty and inside the client area.")
     return dict(region)
+
+
+def color_ratio(pixels: bytes, size: tuple[int, int], color: str, region, tolerance: int) -> float:
+    """在 BGRA 视图中判断 RGB 各通道，忽略窗口填充字节。"""
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color) or type(tolerance) is not int or not 0 <= tolerance <= 255:
+        raise ValueError("Expected #RRGGBB and an integer tolerance from 0 to 255")
+    area = checked_region(region, *size)
+    x, y, w, h = (area[k] for k in ("x", "y", "width", "height"))
+    crop = np.frombuffer(pixels, np.uint8).reshape(size[1], size[0], 4)[y:y+h, x:x+w]
+    bgr = bytes.fromhex(color[1:])[::-1]
+    low = tuple(max(0, c - tolerance) for c in bgr) + (0,)
+    high = tuple(min(255, c + tolerance) for c in bgr) + (255,)
+    return cv2.countNonZero(cv2.inRange(crop, low, high)) / (w * h)
 
 
 def decode_image(content: bytes) -> np.ndarray:
@@ -32,20 +55,39 @@ def decode_image(content: bytes) -> np.ndarray:
     return image
 
 
+@lru_cache(maxsize=64)
+def _cached_template(content: bytes) -> np.ndarray:
+    """只共享已校验的小模板，防止调用方修改后影响下一次匹配。"""
+    image = decode_image(content)
+    image.setflags(write=False)
+    return image
+
+
+def decode_template(content: bytes) -> np.ndarray:
+    """按内容复用常用小 PNG，超出大小限制的图像不留在缓存中。"""
+    if len(content) <= 256 * 1024 and content.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        width = int.from_bytes(content[16:20], "big")
+        height = int.from_bytes(content[20:24], "big")
+        if width * height <= 256 * 256:
+            return _cached_template(content)
+    return decode_image(content)
+
+
 def client_image(pixels: bytes, size: tuple[int, int]) -> np.ndarray:
     """将窗口平台的 BGRA 字节转换为识别用 BGR，不经过截图文件。"""
 
     width, height = size
     if len(pixels) != width * height * 4:
         raise ValueError("Screenshot byte length does not match its client size.")
-    return np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)[:, :, :3].copy()
+    bgra = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)
+    return cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
 
 
 def detect_template(
     image: np.ndarray, template: np.ndarray, *, region: dict[str, int] | None = None,
-    threshold: float = 0.9, nms: bool = True, nms_iou_threshold: float = 0.5,
+    threshold: float = 0.9, nms: bool = True, nms_iou_threshold: float = 0.5, best_only: bool = False,
 ) -> list[dict[str, int | float]]:
-    """返回全部达标客户区矩形；同分按 y、x 排序，NMS 只抑制 IoU 超限框。"""
+    """返回达标矩形；单结果模式跳过排序和 NMS，同分均取最靠上、再最靠左。"""
 
     for name, value in (("threshold", threshold), ("nms_iou_threshold", nms_iou_threshold)):
         if type(value) not in {int, float} or not math.isfinite(value) or not 0 <= value <= 1:
@@ -67,6 +109,12 @@ def detect_template(
     else:
         errors = cv2.matchTemplate(crop, template, cv2.TM_SQDIFF_NORMED)
     scores = np.clip(1.0 - errors, 0.0, 1.0)
+    if best_only:
+        # 行优先 argmax 与全量结果同分时的 y、x 排序一致。
+        row, col = np.unravel_index(scores.argmax(), scores.shape)
+        if scores[row, col] < np.float32(threshold):
+            return []
+        return [dict(x=x + int(col), y=y + int(row), width=tw, height=th, score=float(scores[row, col]))]
     rows, columns = np.where(scores >= threshold)
     order = np.lexsort((columns, rows, -scores[rows, columns]))
     kept: list[dict[str, int | float]] = []

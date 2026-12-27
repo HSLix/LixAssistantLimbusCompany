@@ -52,7 +52,7 @@ def extract_helper(archive: Path, destination: Path, expected_sha256: str) -> No
         bundle.extractall(destination)
 
 
-def _enabled(data_root: Path) -> bool:
+def _enabled(data_root: Path, *, manual=False) -> bool:
     """核对已安装页面的声明和最新本机设置，不执行页面源码。"""
     from .sharing import installed_page, page_declarations
     from .user_pages import PageAvailability, UserSettings
@@ -65,7 +65,7 @@ def _enabled(data_root: Path) -> bool:
     return (declarations.get("PAGE_ID") == PAGE_ID
             and any(task["id"] == TASK_ID and not task["show_task_count"]
                     for task in declarations.get("TASKS", []))
-            and UserSettings(data_root).task_setting(TASK_ID)["enabled"])
+            and (manual or UserSettings(data_root).task_setting(TASK_ID)["enabled"]))
 
 
 def _helper_result(stdout: str) -> dict[str, Any]:
@@ -94,10 +94,10 @@ def _helper_result(stdout: str) -> dict[str, Any]:
     return result
 
 
-def optimize_limbus_network(data_root: Path, gate, *, log=None) -> dict[str, Any]:
+def optimize_limbus_network(data_root: Path, gate, *, log=None, manual=False) -> dict[str, Any]:
     """在当前运行的取消边界内调用固定安装位置的辅助程序。"""
     try:
-        allowed = _enabled(data_root)
+        allowed = _enabled(data_root, manual=True) if manual else _enabled(data_root)
     except (OSError, ValueError, SyntaxError):
         allowed = False
     if not allowed:

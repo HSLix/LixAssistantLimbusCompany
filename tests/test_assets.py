@@ -528,3 +528,37 @@ def execute(ctx) -> str:
     index = json.loads((tmp_path / "asset-usage.json").read_text(encoding="utf-8"))
     assert set(index) == {"gifts/bleed/first", "gifts/burn/second"}
     assert all(row["observation"] > captured[0]["observation"] for row in index.values())
+
+
+def test_real_frame_matches_same_position_in_full_and_local_search(tmp_path):
+    """同帧整图与区域匹配应返回相同客户区坐标，区域外不误报。"""
+    from lalc.recognition import client_image
+
+    image = decode_image((Path(__file__).parent / "fixtures/feature-matching/mirror-nodes.png").read_bytes())
+    raw = pixels(image)
+    size = (1114, 620)
+    assert np.array_equal(client_image(raw, size), image)
+    entry(tmp_path, "node", image[278:318, 576:616])
+    library = AssetLibrary(tmp_path)
+
+    def centers(region=None):
+        hits = library.match("node", raw, size, run_id=None, observation=7, emit=lambda *_: None,
+                             record_usage=False, region=region, threshold=.99)
+        return [(hit["centerxy"], hit["observation"]) for hit in hits]
+
+    assert centers() == centers(dict(x=496, y=198, width=200, height=200)) == [((596, 298), 7)]
+    assert not centers(dict(x=0, y=0, width=200, height=200))
+
+
+def test_cached_templates_reuse_decode_but_still_verify_bytes(tmp_path):
+    """同内容小模板只解码一次，命中缓存也不能绕过素材校验。"""
+    from lalc import recognition
+
+    item = entry(tmp_path, "cached", np.full((8, 12, 3), 137, dtype=np.uint8))
+    library = AssetLibrary(tmp_path)
+    first = recognition.decode_template(library.read(item))
+    assert not first.flags.writeable
+    assert recognition.decode_template(library.read(item)) is first
+    (library.root / item["path"]).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        library.match("cached", pixels(screenshot()), (12, 8), run_id=None, observation=1, emit=lambda *_: None)

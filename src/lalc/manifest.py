@@ -132,6 +132,7 @@ class _Prepared:
     manifest: dict[str, Any] | None = None
     sources: dict[str, _Source] = field(default_factory=dict)
     roles: dict[str, str] = field(default_factory=dict)
+    window_recovery_ids: frozenset[str] = frozenset()
     errors: list[ValidationError] = field(default_factory=list)
 
 
@@ -155,6 +156,7 @@ class ManifestManager:
         self.logger = logger or logging.getLogger(__name__)
         self.actions = MappingProxyType(dict(application_actions() if actions is None else actions))
         self.default: LoadedManifest | None = None
+        self._static_checks: dict[str, tuple[dict[str, str], frozenset[str]]] = {}
 
     def store_lock(self) -> ProcessLock:
         """发布、导入、选择和清理共享正式版本库的排他权。"""
@@ -492,11 +494,31 @@ class ManifestManager:
                     normalized[section][logical_name] = normalized_entry
         prepared.manifest = normalized
 
+        # 仅复用正式版本的静态分析。上面仍逐个读取源码并核对摘要，候选始终完整解析。
+        key = None
+        if saved and not prepared.errors:
+            actions = {name: action.classification for name, action in self.actions.items()}
+            key = json.dumps([normalized, actions], sort_keys=True)
+            cached = self._static_checks.get(key)
+            if cached is not None:
+                prepared.roles = cached[0].copy()
+                prepared.window_recovery_ids = cached[1]
+                return prepared
+
         self._parse_sources(normalized, prepared)
         if sum(role == "automation_plan" for role in prepared.roles.values()) != 1:
             prepared.errors.append(ValidationError("unique_plan_required",
                 "Manifest is incompatible: exactly one Python Automation Plan is required; explicitly republish to migrate."))
         self._validate_calls(normalized, prepared)
+        if not prepared.errors:
+            prepared.window_recovery_ids = frozenset(
+                entry["component_id"] for entry in normalized["recovery_rules"].values()
+                if _game_window_recovery(prepared.sources[entry["component_id"]].tree)
+            )
+            if key is not None:
+                if len(self._static_checks) >= 8:
+                    self._static_checks.clear()
+                self._static_checks[key] = (prepared.roles.copy(), prepared.window_recovery_ids)
         return prepared
 
     def _prepare_entry(
@@ -937,14 +959,20 @@ class ManifestManager:
         actions: dict[str, str],
         errors: list[ValidationError],
     ) -> None:
+        shortcuts = {
+            "capture": "observe.capture_screen", "click": "control.click",
+            "match": "observe.match_asset", "match_all": "observe.match_asset",
+            "color_ratio": "observe.color_ratio", "wait_for_appear": "observe.wait",
+            "wait_for_disappear": "observe.wait",
+        }
         game_window = role == "recovery_rule" and _game_window_recovery(tree)
         for function_name, nodes in self._top_functions(tree).items():
             permission = ACTION_ACCESS.get((role, function_name))
             if permission is None:
                 continue
             for function in nodes:
-                for call in self._ctx_calls(function, "action"):
-                    target = self._literal_call_target(call)
+                for call in self._ctx_calls(function, ("action", *shortcuts)):
+                    target = shortcuts.get(call.func.attr) or self._literal_call_target(call)
                     if target is None:
                         errors.append(
                             self._node_error(
@@ -1030,7 +1058,7 @@ class ManifestManager:
                     component_id, module, role,
                     plan_task_ids(prepared.sources[component_id].content) if role == "automation_plan" else (),
                     game_window_recovery=section == "recovery_rules"
-                    and _game_window_recovery(prepared.sources[component_id].tree),
+                    and component_id in prepared.window_recovery_ids,
                 )
         if errors:
             return None, errors
@@ -1048,7 +1076,8 @@ class ManifestManager:
 
         path = source.path.resolve()
         digest = source.component_id.removeprefix(COMPONENT_ID_PREFIX)
-        if cache and path != (self.components_dir / f"{digest}.py").resolve():
+        expected = self.components_dir / f"{digest}.py"
+        if cache and source.path != expected and path != expected.resolve():
             raise ValueError("formal_component_path_invalid")
         key = (path, source.component_id)
         cached = _MODULE_CACHE.get(key) if cache else None
@@ -1287,7 +1316,8 @@ class ManifestManager:
             return False
 
     @staticmethod
-    def _ctx_calls(tree: ast.AST, method: str = "call") -> list[ast.Call]:
+    def _ctx_calls(tree: ast.AST, method: str | tuple[str, ...] = "call") -> list[ast.Call]:
+        methods = (method,) if isinstance(method, str) else method
         return [
             node
             for node in ast.walk(tree)
@@ -1295,7 +1325,7 @@ class ManifestManager:
             and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "ctx"
-            and node.func.attr == method
+            and node.func.attr in methods
         ]
 
     @staticmethod

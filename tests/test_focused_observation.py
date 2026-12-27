@@ -481,6 +481,34 @@ def test_managed_focus_restores_or_retries_attached_focus_a_second_apart(monkeyp
     assert state == {"foreground": 42, "minimized": False}
 
 
+@pytest.mark.parametrize("pid", [7, 8])
+def test_focus_worker_rechecks_game_pid_and_releases_both_queues(pid):
+    """前台线程单独置前失败后，只连接原进程的游戏线程，按相反顺序释放。"""
+    platform = WindowsWindowPlatform.__new__(WindowsWindowPlatform)
+    platform.window_info = lambda hwnd: {"valid": True, "process_id": 7}
+    platform.kernel32 = SimpleNamespace(GetCurrentThreadId=lambda: 5)
+    calls = []
+    results = iter([False, True])
+
+    def thread_id(hwnd, output):
+        if hwnd == 99:
+            return 8
+        output._obj.value = pid
+        return 9
+
+    platform.user32 = SimpleNamespace(
+        GetForegroundWindow=lambda: 99,
+        GetWindowThreadProcessId=thread_id,
+        PeekMessageW=lambda *args: None,
+        AttachThreadInput=lambda *args: calls.append(args) or True,
+        BringWindowToTop=lambda hwnd: None,
+        SetForegroundWindow=lambda hwnd: next(results),
+    )
+    assert platform.request_attached_focus(42, 7, 99) == (pid == 7)
+    extra = [(5, 9, True), (5, 9, False)] if pid == 7 else []
+    assert calls == [(8, 5, True), *extra, (8, 5, False)]
+
+
 def test_attached_focus_releases_the_input_queue_on_native_error():
     """原生置前出错也会释放已连接的输入队列。"""
     platform = WindowsWindowPlatform.__new__(WindowsWindowPlatform)
@@ -544,3 +572,19 @@ def test_focus_checks_interruptions_before_sending_another_request(monkeypatch, 
     with pytest.raises(UserInterruption if interrupt == "cancel" else WindowError):
         platform.focus(42, checkpoint=checkpoint)
     assert requests == [0.0]
+
+
+def test_avif_preserves_bgra_color_and_ignores_padding(tmp_path):
+    """AVIF 直接消费窗口 BGRX 字节，零填充通道不能导致黑图或红蓝颠倒。"""
+    from PIL import Image
+
+    platform = FakeWindowPlatform()
+    platform.width = platform.height = 32
+    session = FocusedAutomationSession(platform, lambda *_: None)
+    session.capture(auto_park_cursor=False)
+    session.image = bytes([12, 80, 225, 0]) * 1024
+    path = tmp_path / "frame.avif"
+    session.save(path)
+    with Image.open(path) as image:
+        assert image.size == (32, 32)
+        assert image.convert("RGB").getpixel((16, 16)) == pytest.approx((225, 80, 12), abs=5)

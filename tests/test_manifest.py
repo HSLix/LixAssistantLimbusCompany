@@ -88,6 +88,8 @@ def _codes(result) -> set[str]:
         ("task.py", 'ctx.condition("recovery.dismiss")', "condition_call_invalid"),
         ("recovery.py", 'ctx.condition("steps.finish")', "component_call_forbidden"),
         ("step.py", 'ctx.call("steps.finish")', "component_call_forbidden"),
+        ("step.py", 'ctx.click((1, 2))', "trusted_action_forbidden"),
+        ("task.py", 'ctx.click((1, 2))', "trusted_action_forbidden"),
         ("step.py", 'ctx.action("control.key_press", key="esc")', "trusted_action_forbidden"),
     ],
 )
@@ -607,3 +609,33 @@ def test_saved_version_rejects_invalid_publication_time(tmp_path, stamp):
     path.write_text(json.dumps(data), encoding="utf-8")
     assert "manifest_field_type_invalid" in _codes(manager.load(result.loaded.manifest_id))
     assert manager.list_manifests() == []
+
+
+def test_saved_static_checks_reuse_only_verified_sources(tmp_path, monkeypatch):
+    """重复加载复用静态分析，改动版本引用或破坏源码仍须报错。"""
+    manager = ManifestManager(tmp_path / "formal")
+    identity = manager.publish(_write_candidate(tmp_path / "candidate")).loaded.manifest_id
+    calls = []
+    parse = manager._parse_sources
+
+    def track(manifest, prepared):
+        calls.append(manifest["manifest_id"])
+        parse(manifest, prepared)
+
+    monkeypatch.setattr(manager, "_parse_sources", track)
+    first = manager.load(identity)
+    second = manager.set_default(identity)
+    assert first.ok and second.ok and first.loaded == second.loaded
+    assert calls == [identity]
+    path = manager.manifests_dir / f"{identity}.json"
+    original = path.read_bytes()
+    data = json.loads(original)
+    step = data["components"].pop("steps.finish")
+    data["components"]["steps.renamed"] = step
+    path.write_text(json.dumps(data), "utf8")
+    assert not manager.load(identity).ok
+    assert len(calls) == 2
+    path.write_bytes(original)
+    source = manager.components_dir / (step["component_id"][7:] + ".py")
+    source.write_bytes(b"broken")
+    assert "component_id_mismatch" in _codes(manager.load(identity))

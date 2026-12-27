@@ -188,6 +188,7 @@ class WorkflowExecutor:
         select_manifest: Callable[[LoadedManifest], None] | None = None,
         game_language: str = "en",
         match_asset: Callable[..., Any] | None = None,
+        color_ratio: Callable[..., float] | None = None,
         ocr: Callable[..., dict[str, Any]] | None = None,
         crop_asset: Callable[..., dict[str, Any]] | None = None,
         stage_asset_crop: Callable[[dict[str, int]], str] | None = None,
@@ -231,6 +232,7 @@ class WorkflowExecutor:
         self.select_manifest = select_manifest
         self.game_language = game_language
         self._match_asset = match_asset
+        self._color_ratio = color_ratio
         self._ocr = ocr
         self._crop_asset = crop_asset
         self._stage_asset_crop = stage_asset_crop
@@ -812,7 +814,7 @@ class WorkflowExecutor:
                 if logical_name in {"control.click", "control.drag", "control.scroll"}:
                     fields = {**fields, "debug_image": self._debug_screenshot() if self._debug_screenshot
                               else {"image_unavailable": True}}
-                elif logical_name in ASSET_MATCH_ACTIONS or logical_name in {"observe.ocr", "observe.stage_asset_crop"}:
+                elif logical_name in ASSET_MATCH_ACTIONS or logical_name in {"observe.ocr", "observe.color_ratio", "observe.stage_asset_crop"}:
                     fields = {**fields, "debug_image": self._observation_evidence()
                               if self._observation_evidence else {"image_unavailable": True}}
                 if logical_name == START_GAME_ACTION and self._game_window_recovered:
@@ -879,7 +881,13 @@ class WorkflowExecutor:
         common = {key: options.pop(key) for key in ("region", "nms", "nms_iou_threshold")}
         return self.match_asset(logical_name, {**common, "_feature_options": options})
 
-    def ocr(self, *, region: dict[str, int] | None = None, min_score: float = 0.0,
+    def color_ratio(self, color, region, tolerance) -> float:
+        """颜色判断沿用观察动作权限，不向工作流暴露像素。"""
+        if self._active_action != "observe" or self._color_ratio is None:
+            raise ExecutionFailure("execution_failed", "Color checks require an observe Trusted Action.")
+        return self._color_ratio(color, region, tolerance)
+
+    def ocr(self, *, region: dict[str, int] | tuple[float, float, float, float] | None = None, min_score: float = 0.0,
             det_options: dict[str, Any] | None = None) -> dict[str, Any]:
         """保持 OCR 的 observe 权限边界，原始失败交由现有执行路径处理。"""
         if self._active_action != "observe" or self._ocr is None:

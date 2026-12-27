@@ -181,3 +181,19 @@ def test_action_debug_preserves_failure_or_interruption(tmp_path, monkeypatch, o
     assert event['inputs']['x'] == 3 and event['inputs']['y'] == 2
     assert event['debug_image']['observation'] == 1
     assert state['result']['status'] != 'success'
+
+
+def test_poll_in_memory_then_attach_only_last_observation(tmp_path):
+    """轮询只刷新内存，同帧检测不重拍，显式日志仅保存最后一帧。"""
+    service, window, manifest = make_service(tmp_path,
+        '    ctx.action("observe.capture_screen", save=False)\n'
+        '    ctx.action("observe.match_asset", asset="ui/claim")\n'
+        '    ctx.action("observe.capture_screen", save=False)\n'
+        '    ctx.action("observe.match_asset", asset="ui/claim")\n'
+        '    ctx.log("完成检查", screenshot=True)\n')
+    entry(tmp_path, "ui/claim")
+    state = finish(service, service.start("steps.drive", {}, manifest_id=manifest))
+    assert state["result"]["status"] == "success"
+    assert window.captures == 2
+    assert [e["observation"] for e in state["trace"] if e["event"] == "screenshot_saved"] == [2]
+    assert [p.name for p in (tmp_path / "evidence").rglob("*.avif")] == ["2.avif"]

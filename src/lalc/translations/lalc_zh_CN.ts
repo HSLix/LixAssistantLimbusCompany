@@ -2,6 +2,16 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en_US">
   <context>
     <name>LALC</name>
+    <message><source>Team order: {0}</source><translation>队伍顺序：{0}</translation></message>
+    <message><source>Check the team order in Mirror settings.</source><translation>请到镜牢设置确认队伍顺序。</translation></message>
+    <message><source>The selected plan is no longer available.</source><translation>所选计划已不可用，请重新选择。</translation></message>
+    <message><source>Start daily routine</source><translation>开始一键日常</translation></message>
+    <message><source>Start Mirror Dungeon</source><translation>开始镜牢</translation></message>
+    <message><source>Runs for this plan</source><translation>本次运行次数</translation></message>
+    <message><source>Custom</source><translation>自定义</translation></message>
+    <message><source>Daily routine</source><translation>一键日常</translation></message>
+    <message><source>Mirror Dungeon</source><translation>镜牢</translation></message>
+    <message><source>Run plan</source><translation>运行计划</translation></message>
     <message><source>Only fill missing settings</source><translation>仅补齐缺项</translation></message>
     <message><source>Resource checks found issues. Open details to review them.</source><translation>资源检查发现问题。请打开详情查看。</translation></message>
     <message><source>Resource checks are complete. You can import now. Conflicting resources will be replaced. Missing page settings will be filled in and existing settings kept.</source><translation>资源检查已完成，可以导入。导入会覆盖冲突的资源。页面配置会补齐缺项，已有设置会保留。</translation></message>

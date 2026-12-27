@@ -208,6 +208,15 @@ wheels = [
 ]
 
 [[package]]
+name = "comtypes"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/cf/cd2f9e605c258d216ae48d86918ecff5bc652de338e090df3df4cd5d0d27/comtypes-1.5.0.tar.gz", hash = "sha256:831ddb867bc17bc89cac525b4f32132ebd4bef1ffe6432406ec9f5d858c1a122", size = 289180, upload-time = "2026-11-09T22:42:37.287Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/dc/818b43a6766800973e1611aeaff55e20cb38e36f3c499db1795838675f44/comtypes-1.5.0-py3-none-any.whl", hash = "sha256:c648ed3b243b1eb3b7cb893a873d1b35104ca1c8922061f4b1efafeb255bacb5", size = 325563, upload-time = "2026-11-09T22:42:35.97Z" },
+]
+
+[[package]]
 name = "cryptography"
 version = "50.0.2"
 source = { registry = "https://pypi.org/simple" }
@@ -453,6 +462,7 @@ automation = [
     { name = "unitypy" },
 ]
 gui = [
+    { name = "comtypes", marker = "sys_platform == 'win32'" },
     { name = "pyside6" },
     { name = "pyside6-fluent-widgets" },
 ]
@@ -476,6 +486,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "comtypes", marker = "sys_platform == 'win32' and extra == 'gui'", specifier = "==1.5.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'automation'", specifier = ">=2.0,<3" },
     { name = "onnxruntime", marker = "(platform_machine != 'AMD64' and platform_machine != 'x86_64' and extra == 'automation') or (sys_platform != 'win32' and extra == 'automation')", specifier = "==1.31.1" },

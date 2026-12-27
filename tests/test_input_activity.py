@@ -151,7 +151,7 @@ def test_run_focus_retries_keep_waiting_after_ten_failures_and_reset_on_input(se
             env.inputs.check()
         assert caught.value.reason == ("cancel" if end == "cancel" else "pause")
     assert len(requests) == (12 if end == "foreground" else 11)
-    assert attached == [(42, 7, 99)] * 2
+    assert attached == [(42, 7, 99)] * 4
     assert requests[1] >= activity[-1] + 10
     assert env.inputs.paused is (end == "replaced")
     requested = [row for row in env.events if row.get("outcome") == "focus_requested"]
@@ -605,8 +605,8 @@ def test_first_start_listens_before_immediate_focus_and_manual_resume_skips_idle
     assert order == ["listen", "focus", "focus"]
 
 
-@pytest.mark.parametrize("stop", [False, True])
-def test_plan_startup_waits_on_activity_and_retries_focus_beyond_ten_attempts(tmp_path, monkeypatch, stop):
+@pytest.mark.parametrize("end", ["stop", "success", "exhausted"])
+def test_plan_startup_waits_on_activity_and_retries_focus_beyond_ten_attempts(tmp_path, monkeypatch, end):
     """启动置前失败也可等待与取消，确认前台前不执行 Plan。"""
     service, window = service_for(tmp_path)
     clock = Clock()
@@ -620,7 +620,7 @@ def test_plan_startup_waits_on_activity_and_retries_focus_beyond_ten_attempts(tm
 
     def attempt(hwnd):
         attempts.append(clock.now)
-        if len(attempts) == 12:
+        if end == "success" and len(attempts) == 12:
             window.foreground = True
         return False
 
@@ -628,7 +628,7 @@ def test_plan_startup_waits_on_activity_and_retries_focus_beyond_ten_attempts(tm
         if attempts and not activity:
             activity.append(clock.now)
             window.backend.monitor.record("鼠标", False, takeover=False)
-        if stop and activity and clock.now >= activity[0] + 2:
+        if end == "stop" and activity and clock.now >= activity[0] + 2:
             service.stop()
 
     platform.user32 = SimpleNamespace(
@@ -641,7 +641,11 @@ def test_plan_startup_waits_on_activity_and_retries_focus_beyond_ten_attempts(tm
                         lambda hwnd, pid, foreground, still_idle: attempt(hwnd), raising=False)
     service.start_plan(use_saved_config=False)
     state = finished(service)
-    if stop:
+    if end == "exhausted":
+        assert len(attempts) == 20
+        assert any(row.get("outcome") == "focus_failed" and "20 次" in row["message"] for row in state["trace"])
+        assert not any(row["event"] == "component_started" for row in state["trace"])
+    elif end == "stop":
         assert state["result"]["failure_code"] == "user_cancelled"
         assert len(attempts) == 1
         assert not any(row["event"] == "component_started" for row in state["trace"])
