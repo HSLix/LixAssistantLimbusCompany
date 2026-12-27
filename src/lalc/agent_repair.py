@@ -392,6 +392,7 @@ class RepairConversation:
             tools.on_page_preview = on_page_preview
             tools.cancelled.clear()
             tools.requested_manifest_id = None
+            tools.handoff = None
             tools.created_files.clear()
             tools.deleted_files.clear()
             tools.knowledge.begin_round()
@@ -587,7 +588,7 @@ class RepairConversation:
                                 stage = "agent"
                             elif kind == "agent_settled":
                                 if tools.requested_manifest_id is not None:
-                                    result = {"status": "recheck", "reason": "executor_handoff",
+                                    result = {"status": "resume", "reason": "executor_handoff", "decision": tools.handoff,
                                               "manifest_id": tools.requested_manifest_id}
                                     if parent_run_id is not None:
                                         result["parent_run_id"] = parent_run_id

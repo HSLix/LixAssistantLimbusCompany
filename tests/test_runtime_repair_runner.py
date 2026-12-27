@@ -62,13 +62,13 @@ def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, mon
         self.tools.requested_manifest_id = None
         self.tools.read_other_runs = _run_policy.options["other_run_logs_enabled"]
         assert self.tools.list_runs()["details"]["run_ids"] == [self.session.parent_run_id]
-        with pytest.raises(ValueError, match="只能 Recheck"):
-            self.tools.recheck(base)
+        with pytest.raises(ValueError, match="只能 Resume"):
+            self.tools.resume(base)
         available = allowed_tools("Repair", "runtime", isolated=True, **{
             name: _run_policy.options[name] for name in ("history_enabled", "knowledge_enabled",
                                                          "manifest_reference_enabled", "runtime_feedback_enabled")
         })
-        assert {"restore_candidate", "read_run_log", "recheck"} <= set(available)
+        assert {"restore_candidate", "read_run_log", "resume"} <= set(available)
         assert not {"read_manifest", "search_agent_sessions", "request_feedback"} & set(available)
         seen.append((self.session.source_manifest_id, request_limit, _run_policy, available))
         candidate = self.host.candidate
@@ -82,13 +82,13 @@ def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, mon
             code = NEW_STEP
         (candidate / "steps.break.py").write_text(code, encoding="utf-8")
         manifest = self.tools.publish("批次测试修复")["details"]["manifest_id"]
-        self.tools.recheck(manifest)
+        self.tools.resume(manifest)
         requests, compactions = (50, 10) if request_limit == 100 else (40, 0)
         for number in range(1, requests + 1):
             self.log.record({"type": "lalc_request", "requests": number})
         for number in range(1, compactions + 1):
             self.log.record({"type": "lalc_compaction_request", "requests": number})
-        return {"status": "recheck", "manifest_id": manifest, "requests": requests, "compaction_requests": compactions}
+        return {"status": "resume", "manifest_id": manifest, "requests": requests, "compaction_requests": compactions}
 
     monkeypatch.setattr(ApplicationService, "start_plan", start)
     monkeypatch.setattr(RepairConversation, "run", model)

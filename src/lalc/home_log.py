@@ -40,6 +40,11 @@ class HomeLog(QWidget):
         self.fold.clicked.connect(lambda: self.expand(self.content.isHidden()))
         row(box, StrongBodyLabel(label("运行日志", "Run log")), self.status, None,
             self.full, self.zoom, self.fold)
+        self.ai_status = BodyLabel()
+        self.ai_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.ai_status.setWordWrap(True)
+        box.addWidget(self.ai_status)
+        self.ai_status.hide()
         self.content = QWidget()
         box.addWidget(self.content, 1)
         layout = QVBoxLayout(self.content)
@@ -109,6 +114,7 @@ class HomeLog(QWidget):
         self.jump()
 
     def finish(self, text):
+        self.ai_status.hide()
         self.clock.stop()
         self.summary = text
         self.tick()
@@ -219,6 +225,11 @@ class HomeLog(QWidget):
                 if seq <= self.sequence:
                     continue
                 self.sequence = seq
+            if record.get("ai_status"):
+                self.ai_status.setText(record["message"])
+                self.ai_status.show()
+            elif record.get("event") in {"run_started", "agent_recheck_started", "agent_returned", "run_finished"}:
+                self.ai_status.hide()
             entry = _run_log_entry(record)
             if not entry:
                 continue

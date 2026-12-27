@@ -38,6 +38,8 @@ class RepairTools:
         self.platform = platform
         self.cancelled = threading.Event()
         self.requested_manifest_id = None
+        self.handoff = None
+        self.active_manifest_id = None
         self.recheck_manifest_ids: set[str] | None = None
         self.run_state = None
         self.require_publish_summary = require_publish_summary
@@ -76,7 +78,7 @@ class RepairTools:
                        "delete_component": self.delete_component,
                        "add_component": self.add_component, "add_recovery_rule": self.add_recovery_rule,
                        "validate_and_publish": self.publish, "trial_run": self.trial_run,
-                       "read_run_state": self.read_run_state, "recheck": self.recheck,
+                       "read_run_state": self.read_run_state, "resume": self.resume, "report_status": self.report_status,
                        "list_runs": self.list_runs, "read_run_log": self.read_run_log,
                        "search_run_logs": self.search_run_logs,
                        "preview_crop": self.preview_crop, "remove_asset": self.remove_asset,
@@ -456,16 +458,39 @@ class RepairTools:
             raise ValueError("当前入口没有活动 RunState。")
         return self.text(self.run_state.snapshot())
 
-    def recheck(self, manifest_id):
-        """登记本轮终结式交接；实际调用只能由父 Run 执行器完成。"""
-        if self.run_state is None:
-            raise ValueError("当前入口没有待恢复 Run。")
+    def report_status(self, message):
+        """将一句当前工作说明写入父 Run 的业务日志。"""
+        if self.run_state is None or not isinstance(message, str) or not message.strip() or len(message) > 300:
+            raise ValueError("运行修复状态需要 1–300 字。")
+        from .agent_diagnostics import redact
+        self.host.service._emit("component_log", {"level": "info", "ai_status": True,
+            "message": "[AI] " + redact(" ".join(message.split()), keys=self.log.keys)})
+        return self.text({"ok": True})
+
+    def resume(self, manifest_id=None, *, action="execute", logical_name=None, inputs=None, **extra):
+        """交还父 Run。可改用同角色组件，也可直接返回原调用需要的值。"""
+        if self.run_state is None or self.handoff is not None:
+            raise ValueError("当前没有可交接的修复请求。")
+        if action not in ("execute", "return") or set(extra) - {"value"}:
+            raise ValueError("未知交接方式或参数。")
+        if action == "execute" and extra or action == "return" and (logical_name is not None or inputs is not None):
+            raise ValueError("execute 和 return 的参数不能混用。")
+        manifest_id = manifest_id if manifest_id is not None else self.active_manifest_id
         if self.recheck_manifest_ids is not None and manifest_id not in self.recheck_manifest_ids:
-            raise ValueError("评测只能 Recheck 本次尝试中发布的 Manifest。")
+            raise ValueError("评测只能 Resume 本次尝试中发布的 Manifest。")
         ManifestReference(self.host.manager).read(manifest_id)
-        result = self.text({"manifest_id": manifest_id, "handoff": "recheck"})
+        decision = {"manifest_id": manifest_id, "action": action, **extra}
+        if logical_name is not None:
+            if not isinstance(logical_name, str) or not logical_name.strip():
+                raise ValueError("无效逻辑名。")
+            decision["logical_name"] = logical_name
+        if inputs is not None:
+            if not isinstance(inputs, dict):
+                raise ValueError("inputs 应为对象。")
+            decision["inputs"] = inputs
         self.requested_manifest_id = manifest_id
-        return result
+        self.handoff = decision
+        return self.text({"handoff": "resume", **decision})
 
     def trial_run(self, manifest_id, *, logical_name=None, inputs=None, use_saved_config=True, run_state=None):
         """串行执行已保存版本；取消整轮时先停止运行并等输入释放，再返回宿主。"""

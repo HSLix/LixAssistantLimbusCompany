@@ -5,8 +5,8 @@ from datetime import datetime
 
 
 RUNTIME_REPAIR_REQUEST = (
-    "Runtime 修复：仅修复当前失败入口，保留原调用者。完成后先填写修复说明并 Publish，"
-    "再调用 recheck(manifest_id) 交还执行权；无须输出成功声明或独立试运行。\n"
+    "Runtime 修复：保留原调用者。调查和验证时用 report_status 简述进展。仅改代码时需要先发布。"
+    "调用 resume 交还执行权，避免重复已完成的操作。\n"
 )
 
 
@@ -51,8 +51,8 @@ RUNTIME_GUIDANCE = """# Runtime 修复入口
 本轮由当前 Run 的故障触发，使用同一 Repair Session。只修复证据支持的问题，非必要不修改调用约定。
 Plan 的 execute 仅接收 ctx；配置和运行进度从 ctx.run_state.task_repetitions / settings 读取，业务代码可修改，框架恢复计数只读。
 read_run_state 只供查看，Agent 无直接修改状态权限。不可变历史源码可参考，修改仅在本 Session Candidate。
-修改后调用 validate_and_publish(summary="简述本次修复问题") 保存版本，再 recheck(manifest_id) 交回 Runtime。
-recheck 是终结式交接，之后不得继续工具调用；它不声明运行成功。Runtime 仅重调当前失败入口，不提供独立 trial_run。
+修改后调用 validate_and_publish(summary="简述本次修复问题") 保存版本，再 resume(manifest_id) 交回 Runtime。
+resume 是终结式交接，之后不得继续工具调用。execute 可指定同角色逻辑名与输入，默认重调失败入口。若已经处理完毕，用 return 直接返回原契约要求的值。省略版本沿用当前版本。
 规则歧义、失败及再次执行结果由程序组织为后续反馈；同一恢复过程共用模型请求额度。
 """
 

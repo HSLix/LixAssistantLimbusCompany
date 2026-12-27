@@ -148,9 +148,9 @@ def execute(ctx, *, value: int) -> str:
         published = read_json(self.tools.call("validate_and_publish", {"summary": "修复失败入口"}))
         assert published["details"]["ok"]
         selected = published["details"]["manifest_id"]
-        handoff = read_json(self.tools.call("recheck", {"manifest_id": selected}))
+        handoff = read_json(self.tools.call("resume", {"manifest_id": selected}))
         assert not handoff.get("isError")
-        return {"status": "recheck", "manifest_id": selected, "requests": 1, "round": self.log.group}
+        return {"status": "resume", "manifest_id": selected, "requests": 1, "round": self.log.group}
     monkeypatch.setattr(RepairConversation, "run", round)
     service = ApplicationService(tmp_path, manifest_manager=manager)
     state = _finished(service, service.start("tasks.run", {"value": 4}, manifest_id=base))
@@ -177,10 +177,10 @@ def execute(ctx, *, value: int) -> str:
     # 相同存储和身份可在 Developer 入口继续，不继承原 Run 执行权。
     from lalc.developer_session import DeveloperSession
     continued = DeveloperSession(service, seen[0][0], entry="gui").conversation()
-    assert continued.entry == "gui" and "recheck" not in continued.allowed
+    assert continued.entry == "gui" and "resume" not in continued.allowed
 
 
-@pytest.mark.parametrize("outcome", ["failed", "recheck"])
+@pytest.mark.parametrize("outcome", ["failed", "resume"])
 def test_runtime_repair_does_not_announce_retry_without_valid_handoff(tmp_path, monkeypatch, outcome):
     from uuid import uuid4
     from lalc.agent_repair import RepairConversation
@@ -213,13 +213,13 @@ def test_rule_limit_hands_off_and_step_success_resets_counter(tmp_path, monkeypa
         counts.append(self.tools.run_state.recovery_count)
         (self.host.candidate / json.loads((self.host.candidate / "manifest.json").read_text(encoding="utf-8"))["components"]["steps.break"]["source_path"]).write_text(NEW_STEP, encoding="utf-8")
         saved = read_json(self.tools.call("validate_and_publish", {"summary": "修复反复失败"}))["details"]["manifest_id"]
-        return {"status": "recheck", "manifest_id": saved, "requests": 1}
+        return {"status": "resume", "manifest_id": saved, "requests": 1}
     monkeypatch.setattr(RepairConversation, "run", round)
     service = ApplicationService(tmp_path, manifest_manager=manager)
     state = _finished(service, service.start("tasks.run", {"value": 1}, manifest_id=base))
     assert state["result"]["status"] == "success" and counts == [0], state["result"].get("traceback", state["result"])
     trace = state["trace"]
-    assert sum(row["event"] == "recovery_rule_returned" and row["phase"] == "recover" for row in trace) == 4
+    assert sum(row["event"] == "recovery_rule_returned" and row["phase"] == "recover" for row in trace) == 3
     assert sum(row["event"] == "agent_invoked" for row in trace) == 1
 
 
@@ -274,3 +274,47 @@ def test_developer_trial_never_starts_runtime_agent(tmp_path, monkeypatch):
     with service.activity("Agent"):
         state = _finished(service, service.start("steps.break", {"value": 1}, manifest_id=base, _developer_trial=True))
     assert state["result"]["status"] == "failure" and service._runtime_chat is None
+
+
+def test_resume_returns_to_waiting_parent_and_rejects_wrong_type(tmp_path, monkeypatch):
+    """原组件失败后不重复操作，错误类型不能直接交给父调用。"""
+    from lalc.agent_repair import RepairConversation
+    manager = ManifestManager(tmp_path)
+    broken = NEW_STEP.replace('return f"step-new:{value}"', 'raise ValueError("broken")')
+    base = _publish(tmp_path, manager, step_source=broken)
+    runtime_settings(tmp_path)
+    values = iter([123, "resolved"])
+
+    async def handoff(self, *args, **kwargs):
+        self.tools.handoff = None
+        self.tools.report_status("核对按钮")
+        self.tools.resume(action="return", value=next(values))
+        return {"status": "resume", "decision": self.tools.handoff, "requests": 1}
+
+    monkeypatch.setattr(RepairConversation, "run", handoff)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    state = _finished(service, service.start("tasks.run", {"value": 4}, manifest_id=base))
+    assert state["result"]["output"] == ["task-old", "resolved", "sub-old"]
+    assert sum(row["event"] == "resume_rejected" for row in state["trace"]) == 1
+    assert not any(row["event"] == "step_reinvocation_started" for row in state["trace"])
+
+
+def test_resume_executes_named_replacement_with_own_inputs(tmp_path, monkeypatch):
+    """替代组件可以更名，原父组件拿到替代组件的实际输出。"""
+    from lalc.agent_repair import RepairConversation
+    manager = ManifestManager(tmp_path)
+    broken = NEW_STEP.replace('return f"step-new:{value}"', 'raise ValueError("broken")')
+    base = _publish(tmp_path, manager, step_source=broken)
+    runtime_settings(tmp_path)
+
+    async def handoff(self, *args, **kwargs):
+        self.tools.add_component("replacement.py", "steps.alternative", NEW_STEP)
+        saved = self.tools.publish("替换入口")["details"]["manifest_id"]
+        self.tools.resume(saved, logical_name="steps.alternative", inputs={"value": 91})
+        return {"status": "resume", "decision": self.tools.handoff, "requests": 1}
+
+    monkeypatch.setattr(RepairConversation, "run", handoff)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    state = _finished(service, service.start("tasks.run", {"value": 4}, manifest_id=base))
+    assert state["result"].get("output") == ["task-old", "step-new:91", "sub-old"], state["result"]
+    assert manager.default_manifest_id() != state["working_manifest_id"]

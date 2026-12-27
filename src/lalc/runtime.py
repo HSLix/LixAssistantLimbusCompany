@@ -201,7 +201,7 @@ class WorkflowExecutor:
         run_state: RunState | None = None,
         page_resources: PageJsonResources | None = None,
         recovery_limit: int = 10,
-        repair: Callable[[dict[str, Any]], str | None] | None = None,
+        repair: Callable[[dict[str, Any]], str | dict | None] | None = None,
     ) -> None:
         self.task_results: list[dict[str, Any]] = []
         self.component_timings: dict[str, tuple[int, int]] = {}
@@ -574,6 +574,7 @@ class WorkflowExecutor:
             while True:
                 self.gate.checkpoint()
                 execute = False
+                target, arguments = logical_name, inputs
                 if isinstance(error, GameWindowUnavailable) and self.has_game_window_recovery():
                     self.recover_game_window(error, logical_name=logical_name, failed_call_id=call_id)
                     execute = True
@@ -620,14 +621,29 @@ class WorkflowExecutor:
                         raise RecoveryTerminated("execution_failed", str(failure), cause=failure) from failure
                     if manifest_id is None:
                         self._end_recovery(logical_name, error)
+                    decision = manifest_id if isinstance(manifest_id, dict) else {}
+                    if decision:
+                        manifest_id = decision.get("manifest_id") or self.manifest.manifest_id
+                        target = decision.get("logical_name", logical_name)
+                        arguments = decision.get("inputs", inputs)
+                    direct = decision.get("action") == "return"
                     loaded = self.manifest_manager.load(manifest_id)
                     candidate = loaded.loaded
-                    replacement = candidate.components.get(logical_name) if candidate else None
-                    if not loaded.ok or replacement is None or replacement.role != original.role:
+                    replacement = candidate.components.get(target) if candidate else None
+                    if not loaded.ok or not direct and (replacement is None or replacement.role != original.role):
                         error = ExecutionFailure("manifest_selection_rejected", "; ".join(e.message for e in loaded.errors)
-                                                 or "恢复入口必须保留原逻辑名及角色。")
+                                                 or "恢复目标必须存在且与原组件角色相同。")
                         self.emit("manifest_selection_rejected", {"manifest_id": manifest_id, "reason": str(error)})
                         must_agent = True
+                        continue
+                    try:
+                        if direct:
+                            output = self._resume_output(original, decision.get("value"))
+                        else:
+                            self.prepare_inputs(replacement, arguments)
+                    except (InputValidationError, OutputValidationError) as invalid:
+                        self.emit("resume_rejected", {"logical_name": target, "reason": str(invalid)})
+                        error, must_agent = invalid, True
                         continue
                     self.select_manifest(candidate)
                     self.manifest = candidate
@@ -635,19 +651,27 @@ class WorkflowExecutor:
                         self.attempted_manifest_ids.append(manifest_id)
                     self.emit("working_manifest_selected", {"manifest_id": manifest_id,
                               "recovery_id": self._recovery_key})
+                    if direct:
+                        self.gate.checkpoint()
+                        self.emit("agent_returned", {"logical_name": logical_name, "recovery_id": self._recovery_key,
+                                                     "manifest_id": manifest_id, "return_value": _trace_value(output)})
+                        return output
                     recheck, must_agent = True, False
-                    continue
-                current = self.manifest.components[logical_name]
-                fields = {"logical_name": logical_name, "component_id": current.component_id,
+                    if not decision:
+                        continue
+                current = self.manifest.components[target]
+                fields = {"logical_name": target, "interrupted_entry": logical_name, "component_id": current.component_id,
                           "recovery_id": self._recovery_key, "parent_call_id": parent_call_id,
                           "attempt_call_id": self._next_call_id}
                 self.emit("step_reinvocation_started" if current.role == "step" else "workflow_reinvocation_started", fields)
                 try:
                     call_id = self._next_call_id
                     result = self._invoke_component(
-                        logical_name, current, _json_copy(inputs), parent_call_id=parent_call_id,
+                        target, current, _json_copy(arguments), parent_call_id=parent_call_id,
                         agent_recheck=recheck and self.repair is not None,
                     )
+                    if recheck and self.repair is not None:
+                        result = self._resume_output(original, result)
                     self.emit("step_reinvocation_returned" if current.role == "step" else "workflow_reinvocation_returned", fields)
                     if current.role == "step":
                         self.run_state._recovery_count = 0
@@ -658,23 +682,29 @@ class WorkflowExecutor:
                     if interrupted.reason == "cancel" or current.role != "step":
                         raise
                     try:
-                        return self._resume_step(logical_name, current, inputs, parent_call_id, interrupted)
+                        return self._resume_step(target, current, arguments, parent_call_id, interrupted)
                     except GameWindowUnavailable as exited:
                         error = exited
                 except GameWindowUnavailable as interrupted:
                     error = interrupted
                 except EnvironmentFailure:
                     raise
-                except (ExecutionFailure, InputValidationError) as interrupted:
+                except (ExecutionFailure, InputValidationError, OutputValidationError) as interrupted:
                     error = interrupted
                 self.emit("step_reinvocation_failed" if current.role == "step" else "workflow_reinvocation_failed",
                           {**fields, **_exception_fields(error)})
                 self.emit("step_interrupted" if current.role == "step" else "workflow_interrupted",
                           {**fields, **_exception_fields(error)})
-                recheck, must_agent = False, False
+                must_agent = recheck and self.repair is not None
+                recheck = False
         finally:
             if outermost:
                 self._recovery_key = None
+
+    @staticmethod
+    def _resume_output(original, value):
+        """以等待中的旧调用者契约校验交接值，不能只信任新组件的签名。"""
+        return _normalize_output(value, get_type_hints(original.module.execute)["return"])
 
     def _end_recovery(self, logical_name, error):
         """无 Agent 可接续时保留失败归属；重启耗尽终止整个 Run。"""

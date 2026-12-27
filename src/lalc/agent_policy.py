@@ -27,7 +27,7 @@ MANIFEST_REFERENCE_TOOLS = ("list_manifests", "read_manifest", "read_manifest_so
 HISTORY_TOOLS = ("list_game_versions", "search_agent_sessions", "read_agent_session")
 RUNTIME_TOOLS = tuple(name for name in BASE_TOOLS if name not in {"remove_asset", "restore_asset", "trial_run"}) + (
     "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid",
-    "request_feedback", "read_run_state", "recheck")
+    "request_feedback", "read_run_state", "resume", "report_status")
 MODE_TOOLS = {"Construct": frozenset(BASE_TOOLS + GUI_TOOLS + PAGE_TOOLS),
               "Repair": frozenset(BASE_TOOLS + GUI_TOOLS)}
 ENTRY_TOOLS = {"gui": frozenset(BASE_TOOLS + GUI_TOOLS + PAGE_TOOLS), "cli": frozenset(BASE_TOOLS),

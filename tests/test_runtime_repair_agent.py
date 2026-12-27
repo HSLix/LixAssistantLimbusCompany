@@ -41,7 +41,7 @@ def test_real_pi_recheck_ends_round_without_another_request_and_resumes_parent(t
         if number == 3:
             return tool("validate_and_publish", {"summary": "修复运行时失败，保留调用约定"})
         if number == 4:
-            return tool("recheck", {"manifest_id": manager.list_manifests()[0]["manifest_id"]})
+            return tool("resume", {"manifest_id": manager.list_manifests()[0]["manifest_id"]})
         return answer("unexpected extra request")
 
     server["respond"] = respond
@@ -56,7 +56,7 @@ def test_real_pi_recheck_ends_round_without_another_request_and_resumes_parent(t
         chat = service._runtime_chat
         assert chat is not None
         rows = list(read_events(chat.log.root / "events.jsonl"))
-        assert any(row["event"].get("status") == "recheck" for row in rows)
+        assert any(row["event"].get("status") == "resume" for row in rows)
         handoff = read_json(chat.log.root / "round-1/result.json")
         assert handoff["parent_run_id"] == state["run_id"]
         assert handoff["manifest_id"] == state["working_manifest_id"]
@@ -74,7 +74,7 @@ def test_real_pi_recheck_ends_round_without_another_request_and_resumes_parent(t
         assert manager.load(state["working_manifest_id"]).loaded.manifest["AdditionalMessage"] == "修复运行时失败，保留调用约定"
         assert manager.default_manifest_id() == base
         tools = {item["function"]["name"] for item in server["calls"][0]["tools"]}
-        assert {"read_run_state", "recheck"} <= tools
+        assert {"read_run_state", "resume"} <= tools
         assert not {"trial_run", "remove_asset", "restore_asset", "knowledge_git", "request_feedback"} & tools
     finally:
         service.shutdown()
@@ -146,7 +146,7 @@ def test_evaluation_filters_actual_tools_and_skill_paths(tmp_path, agent_server)
         first = server["calls"][0]
         assert str(disabled) not in json.dumps(first["messages"], ensure_ascii=False)
         tools = {item["function"]["name"] for item in first["tools"]}
-        assert {"read_run_state", "restore_candidate", "list_runs", "recheck"} <= tools
+        assert {"read_run_state", "restore_candidate", "list_runs", "resume"} <= tools
         assert not {"read_agent_session", "knowledge_read", "read_manifest", "request_feedback"} & tools
         chat = service._runtime_chat
         rejected = next(item for item in chat.history if item.get("toolName") == "read")

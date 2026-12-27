@@ -1025,6 +1025,8 @@ class ApplicationService:
         self._emit("agent_invoked", {"level": "warning", "session_id": chat.session.identity, **context})
         chat.tools.run_state = self._active_executor.run_state
         chat.tools.runtime_gate = self._gate
+        chat.tools.handoff = None
+        chat.tools.active_manifest_id = context["manifest_id"]
         settings = load_settings(self.data_root, side="user") if policy is None else policy.settings
         arguments = SimpleNamespace(**{field: settings[field] for field in FIELDS}, ask_api_key=False, pi="pi")
         prompt = RUNTIME_REPAIR_REQUEST + json.dumps(context, ensure_ascii=False)
@@ -1051,6 +1053,8 @@ class ApplicationService:
                    "round": result.get("round"), "recovery_id": context["recovery_id"],
                    "requests_remaining": self._runtime_remaining, "result": result})
         self._gate.checkpoint()
+        if result.get("status") == "resume":
+            return result.get("decision") or {"action": "execute", "manifest_id": result["manifest_id"]}
         return result.get("manifest_id") if result.get("status") == "recheck" else None
 
     def _finish_plan_task(self, event, result, duration):
