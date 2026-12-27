@@ -23,12 +23,12 @@ def test_global_options_survive_provider_and_side_saves(tmp_path):
     for side in ("developer", "user"):
         assert settings.load_settings(tmp_path, side=side, for_use=False)["max_requests"] == 100
     settings.save_options(tmp_path, history_enabled=False, runtime_feedback_enabled=True,
-                          recovery_limit=3, automatic_repair_default=False)
+                          recovery_limit=3)
     settings.save_selection(tmp_path, "user", "deepseek", enabled=True)
     settings.save_settings(tmp_path, {"provider": "llama.cpp", "model": "local", "max_requests": 7})
     document = settings.settings_document(tmp_path)
     assert not document["history_enabled"] and document["runtime_feedback_enabled"]
-    assert document["recovery_limit"] == 3 and not document["automatic_repair_default"]
+    assert document["recovery_limit"] == 3 and "automatic_repair_default" not in document
     assert document["user_provider"] == "deepseek" and document["user_enabled"]
     assert settings.load_settings(tmp_path, for_use=False)["max_requests"] == 7
     before = (tmp_path / "agent-settings.json").read_bytes()

@@ -159,8 +159,8 @@ def execute(ctx, *, value: int) -> str:
     assert [remaining for _, remaining, _ in seen] == [2, 1]
     assert len({identity for identity, _, _ in seen}) == 1
     assert [snapshot["settings"]["progress"]["attempts"] for _, _, snapshot in seen] == [1, 2]
-    assert state["default_update"]["status"] == "changed"
-    assert service.manifest_manager.default_manifest_id() == state["working_manifest_id"]
+    assert state["default_update"] is None
+    assert service.manifest_manager.default_manifest_id() == base
     assert service._runtime_chat.tools.run_state is None
     run_id = state["run_id"]
     live = [row for row in service.ui_snapshot()["log_records"] if row["event"] in AI_REPAIR_MESSAGES]
@@ -223,9 +223,8 @@ def test_rule_limit_hands_off_and_step_success_resets_counter(tmp_path, monkeypa
     assert sum(row["event"] == "agent_invoked" for row in trace) == 1
 
 
-@pytest.mark.parametrize("finish,automatic,update", [("completed", True, True), ("completed", False, False),
-                                                    ("interrupted", True, False), ("cancelled", True, False)])
-def test_default_selection_uses_plan_completion_not_all_task_success(tmp_path, finish, automatic, update):
+@pytest.mark.parametrize("finish", ["completed", "interrupted", "cancelled"])
+def test_run_completion_preserves_selected_default(tmp_path, finish):
     manager = ManifestManager(tmp_path)
     broken = NEW_STEP.replace('return f"step-new:{value}"', 'raise ExecutionFailure("broken")').replace(
         "from lalc import step", "from lalc import step, ExecutionFailure")
@@ -241,12 +240,11 @@ def test_default_selection_uses_plan_completion_not_all_task_success(tmp_path, f
     repaired = NEW_STEP.replace('    return f"step-new:{value}"', '    if value < 0:\n        raise ExecutionFailure("task failed")\n    return f"step-new:{value}"').replace("from lalc import step", "from lalc import step, ExecutionFailure")
     selected = _publish(tmp_path, manager, step_source=repaired)
     assert manager.set_default(base).ok
-    save_options(tmp_path, automatic_repair_default=automatic)
     choices = iter([selected])
     service = ApplicationService(tmp_path, manifest_manager=manager, recovery_choice=lambda *_: next(choices, None))
     state = _finished(service, service.start_plan(manifest_id=base))
-    assert manager.default_manifest_id() == (selected if update else base)
-    assert bool(state["default_update"]) == update
+    assert manager.default_manifest_id() == base
+    assert state["default_update"] is None
     if finish == "completed":
         assert state["result"]["status"] == "completed" and not state["result"]["all_tasks_succeeded"]
 
@@ -262,7 +260,7 @@ def test_default_write_rejection_does_not_change_successful_execution(tmp_path, 
     service = ApplicationService(tmp_path, manifest_manager=manager, recovery_choice=lambda *_: selected)
     state = _finished(service, service.start_plan(manifest_id=base))
     assert state["result"]["status"] == "completed"
-    assert state["default_update"]["status"] == "failed" and manager.default_manifest_id() == base
+    assert state["default_update"] is None and manager.default_manifest_id() == base
 
 
 def test_developer_trial_never_starts_runtime_agent(tmp_path, monkeypatch):

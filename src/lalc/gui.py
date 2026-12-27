@@ -1855,9 +1855,21 @@ class UserWindow(MainWindow):
         versions = self.host.manager.list_manifests()
         current = self.host.manager.default_manifest_id()
         latest = versions[0]['manifest_id'] if versions else None
+        self.policy.mark_seen(latest)
+        outcomes = {}
+        from .run_logs import retained_runs, run_summary
+        for run_id in sorted(retained_runs(self.service.data_root), reverse=True)[:100]:
+            try:
+                row = run_summary(self.service.data_root, run_id)
+                if row['finished_at']:
+                    outcomes.setdefault(row['working_manifest_id'], row['status'])
+            except (OSError, ValueError):
+                continue
         for version in versions:
             identity = version['manifest_id']
             marks = []
+            if identity in outcomes:
+                marks.append(label("最近运行 ", "Last run ") + outcomes[identity])
             if identity == current:
                 marks.append(tr('Current version'))
             if identity == latest:

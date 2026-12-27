@@ -25,7 +25,7 @@ PROVIDERS = {"llama.cpp", "deepseek", "splash", "openai-compatible"}
 SETTINGS_LOCK = threading.RLock()
 OPTION_DEFAULTS = {"manifest_reference_enabled": True, "history_enabled": True, "runtime_feedback_enabled": False,
                    "other_run_logs_enabled": True,
-                   "automatic_repair_default": True, "recovery_limit": 10, "knowledge_enabled": True,
+                   "recovery_limit": 10, "knowledge_enabled": True,
                    "context_image_limit": 12, "context_compaction_mode": "ratio",
                    "context_compaction_ratio": 30, "context_compaction_tokens": 20000,
                    "context_summary_min_tokens": 2000, "context_deepseek_limit": 400000,
@@ -108,6 +108,7 @@ def settings_document(data_root: Path, overrides: dict | None = None) -> dict:
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if not isinstance(saved, dict):
         raise ValueError("Agent settings must be a JSON object")
+    saved.pop("automatic_repair_default", None)
     options = checked_options(saved)
     if "profiles" not in saved:
         repair = overrides or {}

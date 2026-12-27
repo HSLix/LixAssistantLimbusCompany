@@ -98,7 +98,6 @@ class ApplicationService:
         self.on_runtime_feedback = None
         self._runtime_chat = None
         self._runtime_session_key = None
-        self._run_options = {"automatic_repair_default": True}
         self._run_idle_seconds: int | None = None
         self._ocr_warnings: set[str] = set()
         self._state: dict[str, Any] = {
@@ -282,7 +281,7 @@ class ApplicationService:
                 normalized_inputs = WorkflowExecutor.prepare_inputs(component, inputs)
                 from .agent_settings import settings_document
                 options = (settings_document(self.data_root) if _agent_policy is None else
-                           {**_agent_policy.options, "automatic_repair_default": False})
+                           dict(_agent_policy.options))
                 idle_seconds = load_application_settings(self.data_root).get("input_idle_seconds")
             except (InputValidationError, OSError, TypeError, ValueError) as error:
                 raise StartError("inputs_invalid", str(error)) from error
@@ -296,7 +295,6 @@ class ApplicationService:
             if remote_trial:
                 entry["remote_operation_id"] = remote.operation_id
             run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config)
-            self._run_options = options
             self._agent_policy = _agent_policy
             self._run_idle_seconds = idle_seconds
             self._runtime_allowed = (options["user_enabled"] and not _developer_trial
@@ -1089,16 +1087,6 @@ class ApplicationService:
                     })
                 except TraceWriteError:
                     self.logger.exception("Component timing summary write failed")
-            update = None
-            normal = result.get("status") in {"success", "completed"} and not result.get("fatal")
-            if (normal and self._run_options["automatic_repair_default"]
-                    and self._state["working_manifest_id"] != self._state["base_manifest_id"]
-                    and self._state["working_manifest_id"] != self.manifest_manager.default_manifest_id()):
-                selected = self.manifest_manager.set_default(self._state["working_manifest_id"])
-                update = {"status": "changed" if selected.ok else "failed",
-                          "manifest_id": self._state["working_manifest_id"],
-                          "errors": [error.as_dict() for error in selected.errors]}
-            self._state["default_update"] = update
             self._release_run_lock()
             self._state.update(phase="finished", paused=False, pause_info=None, resume_pending=False,
                                default_manifest_id=self.manifest_manager.default_manifest_id(), result=result)

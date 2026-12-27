@@ -72,7 +72,7 @@ def test_real_pi_recheck_ends_round_without_another_request_and_resumes_parent(t
         round_stats, = summary["rounds"]
         assert (round_stats["provider"], round_stats["model"]) == ("llama.cpp", "gemma4-test")
         assert manager.load(state["working_manifest_id"]).loaded.manifest["AdditionalMessage"] == "修复运行时失败，保留调用约定"
-        assert manager.default_manifest_id() == state["working_manifest_id"]
+        assert manager.default_manifest_id() == base
         tools = {item["function"]["name"] for item in server["calls"][0]["tools"]}
         assert {"read_run_state", "recheck"} <= tools
         assert not {"trial_run", "remove_asset", "restore_asset", "knowledge_git", "request_feedback"} & tools

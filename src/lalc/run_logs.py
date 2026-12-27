@@ -283,6 +283,7 @@ def run_summary(root, run_id, *, check=lambda: None):
     if isinstance(result.get("all_tasks_succeeded"), bool):
         summary["all_tasks_succeeded"] = result["all_tasks_succeeded"]
     return {"run_id": run_id, "started_at": start.get("recorded_at"), "finished_at": end.get("recorded_at"),
+            "working_manifest_id": end.get("working_manifest_id", start.get("base_manifest_id")),
             "duration_seconds": duration, "status": result.get("status", "unknown"),
             "logical_name": start.get("logical_name"), "manifest_id": start.get("base_manifest_id"),
             "source": "agent_trial" if trial is True else "user" if trial is False else "unknown",

@@ -17,6 +17,14 @@ class VersionPolicy:
         self.warning = ""
         current = self.manager.default_manifest_id()
         versions = self.manager.list_manifests()
+        self.seen_path = self.path.with_name("workflow-seen.json")
+        self.seen = current
+        self.badge = None
+        try:
+            if self.seen_path.is_file():
+                self.seen = json.loads(self.seen_path.read_text("utf8"))["latest"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         try:
             if self.path.exists():
                 value = json.loads(self.path.read_text("utf8"))["pin"]
@@ -32,9 +40,21 @@ class VersionPolicy:
             self.pin = current
             owner.add_warning(str(exc))
 
+    def mark_seen(self, latest):
+        """仅记录已展示的列表，不改变固定版本或正在运行的版本。"""
+        if latest and self.seen != latest:
+            atomic_write_json(self.seen_path, {"latest": latest})
+            self.seen = latest
+        if self.badge is not None:
+            self.badge.hide()
+
     def display(self, current, latest):
         """分清本次实际版本与下次选择策略。"""
         editor = self.owner.editor
+        if self.badge is None:
+            from qfluentwidgets import DotInfoBadge
+            self.badge = DotInfoBadge.error(parent=editor.version.parentWidget(), target=editor.version)
+        self.badge.setVisible(bool(latest and latest != self.seen))
         mode = label("固定版本", "Pinned") if self.pin else label("自动跟随最新", "Follow latest")
         identity = (self.pin or current or "—")[:8]
         pending = latest and not self.pin and latest != current
