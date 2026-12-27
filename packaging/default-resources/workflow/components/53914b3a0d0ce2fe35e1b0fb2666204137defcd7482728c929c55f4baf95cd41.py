@@ -7,7 +7,7 @@
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr
 
 POPUP_NAME = "Failed to login via Steam"
 # 弹窗文案：Failed to login via Steam. Please check your Steam login status and try again at a later time.
@@ -25,11 +25,8 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _popup_visible(ctx: RunContext) -> bool:
-    """刷新截图后整屏 OCR，命中弹窗文案即认为弹窗存在。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
+def _popup_visible(items: list[dict]) -> bool:
+    """检查整屏 OCR 是否命中弹窗文案。"""
     joined = " ".join(str(item.get("text", "")) for item in items if item.get("text"))
     return POPUP_KEYWORD in _norm(joined)
 
@@ -47,9 +44,9 @@ def _optimize_network(ctx: RunContext) -> None:
     )
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文字，不在检测阶段点击或重启。"""
-    found = _popup_visible(ctx)
+    found = _popup_visible(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found
 
@@ -62,7 +59,7 @@ def recover(ctx: RunContext) -> None:
         ctx.action("control.restart_game")
         ctx.log(f"等待游戏启动 {STARTUP_WAIT_SECONDS} 秒")
         ctx.action("observe.wait", seconds=STARTUP_WAIT_SECONDS)
-        if not _popup_visible(ctx):
+        if not _popup_visible(recovery_ocr(ctx)["items"]):
             ctx.log(f"第{attempt}次重启后未再出现 {POPUP_NAME} 弹窗，交还主流程处理")
             return
         ctx.log(

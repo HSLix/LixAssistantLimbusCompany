@@ -1,5 +1,18 @@
 # Recovery Rule 编写与排查
 
+需要文字的规则使用以下签名。执行器在本轮首个需要文字的 detect 中截图并做一次整屏 OCR，随后向每条声明该参数的规则传入独立副本。空的 items 也表示识别已完成。
+
+```python
+from lalc import recovery_ocr, ocr_items_in_region
+
+def detect(ctx, *, global_ocr: dict | None = None) -> bool:
+    result = recovery_ocr(ctx, global_ocr)
+    items = ocr_items_in_region(result, (380, 270, 520, 150))
+    return any("服务器发生错误" in item["text"] for item in items)
+```
+
+传入的字典与 `observe.ocr` 返回值相同。仅当参数为 None 时，`recovery_ocr` 才自行截图并识别。需要区域判断时按 1280×720 基准框筛选文字中心，不再裁图识别。detect 使用共享结果时不要刷新当前帧。无需文字的规则和窗口规则仍用 `detect(ctx) -> bool`。在 `recover(ctx) -> None` 里用 `recovery_ocr(ctx)` 获取新帧，同一轮轮询内复用该帧的结果。
+
 - 正常 Connecting／Combat Tips／Now Loading 在 Workflow 集中等待，见同目录 `dispatch-and-wait.md`。Recovery Rule 处理正常业务之外的错误弹窗等外部中断，不把正常加载未完成一律变成异常。
 - detect 依据目标异常的独特特征，防止正常画面误触发和不同异常互相误匹配。外观相似、靠文案区分的弹窗优先考虑 OCR；共有背景和 Confirm 按钮不足以区分异常。
 - recover 只做当前匹配状态的一次有意义推进，如点击或一段有界等待，留出状态变化时间。不要在规则里循环到整条异常链彻底消失；内部轮询同样必须有界，耗尽可记录当前情况并返回，交执行器重新调用业务入口验证。

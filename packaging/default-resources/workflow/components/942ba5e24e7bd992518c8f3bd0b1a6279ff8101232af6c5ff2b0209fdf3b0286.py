@@ -7,7 +7,7 @@
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr, ocr_items_in_region
 
 STATE_NAME = "游戏标题界面"
 # 标题界面左下角的 Clear all caches，是本状态最独特的稳定特征。
@@ -94,22 +94,9 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _region(meta: dict, box: tuple[int, int, int, int]) -> dict[str, int]:
-    """把 1280x720 基准框换算成当前客户区像素矩形。"""
-    width, height = int(meta["width"]), int(meta["height"])
-    x, y, w, h = box
-    return {
-        "x": x * width // 1280,
-        "y": y * height // 720,
-        "width": max(1, w * width // 1280),
-        "height": max(1, h * height // 720),
-    }
-
-
-def _connecting(ctx: RunContext, meta: dict) -> bool:
-    """在当前帧右上角区域做一次 OCR，命中 Connecting 即认为已进入加载过渡。"""
-    result = ctx.action("observe.ocr", region=_region(meta, CONNECTING_BOX)) or {}
-    items = result.get("items") or []
+def _connecting(result: dict) -> bool:
+    """检查同一帧右上角的 Connecting 提示。"""
+    items = ocr_items_in_region(result, CONNECTING_BOX)
     return "connecting" in _norm("".join(str(item.get("text", "")) for item in items))
 
 
@@ -122,12 +109,6 @@ def _title_visible(ctx: RunContext) -> list[dict]:
     return ctx.match_all(TITLE_ASSET)
 
 
-def _ocr_items(ctx: RunContext) -> list[dict]:
-    """对当前帧做一次整屏 OCR，返回全部文字项；同一份结果供标题文字兜底与弹窗互斥共用。"""
-    result = ctx.action("observe.ocr") or {}
-    return list(result.get("items") or [])
-
-
 def _title_ocr_hit(items: list[dict]) -> bool:
     """整屏 OCR 条目合并后的文本是否命中标题界面文案（Clear all caches／清除所有缓存）。
 
@@ -138,40 +119,17 @@ def _title_ocr_hit(items: list[dict]) -> bool:
     return any(keyword in text for keyword in TITLE_TEXT_KEYWORDS)
 
 
-def _title_state_visible(ctx: RunContext, meta: dict) -> bool:
-    """模板或整屏 OCR 任一命中即认为当前帧仍在标题界面；模板已命中时跳过 OCR。"""
-    if _title_visible(ctx):
-        return True
-    return _title_ocr_hit(_ocr_items(ctx))
+def _popup_text(result: dict) -> str:
+    """仅合并文字中心落在弹窗内的条目，避免标题页其他文字干扰互斥判断。"""
+    items = ocr_items_in_region(result, POPUP_TEXT_BOX)
+    return _norm("".join(str(item.get("text", "")) for item in items))
 
 
-def _popup_text(items: list[dict], meta: dict) -> str:
-    """从同一帧的整屏 OCR 条目中筛出弹窗文案区内的文字，合并成规范化文本，供全部弹窗关键字互斥复用。
-
-    同一份 observe.ocr（省略 region，整屏识别）结果同时供 Server Error、Steam 登录失败、
-    Cannot operate、网络连接不稳定、客户端版本和追加下载等关键字判断，不再为每个关键字单独识别。
-    只保留文字中心落在弹窗文案区内的条目：标题界面其他文字（版本号、公告等）相邻拼接
-    可能凑出无关关键字，导致本规则误判为「弹窗仍在」而把标题界面留给别的规则。
-    """
-    area = _region(meta, POPUP_TEXT_BOX)
-    left, top = area["x"], area["y"]
-    right, bottom = left + area["width"], top + area["height"]
-    texts: list[str] = []
-    for item in items:
-        center = item.get("centerxy") or ()
-        if len(center) < 2:
-            continue
-        x, y = int(center[0]), int(center[1])
-        if left <= x < right and top <= y < bottom:
-            texts.append(str(item.get("text", "")))
-    return _norm("".join(texts))
-
-
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察标题界面特征，不在检测阶段点击；下载询问、Steam 登录失败或 Server Error 弹窗仍在时不参与。"""
-    meta = ctx.action("observe.capture_screen")
-    items = _ocr_items(ctx)
-    text = _popup_text(items, meta)
+    result = recovery_ocr(ctx, global_ocr)
+    items = result["items"]
+    text = _popup_text(result)
     if any(keyword in text for keyword in DOWNLOAD_POPUP_KEYWORDS):
         ctx.log(
             f"下载询问弹窗仍在{STATE_NAME}上，不属于本规则职责，"
@@ -233,11 +191,11 @@ def recover(ctx: RunContext) -> None:
 
         for poll in range(1, POLLS_PER_CLICK + 1):
             ctx.action("observe.wait", seconds=POLL_SECONDS)
-            meta = ctx.action("observe.capture_screen")
-            if _connecting(ctx, meta):
+            result = recovery_ocr(ctx)
+            if _connecting(result):
                 ctx.log(f"第{attempt}次点击后右上角出现 Connecting，已离开{STATE_NAME}，交还主流程")
                 return
-            if not _title_state_visible(ctx, meta):
+            if not _title_visible(ctx) and not _title_ocr_hit(result["items"]):
                 ctx.log(
                     f"第{attempt}次点击后未出现 Connecting，但标题特征已消失，"
                     f"认为已离开{STATE_NAME}，交还主流程",

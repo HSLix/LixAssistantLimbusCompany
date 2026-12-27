@@ -6,7 +6,7 @@
 import re
 import time
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr
 
 POPUP_NAME = "Cannot operate the game"
 # 弹窗文案：Cannot operate the game. Shutting down now.
@@ -29,16 +29,8 @@ POLL_INTERVAL_SECONDS = 3
 TITLE_SETTLE_SECONDS = 5
 
 
-def _screen_text(ctx: RunContext, *, save: bool = True) -> str:
-    """
-    刷新截图并返回整屏 OCR 合并后的规范化小写文本。
-
-    save=False 时只更新内存帧、不落盘，供等待期间的轮询减少证据占用。
-    关键词与 OCR 原文都用同一套小写 + 空白折叠，避免 OCR 换行或多余空格拆开短语。
-    """
-    ctx.action("observe.capture_screen", save=save)
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
+def _screen_text(items: list[dict]) -> str:
+    """合并整屏 OCR 条目并按弹窗判据规范化。"""
     merged = " ".join(str(item.get("text", "")) for item in items if item.get("text"))
     return re.sub(r"\s+", " ", merged).strip().lower()
 
@@ -81,15 +73,15 @@ def _wait_title_flag(ctx: RunContext) -> bool:
         if remaining <= 0:
             return False
         ctx.action("observe.wait", seconds=min(POLL_INTERVAL_SECONDS, remaining))
-        text = _screen_text(ctx, save=False)
+        text = _screen_text(recovery_ocr(ctx, save=False)["items"])
         if _game_started(ctx, text):
             return True
     return False
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文字，不在检测阶段点击。"""
-    text = _screen_text(ctx)
+    text = _screen_text(recovery_ocr(ctx, global_ocr)["items"])
     found = any(keyword in text for keyword in POPUP_KEYWORDS)
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found

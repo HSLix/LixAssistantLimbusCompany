@@ -11,7 +11,7 @@ to download the update.，下方一个居中 Confirm（实测文字中心 (656,4
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr
 
 POPUP_NAME = "追加下载提示"
 # 正文第一行，最独特的识别特征；Run 653/654 现场连续多帧稳定识别。
@@ -45,18 +45,8 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _screen_text(ctx: RunContext) -> str:
-    """刷新截图并返回整屏 OCR 合并后的规范化文本。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
-    return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
-
-
-def _current_text(ctx: RunContext) -> str:
-    """对当前已捕获帧整屏 OCR，返回规范化文本；不刷新截图。"""
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
+def _screen_text(items: list[dict]) -> str:
+    """合并同一帧的整屏文字，供弹窗和标题判断复用。"""
     return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
 
 
@@ -69,13 +59,13 @@ def _ready(ctx: RunContext) -> bool:
     """当前帧是否已回到标题界面且没有挡住流程的弹窗。"""
     if not ctx.match(READY_ASSET):
         return False
-    text = _current_text(ctx)
+    text = _screen_text(ctx.action("observe.ocr")["items"])
     return not any(keyword in text for keyword in BLOCKING_KEYWORDS)
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗正文文案，不在检测阶段重启或点击。"""
-    text = _screen_text(ctx)
+    text = _screen_text(recovery_ocr(ctx, global_ocr)["items"])
     found = TITLE_KEYWORD in text and any(keyword in text for keyword in BODY_KEYWORDS)
     ctx.log(f"检测 {POPUP_NAME}：命中证据 [{_evidence(text)}]，判定 {found}")
     return found
@@ -83,7 +73,7 @@ def detect(ctx: RunContext) -> bool:
 
 def recover(ctx: RunContext) -> None:
     """重启游戏让启动器下载追加数据，重启后最多等 10 分钟观察是否回到可识别界面。"""
-    text = _screen_text(ctx)
+    text = _screen_text(recovery_ocr(ctx)["items"])
     if TITLE_KEYWORD not in text:
         ctx.log(f"{POPUP_NAME} 已消失，本次不重启")
         return

@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 import lalc.application as application_module
 from lalc.application import ApplicationService
 from lalc.manifest import ManifestManager
+from lalc.runtime import RunGate, WorkflowExecutor
 
 
 TASK = '''"""Recovery task."""
@@ -118,6 +120,124 @@ def detect(ctx) -> bool:
 def recover(ctx) -> None:
     {recover}
 '''
+
+
+def test_shared_ocr_is_isolated_and_expires_after_each_detection_round(tmp_path: Path) -> None:
+    """旧签名可混用，规则修改副本不影响其他规则，恢复和下一轮重新取帧。"""
+    manager = ManifestManager(tmp_path)
+    rules = {
+        "a": _rule('global_ocr["items"].clear()\n    return False').replace("detect(ctx)", "detect(ctx, global_ocr=None)"),
+        "b": _rule("return False"),
+        "c": _rule(
+            'return bool(global_ocr["items"])',
+            'ctx.action("observe.capture_screen")\n    ctx.action("observe.ocr")',
+        ).replace("detect(ctx)", "detect(ctx, *, global_ocr: dict | None = None)"),
+    }
+    manifest_id = _publish(tmp_path, manager, step_source=FAIL_STEP, rules=rules)
+    frames = iter([["first"], ["after"], []])
+    actions = []
+
+    def emit(event, fields):
+        if event == "trusted_action_started":
+            actions.append(fields["logical_name"])
+
+    executor = WorkflowExecutor(
+        manager.load(manifest_id).loaded, RunGate(), emit, manifest_manager=manager,
+        capture_screen=lambda *args, **kwargs: {"width": 1280, "height": 720},
+        ocr=lambda **kwargs: {"items": [{"text": text} for text in next(frames)]},
+    )
+    assert executor._recover_rules() == (True, None)
+    assert actions == ["observe.capture_screen", "observe.ocr"] * 2
+    assert executor._recover_rules() == (False, None)
+    assert actions == ["observe.capture_screen", "observe.ocr"] * 3
+
+
+@pytest.fixture(scope="module")
+def default_recovery():
+    """按快照入口加载实际交付的恢复规则。"""
+    root = Path(__file__).parents[1] / "packaging" / "default-resources"
+    index = json.loads((root / "snapshot.json").read_bytes())
+    manifest_id = next(obj["id"] for obj in index["objects"] if obj["kind"] == "workflow")
+    manager = ManifestManager(root / "workflow")
+    result = manager.load(manifest_id)
+    assert result.ok, result.errors
+    return manager, result.loaded
+
+
+def test_default_recovery_uses_one_full_screen_ocr_even_when_empty(default_recovery) -> None:
+    manager, manifest = default_recovery
+    calls = []
+
+    def capture(save, **kwargs):
+        calls.append("capture")
+        return {"width": 1280, "height": 720}
+
+    def recognize(**kwargs):
+        calls.append(kwargs["region"])
+        return {"region": {"x": 0, "y": 0, "width": 1280, "height": 720}, "items": []}
+
+    executor = WorkflowExecutor(
+        manifest, RunGate(), lambda *_: None, manifest_manager=manager,
+        capture_screen=capture, ocr=recognize, match_asset=lambda *args, **kwargs: [],
+    )
+    assert executor._recover_rules() == (False, None)
+    assert calls == ["capture", None]
+    assert all(count == 1 for count, _ in executor.component_timings.values())
+    assert len(executor.component_timings) == len(manifest.recovery_rules) - 1
+
+
+def test_default_detect_fallback_and_title_exclusion(default_recovery) -> None:
+    """在两倍分辨率下，服务器错误弹窗应排除被它遮挡的标题界面。"""
+    _, manifest = default_recovery
+    result = {
+        "region": {"x": 0, "y": 0, "width": 2560, "height": 1440},
+        "items": [{"text": "服务器发生错误", "centerxy": [1280, 680]},
+                  {"text": "Clear all caches", "centerxy": [500, 1300]}],
+    }
+    ctx = Mock()
+    ctx.match.return_value = None
+    ctx.match_all.return_value = []
+    ctx.action.side_effect = lambda name, **kwargs: result if name == "observe.ocr" else []
+    for name, rule in manifest.recovery_rules.items():
+        if rule.game_window_recovery:
+            continue
+        expected = name == "recovery.popup_server_error"
+        ctx.action.reset_mock()
+        assert rule.module.detect(ctx, global_ocr=result) is expected
+        ctx.action.assert_not_called()
+        assert rule.module.detect(ctx) is expected
+        assert [call.args[0] for call in ctx.action.call_args_list] == ["observe.capture_screen", "observe.ocr"]
+
+
+@pytest.mark.parametrize("name,frames", [
+    ("popup_server_error", [[("Connecting", 2230, 100)], [("Connecting", 300, 500)]]),
+    ("title_to_main", [[("Connecting", 2230, 100)]]),
+    ("popup_unstable_network", [[("网络连接不稳定", 1280, 680)],
+                                [("清除所有缓存", 1400, 600)], [("清除所有缓存", 500, 1300)]]),
+])
+def test_default_recover_filters_full_screen_items_once_per_frame(default_recovery, name, frames) -> None:
+    """连接提示和标题文字都按放大后的原区域筛选，不额外裁图识别。"""
+    _, manifest = default_recovery
+    observations = []
+    pending = iter(frames)
+
+    def action(action_name, **kwargs):
+        if action_name == "observe.capture_screen":
+            observations.append("capture")
+        if action_name == "observe.ocr":
+            observations.append(kwargs.get("region"))
+            return {
+                "region": {"x": 0, "y": 0, "width": 2560, "height": 1440},
+                "items": [{"text": text, "centerxy": [x, y]} for text, x, y in next(pending)],
+            }
+        return None
+
+    ctx = Mock()
+    ctx.match.return_value = None
+    ctx.match_all.return_value = []
+    ctx.action.side_effect = action
+    manifest.recovery_rules[f"recovery.{name}"].module.recover(ctx)
+    assert observations == ["capture", None] * len(frames)
 
 
 @pytest.mark.parametrize("phase", ["detect", "recover", "reinvoke", "choice", "trial", "condition"])

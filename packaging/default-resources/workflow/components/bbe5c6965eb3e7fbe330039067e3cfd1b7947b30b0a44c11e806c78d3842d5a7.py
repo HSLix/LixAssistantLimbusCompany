@@ -1,7 +1,7 @@
 """处理标题界面开始下载数据后的下载中状态，等待数据下载结束。"""
 import re
 
-from lalc import RunContext, normalize_match_text
+from lalc import RunContext, recovery_ocr, normalize_match_text
 
 STATE_NAME = "下载中"
 # 下载询问弹窗属于 recovery.popup_download_notice 的职责，本规则必须与其互斥。
@@ -41,13 +41,6 @@ SIZE_PROGRESS = re.compile(
 )
 
 
-def _ocr_items(ctx: RunContext) -> list[dict]:
-    """刷新截图并返回整屏 OCR 条目。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    return list(result.get("items") or [])
-
-
 def _popup_text(items: list[dict]) -> str:
     """把整屏 OCR 条目合并成规范化文本，供下载询问弹窗互斥判断；不刷新截图。"""
     return normalize_match_text(
@@ -83,9 +76,9 @@ def _download_hints(items: list[dict]) -> list[str]:
     return hints
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察下载中的特征文字；下载询问弹窗仍在时不参与，避免规则歧义。"""
-    items = _ocr_items(ctx)
+    items = recovery_ocr(ctx, global_ocr)["items"]
     if _popup_visible(items):
         ctx.log(f"下载询问弹窗仍在，不属于{STATE_NAME}状态")
         return False
@@ -101,7 +94,7 @@ def recover(ctx: RunContext) -> None:
     last_hint = ""
     for poll in range(max_polls):
         waited = int(poll * POLL_SECONDS)
-        items = _ocr_items(ctx)
+        items = recovery_ocr(ctx)["items"]
         if _popup_visible(items):
             ctx.log("下载询问弹窗重新出现，交回弹窗恢复规则处理", level="warning")
             return

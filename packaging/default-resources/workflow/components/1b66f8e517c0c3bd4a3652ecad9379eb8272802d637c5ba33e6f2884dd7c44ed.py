@@ -13,7 +13,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr
 
 POPUP_NAME = "Server is under Scheduled Maintenance"
 # 弹窗文案：Server is under Scheduled Maintenance.
@@ -51,42 +51,24 @@ def _items_text(items: list[dict]) -> tuple[str, str]:
     return _norm(raw), re.sub(r"\s+", " ", raw).strip().lower()
 
 
-def _read(ctx: RunContext) -> tuple[str, str]:
-    """刷新截图并整屏 OCR，返回 (规范化文本, 清洗原文)；不点击。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    return _items_text(result.get("items") or [])
-
-
-def _visible(ctx: RunContext) -> bool:
-    """当前帧是否压着服务端维护通知：只看整屏 OCR 文案。"""
-    return POPUP_KEYWORD in _read(ctx)[0]
-
-
-def _current_norm_text(ctx: RunContext) -> str:
-    """对当前已捕获帧整屏 OCR，返回规范化文本；不刷新截图。"""
-    result = ctx.action("observe.ocr") or {}
-    return _items_text(result.get("items") or [])[0]
-
-
 def _ready(ctx: RunContext) -> bool:
     """当前帧是否已回到标题界面（刚启动／刚登录）且没有挡住流程的弹窗。"""
     if not ctx.match(READY_ASSET):
         return False
-    text = _current_norm_text(ctx)
+    text = _items_text(ctx.action("observe.ocr")["items"])[0]
     return not any(keyword in text for keyword in BLOCKING_KEYWORDS)
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察通知文案，不在检测阶段点击或等待。"""
-    found = _visible(ctx)
+    found = POPUP_KEYWORD in _items_text(recovery_ocr(ctx, global_ocr)["items"])[0]
     ctx.log(f"检测 {POPUP_NAME} 通知：{found}")
     return found
 
 
 def recover(ctx: RunContext) -> None:
     """按弹窗时间有界等待到维护结束（再+1 分钟），点一次 Close 后交回主流程。"""
-    norm, raw = _read(ctx)
+    norm, raw = _items_text(recovery_ocr(ctx)["items"])
     if POPUP_KEYWORD not in norm:
         ctx.log(f"{POPUP_NAME} 通知已消失，无需等待")
         return

@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
-  "manifest_id": "aa0baa58-e07b-46b2-8097-540c50bbcd37",
-  "AdditionalMessage": "移除计划开头的标题检测与自动点击，直接调度已选任务。",
-  "published_at": "2026-12-27T01:37:12.314650+00:00",
+  "manifest_id": "76da5bfa-e292-4ea0-87e3-871bb9c42856",
+  "AdditionalMessage": "恢复检测每轮共享一次全屏 OCR，保留新版模板匹配与任务调度。",
+  "published_at": "2026-12-27T12:19:11.555025+00:00",
   "components": {
     "plan": {
       "component_id": "sha256:33dfff6225e501f244aa9cf6789d65fc3122ef1cdf474d4f055a056e408f62e3"
@@ -397,46 +397,46 @@
   },
   "recovery_rules": {
     "recovery.downloading": {
-      "component_id": "sha256:6f3e38c3f92a65120e17baffce560d3702ee626c668827af9871677396ffec71"
+      "component_id": "sha256:bbe5c6965eb3e7fbe330039067e3cfd1b7947b30b0a44c11e806c78d3842d5a7"
     },
     "recovery.game_window": {
       "component_id": "sha256:4d1ca0ac78b83444440aa6e546a8826134029cb91f6953461e49953d6305b376"
     },
     "recovery.popup_cannot_operate": {
-      "component_id": "sha256:9aa6648b31fa7beae4cd3b587638ad79110f0c724168d8757dc795aa5754dc96"
+      "component_id": "sha256:0980eee9bc2f17bca17b70845bd91fd26a954f482e55ef769f45c3992505cfbb"
     },
     "recovery.popup_client_outdated": {
-      "component_id": "sha256:2c4a3f35cc135129455764e07695677ff89ac0f74c97b42445e423f2ff823615"
+      "component_id": "sha256:671b6fb81ec2809adefc5a435d50c5932c946d4a4557ce77cbbb86add30a8f1e"
     },
     "recovery.popup_could_not_load_notice": {
-      "component_id": "sha256:509a00ff047fec872f8414b2cab52ce5b7dea312be3188a4ac7ff954e85b7084"
+      "component_id": "sha256:df9005f9eb6a05bb48cb920719faa02bd2d99ea14d14ffa7a23a4c7626ed2e89"
     },
     "recovery.popup_download_notice": {
-      "component_id": "sha256:ab3c60f20656193f940347f8bfa0cf21192f9574423a7f8578d330ae8462898d"
+      "component_id": "sha256:f369c1e80525c1b5eb9bf4e0b6c74bf812aa39149e7100a48fab39160187578a"
     },
     "recovery.popup_failed_login_steam": {
-      "component_id": "sha256:d48da3d1348ac16385ea69ab358ca0415f4aa65c5196c7c44c72b2de76f703f0"
+      "component_id": "sha256:53914b3a0d0ce2fe35e1b0fb2666204137defcd7482728c929c55f4baf95cd41"
     },
     "recovery.popup_login_reward": {
-      "component_id": "sha256:99fde51700778e87054081ad344828d8903167777061c8a34a6e3a32e8d00f9c"
+      "component_id": "sha256:650e8661d5da78d35a3cbe0856a34964d0ce7e61a0c07b34f71b75c3f4904d9d"
     },
     "recovery.popup_new_download": {
-      "component_id": "sha256:12c5a9395b1106169313ee839a5e52eef2fda61c163af6e181fc6142137c5bc2"
+      "component_id": "sha256:c2e7db8c1221a28dde23da8f81b38167068fbfeb676d852e51755792c65fa66e"
     },
     "recovery.popup_request_already_processed": {
-      "component_id": "sha256:600578c6560171a9ea5af5935c94957305de5447f5b750241c6095d7902e8d26"
+      "component_id": "sha256:2cc22c96929c9a47d1b65506f27d8b3e108301e675d8a88e6e6e37398f54d505"
     },
     "recovery.popup_server_error": {
-      "component_id": "sha256:7aa46f6b3cf0621b7bb6dfde9136389ed2c9004e98b8f44ba15b0f3878ae8307"
+      "component_id": "sha256:434180e97c560ed253ae2d81e8d73d0061a61f09a131dcb65328b6bf495c699f"
     },
     "recovery.popup_server_maintenance": {
-      "component_id": "sha256:f2829266b4de6abece14fff11f7d97be94d201420591afe391148b5f64cb22b7"
+      "component_id": "sha256:1b66f8e517c0c3bd4a3652ecad9379eb8272802d637c5ba33e6f2884dd7c44ed"
     },
     "recovery.popup_unstable_network": {
-      "component_id": "sha256:259299fc64fa31d76ea462b921a1f62ad6fa88b532cc768351cd827b6f2c64f1"
+      "component_id": "sha256:e32bc4ca3d645e9396213ae6e5b1eedfcad0eae624b597eb8410edb3472467d4"
     },
     "recovery.title_to_main": {
-      "component_id": "sha256:c7b8b04aed29245ce57532d51fae9cb6ceb0f7cad63ff458e25091a8668f4eed"
+      "component_id": "sha256:942ba5e24e7bd992518c8f3bd0b1a6279ff8101232af6c5ff2b0209fdf3b0286"
     }
   }
 }

@@ -9,7 +9,7 @@
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr
 
 POPUP_NAME = "Game client is not up to date"
 # 弹窗文案：Game client is not up to date. / Please update to the latest version.
@@ -31,37 +31,29 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _current_text(ctx: RunContext) -> str:
-    """对当前已捕获帧整屏 OCR，返回规范化文本；不刷新截图。"""
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
+def _screen_text(items: list[dict]) -> str:
+    """合并同一帧的整屏文字，供弹窗和标题判断复用。"""
     return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
-
-
-def _visible(ctx: RunContext) -> bool:
-    """刷新截图后判断当前帧是否压着本弹窗。"""
-    ctx.action("observe.capture_screen")
-    return POPUP_KEYWORD in _current_text(ctx)
 
 
 def _ready(ctx: RunContext) -> bool:
     """当前帧是否已回到标题界面且没有挡住流程的弹窗。"""
     if not ctx.match(READY_ASSET):
         return False
-    text = _current_text(ctx)
+    text = _screen_text(ctx.action("observe.ocr")["items"])
     return not any(keyword in text for keyword in BLOCKING_KEYWORDS)
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文案，不在检测阶段点击或重启。"""
-    found = _visible(ctx)
+    found = POPUP_KEYWORD in _screen_text(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found
 
 
 def recover(ctx: RunContext) -> None:
     """重启游戏（让启动器拉取新版本），重启后最多等待 10 分钟观察是否回到可识别界面。"""
-    if POPUP_KEYWORD not in _current_text(ctx):
+    if POPUP_KEYWORD not in _screen_text(recovery_ocr(ctx)["items"]):
         ctx.log(f"{POPUP_NAME} 弹窗已消失，无需重启")
         return
 

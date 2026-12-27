@@ -14,7 +14,7 @@ step.mirror_rewards_acquired 负责，本规则不应匹配。
 """
 import re
 
-from lalc import RunContext, normalize_match_text
+from lalc import RunContext, recovery_ocr, normalize_match_text
 
 POPUP_NAME = "活动签到板"
 # 签到方格文字，规范化后形如 day3、day10；至少识别到这么多个才认定签到板在场
@@ -36,13 +36,6 @@ CONFIRM_FALLBACK = (655, 472)
 ENTER_WAIT_SECONDS = 1.0
 # 点击后留给界面变化的时间
 SETTLE_SECONDS = 1.5
-
-
-def _ocr_items(ctx: RunContext) -> list[dict]:
-    """刷新截图并返回整屏 OCR 条目。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    return list(result.get("items") or [])
 
 
 def _texts(items: list[dict]) -> list[str]:
@@ -112,9 +105,9 @@ def _click_close(ctx: RunContext, items: list[dict]) -> None:
     ctx.action("control.click", x=center[0], y=center[1])
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察签到板特征，不在检测阶段按键或点击。"""
-    found = _board_visible(_ocr_items(ctx))
+    found = _board_visible(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME}：{found}")
     return found
 
@@ -126,7 +119,7 @@ def recover(ctx: RunContext) -> None:
     移动目标的问题），等待 1 秒后重新观察：签到板已消失就交回主流程，仍能看到 X 才用鼠标
     点击；到账弹窗在等待后叠上来时改点 Confirm，不点击被它挡住的 X。
     """
-    items = _ocr_items(ctx)
+    items = recovery_ocr(ctx)["items"]
     if not _board_visible(items):
         ctx.log(f"{POPUP_NAME} 已消失，交回主流程")
         return
@@ -138,7 +131,7 @@ def recover(ctx: RunContext) -> None:
     ctx.log(f"在{POPUP_NAME}上按 Enter，等待 {ENTER_WAIT_SECONDS} 秒后重新观察")
     ctx.action("control.key_press", key="enter")
     ctx.action("observe.wait", seconds=ENTER_WAIT_SECONDS)
-    items = _ocr_items(ctx)
+    items = recovery_ocr(ctx)["items"]
     if not _board_visible(items):
         ctx.log(f"按 Enter 后{POPUP_NAME}已消失，交回主流程")
         return

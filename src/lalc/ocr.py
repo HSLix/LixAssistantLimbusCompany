@@ -39,6 +39,27 @@ def normalize_match_text(
     return "".join(char for char in normalized if char.isalnum()) if alnum_only else normalized
 
 
+def recovery_ocr(ctx, global_ocr: dict | None = None, *, save: bool = True) -> dict:
+    """优先用本轮整屏结果，未传入时才通过观察动作截图并识别。"""
+    if global_ocr is not None:
+        return global_ocr
+    ctx.action("observe.capture_screen", save=save)
+    return ctx.action("observe.ocr")
+
+
+def ocr_items_in_region(result: dict, box: tuple[int, int, int, int]) -> list[dict]:
+    """按 1280×720 基准框 (x, y, 宽, 高) 筛选整屏 OCR，保留原图坐标和顺序。"""
+    width, height = result["region"]["width"], result["region"]["height"]
+    x, y, w, h = box
+    left, top = x * width // 1280, y * height // 720
+    right = left + max(1, w * width // 1280)
+    bottom = top + max(1, h * height // 720)
+    return [
+        item for item in result["items"]
+        if left <= item["centerxy"][0] < right and top <= item["centerxy"][1] < bottom
+    ]
+
+
 def ocr_condition_args(result: dict[str, Any]) -> dict[str, list[str] | list[list[int]]]:
     """将已有 OCR 条目投影为 Condition 参数；保留顺序和原图坐标，不触发识别。"""
     texts: list[str] = []

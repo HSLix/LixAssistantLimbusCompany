@@ -105,6 +105,19 @@ def test_manifest_rejects_invalid_condition_calls(tmp_path: Path, name, statemen
     assert code in _codes(result)
 
 
+@pytest.mark.parametrize("old,new", [
+    ("detect(ctx)", "detect(ctx, *, unrelated=None)"),
+    ("detect(ctx)", "detect(ctx, *, global_ocr)"),
+    ("detect(ctx)", "detect(ctx, global_ocr={})"),
+    ("recover(ctx)", "recover(ctx, *, global_ocr=None)"),
+    ("def detect(ctx)", 'RECOVERY_SCOPE = "game_window"\ndef detect(ctx, *, global_ocr=None)'),
+])
+def test_reject_invalid_recovery_ocr_signatures(tmp_path: Path, old, new) -> None:
+    sources = {**SOURCES, "recovery.py": SOURCES["recovery.py"].replace(old, new)}
+    result = ManifestManager(tmp_path / "formal").publish(_write_candidate(tmp_path / "candidate", sources=sources))
+    assert "signature_invalid" in _codes(result)
+
+
 def test_validate_does_not_allocate_manifest_id_before_publish(tmp_path: Path, monkeypatch) -> None:
     """校验完整导入但不分配 Manifest ID，正式发布才建立持久身份。"""
 

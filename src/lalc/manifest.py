@@ -777,16 +777,20 @@ class ManifestManager:
         functions = self._top_functions(tree)
         for name, return_name in (("detect", "bool"), ("recover", "None")):
             nodes = functions.get(name, [])
+            allow_ocr = name == "detect" and not _game_window_recovery(tree)
             if len(nodes) != 1:
                 errors.append(
                     ValidationError(
                         "recovery_callable_invalid", f"Recovery Rule must define exactly one {name} function.", logical_name
                     )
                 )
-            elif not self._simple_ctx_signature(nodes[0], return_name):
+            elif not self._recovery_signature(nodes[0], return_name, allow_ocr=allow_ocr):
+                signature = f"{name}(ctx) -> {return_name}"
+                if allow_ocr:
+                    signature += " or detect(ctx, *, global_ocr=None) -> bool"
                 errors.append(
                     self._node_error(
-                        "signature_invalid", f"{name} must have signature {name}(ctx) -> {return_name}.", logical_name, nodes[0]
+                        "signature_invalid", f"{name} must have signature {signature}.", logical_name, nodes[0]
                     )
                 )
         self._reject_role_decorators(tree, logical_name, errors)
@@ -1259,20 +1263,26 @@ class ManifestManager:
             )
 
     @staticmethod
-    def _simple_ctx_signature(
-        function: ast.FunctionDef | ast.AsyncFunctionDef, return_name: str
+    def _recovery_signature(
+        function: ast.FunctionDef | ast.AsyncFunctionDef, return_name: str, *, allow_ocr: bool
     ) -> bool:
+        """只有普通 detect 可以额外接收默认值为 None 的全屏 OCR。"""
         args = function.args
         return_annotation = function.returns
         return_valid = (
             isinstance(return_annotation, ast.Name) and return_annotation.id == return_name
         ) or (return_name == "None" and isinstance(return_annotation, ast.Constant) and return_annotation.value is None)
+        extra = args.args[1:] + args.kwonlyargs
+        defaults = args.defaults + args.kw_defaults
+        if extra or defaults:
+            if not (allow_ocr and [arg.arg for arg in extra] == ["global_ocr"]
+                    and len(defaults) == 1 and isinstance(defaults[0], ast.Constant)
+                    and defaults[0].value is None):
+                return False
         return (
             not isinstance(function, ast.AsyncFunctionDef)
             and not args.posonlyargs
-            and [item.arg for item in args.args] == ["ctx"]
-            and not args.defaults
-            and not args.kwonlyargs
+            and len(args.args) >= 1 and args.args[0].arg == "ctx"
             and args.vararg is None
             and args.kwarg is None
             and return_valid

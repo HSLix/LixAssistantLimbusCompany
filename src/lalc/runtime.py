@@ -688,12 +688,23 @@ class WorkflowExecutor:
 
     def _recover_rules(self, *, game_window: bool = False):
         """完整检测一轮；零匹配不伪称已恢复，多匹配或规则错误交 Agent。"""
+        from .ocr import recovery_ocr
+
+        shared_ocr = None
+
+        def global_ocr():
+            """在首个需要文字的 detect 调用帧内截图，给每条规则独立副本。"""
+            nonlocal shared_ocr
+            if shared_ocr is None:
+                shared_ocr = recovery_ocr(self.context)
+            return deepcopy(shared_ocr)
+
         matches = []
         for name, rule in sorted(self.manifest.recovery_rules.items()):
             if rule.game_window_recovery != game_window:
                 continue
             try:
-                matched = self._invoke_recovery_rule(name, rule, "detect")
+                matched = self._invoke_recovery_rule(name, rule, "detect", global_ocr)
                 if type(matched) is not bool:
                     raise ExecutionFailure(f"Recovery Rule {name} detect did not return bool.")
             except (UserInterruption, TraceWriteError, EnvironmentFailure):
@@ -718,16 +729,21 @@ class WorkflowExecutor:
         except Exception as error:
             return False, error
 
-    def _invoke_recovery_rule(self, name: str, rule: LoadedComponent, phase: str) -> Any:
+    def _invoke_recovery_rule(
+        self, name: str, rule: LoadedComponent, phase: str, global_ocr: Callable[[], dict] | None = None,
+    ) -> Any:
+        def invoke():
+            handler = getattr(rule.module, phase)
+            if global_ocr is not None and "global_ocr" in inspect.signature(handler).parameters:
+                return handler(self.context, global_ocr=global_ocr())
+            return handler(self.context)
+
         self.gate.checkpoint()
         call_id = self._allocate_call_id()
         fields = {"call_id": call_id, "logical_name": name, "component_id": rule.component_id, "manifest_id": self.manifest.manifest_id, "phase": phase}
         fields.update(role="recovery_rule", parent_call_id=self._frames[-1].call_id if self._frames else None)
         with self._time_dispatch(name):
-            return self._invoke(
-                lambda: getattr(rule.module, phase)(self.context), fields,
-                phase=phase, event="recovery_rule",
-            )
+            return self._invoke(invoke, fields, phase=phase, event="recovery_rule")
 
     @contextmanager
     def _time_dispatch(self, logical_name: str):
