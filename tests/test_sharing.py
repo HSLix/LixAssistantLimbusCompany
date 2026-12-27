@@ -17,7 +17,6 @@ from PIL import Image
 
 from lalc.agent_repair import RepairLog
 from lalc.manifest import EMPTY_PLAN, ManifestManager
-from lalc.knowledge import KnowledgeLibrary
 from lalc.sharing import (SharingPackage, _index, asset_files, build_export, catalog, digest,
     import_selected, inspect_objects, json_bytes, replace_asset, save_package)
 
@@ -123,14 +122,11 @@ def test_four_type_roundtrip_without_execution_or_session_restore(source, tmp_pa
         assert not marker.exists() and not (target.manifests_dir / "default.json").exists()
         assert (target.data_root / "pages/sample/assets/banner.png").exists()
         assert not (target.data_root / "developer-sessions").exists()
-        imported, = (target.data_root / "knowledge/imported-agent-history").iterdir()
+        imported, = (target.data_root / "imported-agent-history").iterdir()
         assert (imported / "baseline/plan.py").read_text(encoding="utf-8") == EMPTY_PLAN
-        knowledge = KnowledgeLibrary(target.data_root, lambda: None)
         chunks = list((imported / "readable").glob("*.txt"))
         assert any("hello history" in chunk.read_text(encoding="utf-8") for chunk in chunks)
-        for chunk in chunks:
-            metadata, image = knowledge.read(chunk.relative_to(target.data_root / "knowledge").as_posix())
-            assert metadata["text"] and image is None
+        assert all(chunk.read_text(encoding="utf-8") for chunk in chunks)
     finally:
         package.close()
 
@@ -433,8 +429,7 @@ def test_large_history_images_keep_original_and_offer_readable_preview(source, t
         folder = Path(outcome["completed"][0]["path"])
         assert any(path.read_bytes() == original for path in (folder / "log/objects").glob("*.bin"))
         preview, = (folder / "readable/images").glob("*.jpg")
-        metadata, picture = KnowledgeLibrary(target.data_root, lambda: None).read(preview.relative_to(target.data_root / "knowledge").as_posix())
-        assert metadata["mime_type"] == "image/jpeg" and picture
+        assert preview.read_bytes().startswith(bytes.fromhex("ffd8"))
     finally:
         package.close()
 
@@ -506,7 +501,7 @@ def test_history_keeps_invalid_candidate_and_raw_snapshots(source, tmp_path):
         assert not any(check["errors"] for check in checks.values()), checks
         outcome = import_selected(target, package, checks, set(checks), asset_actions={}, reviewed={})
         assert outcome["failed"] is None, outcome
-        imported, = (target.data_root / "knowledge/imported-agent-history").iterdir()
+        imported, = (target.data_root / "imported-agent-history").iterdir()
         assert (imported / "candidate/manifest.json").read_bytes() == b"{broken candidate"
         assert (imported / "page-drafts/binary.txt").read_bytes() == b"\xff\xfe"
         assert any("{broken candidate" in path.read_text(encoding="utf-8") for path in (imported / "readable").glob("*.txt"))

@@ -880,8 +880,7 @@ class SettingsPage(QWidget):
         self.global_controls = {}
         option_labels = ({"manifest_reference_enabled": tr('Allow querying published Manifests and restoring the Candidate'),
                           "history_enabled": tr('Allow searching Agent history'),
-                          "other_run_logs_enabled": tr('Allow viewing logs from other runs'),
-                          "knowledge_enabled": tr('Allow querying external knowledge')} if side == "developer" else {
+                          "other_run_logs_enabled": tr('Allow viewing logs from other runs')} if side == "developer" else {
             "runtime_feedback_enabled": tr('Allow requesting human feedback'),
         })
         for name, label in option_labels.items():
@@ -1538,11 +1537,9 @@ class RepairPage(QWidget):
         self.page_drafts_action.triggered.connect(self.open_page_drafts)
         self.pages_action = Action(tr('Open external settings page directory'), self)
         self.pages_action.triggered.connect(self.open_pages)
-        self.knowledge_action = Action(tr('Open external knowledge directory'), self)
-        self.knowledge_action.triggered.connect(self.open_knowledge)
         self.skills_action = Action(tr('Open Skills directory'), self)
         self.skills_action.triggered.connect(self.open_skills)
-        workspace.addActions([self.workspace_action, self.page_drafts_action, self.pages_action, self.knowledge_action, self.skills_action])
+        workspace.addActions([self.workspace_action, self.page_drafts_action, self.pages_action, self.skills_action])
         self.logs_action = Action(tr('Open Agent log directory'), self)
         self.logs_action.triggered.connect(self.diagnostics.open_logs)
         self.app_logs_action = Action(tr('Open LALC log directory'), self)
@@ -1597,7 +1594,6 @@ class RepairPage(QWidget):
         for action in (self.workspace_action, self.diff_action, self.validate_action, self.publish_action):
             action.setEnabled(has_candidate and not busy)
         self.pages_action.setEnabled(not busy)
-        self.knowledge_action.setEnabled(not busy)
         self.logs_action.setEnabled(self.diagnostics.path.is_dir())
         self.app_logs_action.setEnabled((self.window.service.data_root / 'logs').is_dir())
         self.copy_action.setEnabled(self.diagnostics.errors.currentData() is not None)
@@ -2120,13 +2116,6 @@ class RepairPage(QWidget):
             open_directory(self.window, path)
         self.window._interact(operation)
 
-    def open_knowledge(self):
-        """固定资料目录缺失时创建空目录，不要求先初始化开发会话。"""
-        from .knowledge import knowledge_root
-        def operation():
-            path = knowledge_root(self.window.service.data_root, create=True)
-            open_directory(self.window, path)
-        self.window._interact(operation)
 
     def open_workspace(self):
         from PySide6.QtCore import QUrl

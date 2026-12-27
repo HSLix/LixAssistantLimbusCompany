@@ -20,7 +20,6 @@ from .runtime import UserInterruption
 
 from .agent_policy import BASE_TOOLS
 from .manifest_reference import DEFAULT_MANIFEST_LIST_LIMIT, ManifestReference
-from .knowledge import KnowledgeLibrary
 
 REPAIR_TOOLS = list(BASE_TOOLS)
 
@@ -50,7 +49,6 @@ class RepairTools:
         self.legacy_runtime = False
         self.on_feedback: Callable[[Any], None] | None = None
         self.on_page_preview: Callable[[Any], None] | None = None
-        self.knowledge = KnowledgeLibrary(data_root, self.checkpoint, host.service.codesearch if host is not None else None)
         self.sequence = 0
         self.previews = {}
         self.ocr_service = host.service.ocr_service if host is not None else ocr_service
@@ -88,9 +86,6 @@ class RepairTools:
                        "read_manifest_source": self.read_manifest_source,
                        "search_manifest_source": self.search_manifest_source,
                        "restore_candidate": self.restore_candidate,
-                       "knowledge_list": self.knowledge_list, "knowledge_read": self.knowledge_read,
-                       "knowledge_search_literal": self.knowledge_search_literal,
-                       "knowledge_search_hybrid": self.knowledge_search_hybrid, "knowledge_git": self.knowledge_git,
                        "request_feedback": self.request_feedback,
                        "page_list": self.page_list, "page_read": self.page_read,
                        "page_create": self.page_create, "page_update": self.page_update,
@@ -154,7 +149,7 @@ class RepairTools:
         picture = image_preview(content)
         metadata = {"scope": scope, "filename": filename, "path": path, "sha256": content.sha256,
                     "mime_type": "image/jpeg", "extension": "jpg", "preview": True, "original_size": len(content)}
-        return self.knowledge_result(metadata, picture)
+        return self.page_result(metadata, picture)
 
     def page_create(self, **arguments):
         return self.text(self.page_drafts().create(**arguments))
@@ -164,7 +159,7 @@ class RepairTools:
         return self.text(self.page_drafts().update(filename, source))
 
     def page_resource(self, filename, path, *, content_base64=None, copy_from=None, remove=False):
-        """只写 Session 草稿资源；复制来源限页面、Asset 和已授权知识库。"""
+        """只写 Session 草稿资源；复制来源限页面和 Asset。"""
         from .file_content import FileContent, content_hash, require_memory
         if sum((content_base64 is not None, copy_from is not None, remove is True)) != 1:
             raise ValueError("必须且只能选择 Base64 内容、受控复制来源或移除资源。")
@@ -189,13 +184,8 @@ class RepairTools:
                 content = FileContent.from_path(source)
                 if content_hash(content) != asset["sha256"]:
                     raise ValueError("Asset 内容哈希不符。")
-            elif scope == "knowledge" and set(copy_from) == {"scope", "path"}:
-                if "knowledge_read" not in self.allowed:
-                    raise ValueError("当前设置不允许查询外部知识库。")
-                source = self.knowledge.path(copy_from["path"])
-                content = FileContent.from_path(source)
             else:
-                raise ValueError("资源复制仅允许页面、Asset 或知识库中的明确文件。")
+                raise ValueError("资源复制仅允许页面或 Asset中的明确文件。")
         return self.text(self.page_drafts().write_resource(filename, path, content, remove=remove))
 
     def page_render(self, filename, *, width=900, theme=None):
@@ -337,29 +327,11 @@ class RepairTools:
                                       "data": base64.b64encode(content).decode()})
         return result
 
-    def knowledge_list(self, **arguments):
-        return self.text(self.knowledge.list(**arguments))
-
-    def knowledge_search_literal(self, **arguments):
-        return self.text(self.knowledge.search(**arguments))
-
-    def knowledge_search_hybrid(self, **arguments):
-        return self.text(self.knowledge.search_hybrid(**arguments))
-
-    def knowledge_git(self, **arguments):
-        metadata = self.knowledge.git_operation(**arguments)
-        return self.knowledge_result(metadata, metadata.pop("_image", None))
-
-    def knowledge_read(self, **arguments):
-        """保留资料原图与 MIME，不调用游戏截图 OCR 或 Asset PNG 专用路径。"""
-        metadata, content = self.knowledge.read(**arguments)
-        return self.knowledge_result(metadata, content)
-
-    def knowledge_result(self, metadata, content):
-        """知识库原图沿用同轮结果文件和自包含日志，不改变 Asset 专用行为。"""
+    def page_result(self, metadata, content):
+        """页面原图沿用同轮结果文件和自包含日志，不改变 Asset 专用行为。"""
         result = self.text(metadata)
         if content is not None:
-            filename = f"tool-{self.sequence}-knowledge.{metadata['extension']}"
+            filename = f"tool-{self.sequence}-page.{metadata['extension']}"
             path = self.log.path / filename
             path.write_bytes(content)
             self.log.store.register_image(path)

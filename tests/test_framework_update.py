@@ -297,7 +297,7 @@ def test_reject_update_archive_paths(name, tmp_path):
 @pytest.mark.parametrize(("variant", "rid"), [("with-agent", "LALC"), ("without-agent", "LALC-no-agent")])
 def test_bad_mirror_package_falls_back_to_verified_github(tmp_path, monkeypatch, variant, rid):
     published = io.BytesIO()
-    paths = (*update.REQUIRED_FILES, "agent/codesearch.exe") if variant == "with-agent" else update.REQUIRED_FILES
+    paths = (*update.REQUIRED_FILES, "pi/pi.exe") if variant == "with-agent" else update.REQUIRED_FILES
     with zipfile.ZipFile(published, "w") as archive:
         for name in paths:
             archive.writestr(f"LALC/{name}", json.dumps({"version": "6.0.1"}) if name == "build-info.json" else b"fixture")

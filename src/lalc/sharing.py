@@ -1016,7 +1016,7 @@ def replace_asset(root, identity, files, expected, *, gift_names: GiftNameIndex 
 
 
 def import_history(root, obj, content_hash):
-    parent = real_directory(real_directory(root / "knowledge") / "imported-agent-history")
+    parent = real_directory(root / "imported-agent-history")
     parent.mkdir(parents=True, exist_ok=True)
     target = real_directory(parent / content_hash)
     if target.exists():

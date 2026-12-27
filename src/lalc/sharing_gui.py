@@ -823,7 +823,7 @@ class ImportDialog(QDialog):
         import_split(pages, self.pages, page_side)
         history = self.panel("history")
         self.histories = check_list([obj["id"] for obj in self.by_kind["history"]], True)
-        history.addWidget(notice(tr("Imported history is read-only external knowledge. Conversations, baseline, Candidate and page drafts cannot restore a Session or replay tools.")))
+        history.addWidget(notice(tr("Imported history is a read-only archive. Conversations, baseline, Candidate and page drafts cannot restore a Session or replay tools.")))
         history.addWidget(self.histories, 1)
         self.history_details = details()
         history.addWidget(self.history_details, 1)
@@ -1059,7 +1059,7 @@ class ImportDialog(QDialog):
             lines.append(tr("Settings after import:"))
             lines.append(json.dumps(check.get("config"), ensure_ascii=False, indent=2))
         elif obj["kind"] == "history":
-            lines.append(tr("Destination: {0}").format(self.manager.data_root / "knowledge/imported-agent-history" / check.get("content_hash", "")))
+            lines.append(tr("Destination: {0}").format(self.manager.data_root / "imported-agent-history" / check.get("content_hash", "")))
         if "changed_files" in check:
             lines.extend(["", tr("File changes"), *file_change_lines(check["changed_files"])])
         if obj["kind"] in {"workflow", "history"}:

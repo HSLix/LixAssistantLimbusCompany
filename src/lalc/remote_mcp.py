@@ -28,7 +28,6 @@ MCP_TOOLS = (
     "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
-    "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid", "knowledge_git",
     "page_list", "page_read", "page_create", "page_update", "page_resource",
     "page_preview", "page_set_enabled",
 )
@@ -312,10 +311,10 @@ class RemoteWorkbench:
                 raise ValueError("控制者名称须为 1–100 字符，仅供显示。")
             workspace = self.check()
             from .agent_settings import settings_document
-            from .agent_policy import HISTORY_TOOLS, KNOWLEDGE_TOOLS, MANIFEST_REFERENCE_TOOLS
+            from .agent_policy import HISTORY_TOOLS, MANIFEST_REFERENCE_TOOLS
             options = settings_document(self.service.data_root)
             allowed = set(MCP_TOOLS)
-            for setting, names in (("history_enabled", HISTORY_TOOLS), ("knowledge_enabled", KNOWLEDGE_TOOLS),
+            for setting, names in (("history_enabled", HISTORY_TOOLS),
                                    ("manifest_reference_enabled", MANIFEST_REFERENCE_TOOLS)):
                 if not options[setting]:
                     allowed.difference_update(names)

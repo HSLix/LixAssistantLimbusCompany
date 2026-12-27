@@ -259,7 +259,8 @@ def test_framework_build_type_in_version_card(windows, tmp_path, monkeypatch, pa
     monkeypatch.setattr(sys, 'executable', str(tmp_path / 'LALC.exe'))
     if has_agent:
         (tmp_path / 'agent').mkdir()
-        (tmp_path / 'agent' / 'codesearch.exe').touch()
+        (tmp_path / 'pi').mkdir(exist_ok=True)
+        (tmp_path / 'pi' / 'pi.exe').touch()
 
     reopened = owner.open_window()
     card = reopened.findChild(QWidget, 'version-updates')

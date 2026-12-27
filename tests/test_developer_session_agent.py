@@ -401,43 +401,6 @@ def test_version_history_tools_text_images_and_persistent_context(conversation, 
     assert restored.history == current.history
 
 
-@pytest.mark.parametrize('mode', ['Construct', 'Repair'])
-def test_gui_knowledge_tools_images_and_cli_permissions(conversation, tmp_path, monkeypatch, mode):
-    """知识库经实际 pi 注册、宿主返回及历史恢复；GUI 权限不流入 CLI。"""
-    from PIL import Image
-    from lalc.agent_policy import KNOWLEDGE_TOOLS
-    chat, options, state = conversation
-    source = chat.host.manager.default_manifest_id()
-    session = DeveloperSession.create(chat.host.service, source, mode=mode, entry='gui')
-    gui_chat = session.conversation()
-    root = chat.host.service.data_root / 'knowledge'
-    root.mkdir()
-    (root / 'guide.md').write_text('Knowledge evidence needle\n', encoding="utf-8")
-    Image.new('RGB', (3, 2), 'red').save(root / 'reference.jpg')
-    before = {p: p.read_bytes() for p in session.host.candidate.rglob('*') if p.is_file()}
-    script(state, [tool('knowledge_list', {}), tool('knowledge_read', {'path': 'guide.md'}),
-                   tool('knowledge_search_literal', {'query': 'needle'}),
-                   tool('knowledge_read', {'path': 'reference.jpg'}), answer('knowledge read')])
-    result = asyncio.run(gui_chat.run('read external references', options))
-    assert result['status'] == 'completed', result
-    declared = {item['function']['name'] for item in state['calls'][-1]['tools']}
-    assert set(KNOWLEDGE_TOOLS) <= declared
-    payload = json.dumps(state['calls'][-1])
-    assert 'Knowledge evidence needle' in payload and 'image/jpeg' in payload
-    assert all(path.read_bytes() == value for path, value in before.items())
-    assert any(path.suffix == '.jpeg' and path.read_bytes() == (root / 'reference.jpg').read_bytes()
-               for path in gui_chat.log.path.iterdir())
-    restored = DeveloperSession(chat.host.service, session.identity, entry='gui').conversation()
-    script(state, [answer('restored reference evidence')])
-    assert asyncio.run(restored.run('continue', options))['status'] == 'completed'
-    assert 'Knowledge evidence needle' in json.dumps(state['calls'][-1])
-    if mode == 'Repair':
-        cli_chat = DeveloperSession(chat.host.service, session.identity, entry='cli').conversation()
-        monkeypatch.setattr(cli_chat.tools, 'knowledge_read', lambda **kwargs: pytest.fail('CLI 禁止读取资料'))
-        script(state, [tool('knowledge_read', {'path': 'guide.md'}), answer('CLI has no knowledge access')])
-        assert asyncio.run(cli_chat.run('continue in CLI', options))['status'] == 'completed'
-        assert not set(KNOWLEDGE_TOOLS) & {item['function']['name'] for item in state['calls'][-1]['tools']}
-        assert any(message.get('role') == 'toolResult' and message.get('isError') for message in cli_chat.history)
 
 
 def persistent(conversation):

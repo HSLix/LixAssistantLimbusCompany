@@ -368,7 +368,7 @@ def test_publish_and_trial_are_deduplicated_and_queryable(remote):
 def test_running_pause_debug_stop_and_close_cleanup(remote, monkeypatch):
     token = acquired(remote)
     entered, cleaned = threading.Event(), threading.Event()
-    def run(_manifest, _name, _component, _inputs, gate, _state, _options):
+    def run(_manifest, _name, _component, _inputs, gate, _state, _options, _policy):
         try:
             for number in range(8):
                 remote.service._emit("component_log", {"level": "debug", "message": str(number)})
@@ -548,7 +548,7 @@ def test_existing_privacy_switches_are_enforced_at_acquisition(remote, monkeypat
     monkeypatch.setattr(agent_settings, "settings_document", lambda root: {
         **original(root), "history_enabled": False, "knowledge_enabled": False, "manifest_reference_enabled": False})
     token = acquired(remote)
-    for name in ("list_game_versions", "knowledge_list", "list_manifests", "search_manifest_source", "restore_candidate"):
+    for name in ("list_game_versions", "list_manifests", "search_manifest_source", "restore_candidate"):
         with pytest.raises(ValueError, match="关闭"):
             remote.invoke(name, {}, token)
     assert remote.invoke("read", {"path": "manifest.json"}, token)

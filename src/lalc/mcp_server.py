@@ -86,7 +86,6 @@ def tool_catalog():
     """复用服务方法签名，权限名单保持独立；不解析或执行 pi 的 TypeScript。"""
     from mcp import types
     from .agent_history import AgentHistory
-    from .knowledge import KnowledgeLibrary
     from .page_drafts import PageDrafts
     special = {
         "read": RemoteWorkbench.read, "edit": RemoteWorkbench.edit, "list_skills": RemoteWorkbench.list_skills,
@@ -94,9 +93,6 @@ def tool_catalog():
         "validate_and_publish": RemoteWorkbench.validate_and_publish,
         "page_list": PageDrafts.list, "page_read": PageDrafts.read, "page_create": PageDrafts.create,
         "page_update": RepairTools.page_update,
-        "knowledge_list": KnowledgeLibrary.list, "knowledge_read": KnowledgeLibrary.read,
-        "knowledge_search_literal": KnowledgeLibrary.search, "knowledge_search_hybrid": KnowledgeLibrary.search_hybrid,
-        "knowledge_git": KnowledgeLibrary.git_operation,
         "list_game_versions": AgentHistory.versions, "search_agent_sessions": AgentHistory.search,
         "read_agent_session": AgentHistory.read,
     }

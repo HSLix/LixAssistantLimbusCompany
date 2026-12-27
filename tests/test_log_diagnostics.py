@@ -11,7 +11,7 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from lalc.agent_policy import KNOWLEDGE_TOOLS, allowed_tools
+from lalc.agent_policy import allowed_tools
 from lalc.agent_settings import save_options, settings_document
 from lalc.run_logs import display_json, image_path, query_trace, run_log_counts, run_summary
 from lalc.run_log_sharing import export_log, import_log
@@ -206,14 +206,11 @@ def test_ocr_does_not_backfill_after_an_unsaved_capture(tmp_path, monkeypatch):
     assert records[1]['debug_image'] == {'image_unavailable': True}
 
 
-def test_knowledge_switch_applies_to_both_policies_and_is_persisted(tmp_path):
-    assert settings_document(tmp_path)['knowledge_enabled'] is True
-    save_options(tmp_path, knowledge_enabled=False)
-    assert settings_document(tmp_path)['knowledge_enabled'] is False
-    for entry in ('gui', 'runtime'):
-        allowed = allowed_tools('Repair', entry, knowledge_enabled=False)
-        assert not set(allowed) & set(KNOWLEDGE_TOOLS)
-        assert 'read_agent_session' in allowed
+def test_retired_knowledge_setting_does_not_enable_tools(tmp_path):
+    (tmp_path / "agent-settings.json").write_text('{"knowledge_enabled":true}')
+    assert "knowledge_enabled" not in settings_document(tmp_path)
+    for entry in ("gui", "runtime"):
+        assert not any(t.startswith("knowledge_") for t in allowed_tools("Repair", entry))
 
 
 def test_compact_arrays_keep_json_values_and_nested_structure():

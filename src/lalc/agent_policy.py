@@ -20,13 +20,11 @@ BASE_TOOLS = ("read", "edit", "asset_tree", "asset_directory", "asset_images",
               "validate_and_publish", "trial_run", "list_runs", "read_run_log", "search_run_logs", "preview_crop", "remove_asset", "restore_asset",
               "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source", "restore_candidate",
               "list_game_versions", "search_agent_sessions", "read_agent_session")
-KNOWLEDGE_TOOLS = ("knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid", "knowledge_git")
-GUI_TOOLS = KNOWLEDGE_TOOLS + ("request_feedback", "delete_component", "merge_gift_assets")
+GUI_TOOLS = ("request_feedback", "delete_component", "merge_gift_assets")
 PAGE_TOOLS = ("page_list", "page_create", "page_resource", "page_render", "page_preview", "page_set_enabled")
 MANIFEST_REFERENCE_TOOLS = ("list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source", "restore_candidate")
 HISTORY_TOOLS = ("list_game_versions", "search_agent_sessions", "read_agent_session")
 RUNTIME_TOOLS = tuple(name for name in BASE_TOOLS if name not in {"remove_asset", "restore_asset", "trial_run"}) + (
-    "knowledge_list", "knowledge_read", "knowledge_search_literal", "knowledge_search_hybrid",
     "request_feedback", "read_run_state", "resume", "report_status")
 MODE_TOOLS = {"Construct": frozenset(BASE_TOOLS + GUI_TOOLS + PAGE_TOOLS),
               "Repair": frozenset(BASE_TOOLS + GUI_TOOLS)}
@@ -34,7 +32,7 @@ ENTRY_TOOLS = {"gui": frozenset(BASE_TOOLS + GUI_TOOLS + PAGE_TOOLS), "cli": fro
                "runtime": frozenset(RUNTIME_TOOLS)}
 
 
-def allowed_tools(mode, entry, *, history_enabled=True, runtime_feedback_enabled=False, knowledge_enabled=True,
+def allowed_tools(mode, entry, *, history_enabled=True, runtime_feedback_enabled=False,
                   manifest_reference_enabled=True, isolated=False):
     """入口与模式取交集；CLI 不因保存了 Construct 对话而取得其权限。"""
     if mode not in MODE_TOOLS or entry not in ENTRY_TOOLS or entry in {"cli", "runtime"} and mode != "Repair":
@@ -47,8 +45,6 @@ def allowed_tools(mode, entry, *, history_enabled=True, runtime_feedback_enabled
             allowed = allowed | {"restore_candidate"}
     if not history_enabled:
         allowed = allowed - set(HISTORY_TOOLS)
-    if not knowledge_enabled:
-        allowed = allowed - set(KNOWLEDGE_TOOLS)
     if entry == "runtime" and not runtime_feedback_enabled:
         allowed = allowed - {"request_feedback"}
     return tuple(name for name in ordered if name in allowed)

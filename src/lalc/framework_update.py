@@ -153,7 +153,7 @@ def installed_build():
 
 
 def installed_variant(directory):
-    return "with-agent" if (directory / "agent/codesearch.exe").is_file() else "without-agent"
+    return "with-agent" if (directory / "pi/pi.exe").is_file() else "without-agent"
 
 
 def set_mirror_cdk(root, value):

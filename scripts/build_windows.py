@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 from lalc.work_files import WorkDirectory
 from lalc.ocr import MODEL_HASHES
-from lalc.codesearch import MODEL_REPO, MODEL_REVISION, MODEL_FILES
 from lalc.agent_skills import DEFAULT_SKILL_NAMES
 from lalc.limbus_network import HELPER_DIRECTORY, HELPER_EXE, PAGE_FILENAME, PAGE_ID, TASK_ID, BABEL_SHA256, extract_helper
 from lalc.page_packages import PageSnapshot
@@ -27,10 +26,6 @@ from lalc.resource_version import read_resource_version, resource_asset_name
 
 PI_VERSION = "1.5.0"
 PI_SHA256 = "12d58a70e80b16ba9f764950b7a42bdeb07959495c0db68396cf2988c0b71af3"
-CODESEARCH_VERSION = "1.7.9"
-CODESEARCH_SHA256 = "235d47228f53b6cc822a6cf924f83011aefc0f098fd8fb9f8f8c8f9091e20f6a"
-CODESEARCH_ARCHIVE = ROOT / "codesearch_resources/codesearch-windows-x86_64.zip"
-MODEL_ROOT = ROOT / "codesearch_resources/models"
 BABEL_ARCHIVE = ROOT / "babel_resources/lalcbabel-win-x64.zip"
 BABEL_UPSTREAM = "7958b43676afccbd5f38a47583da27907cabdabd"
 NETWORK_PAGE_SOURCE = ROOT / "babel_resources/page/page.py"
@@ -81,19 +76,6 @@ def source_snapshot() -> dict:
             "files_sha256": hashlib.sha256(content).hexdigest(), "files": files}
 
 
-def check_codesearch(archive: Path, models: Path) -> None:
-    """固定程序与模型哈希；不接受辅助程序或不安全归档路径。"""
-    if digest(archive) != CODESEARCH_SHA256:
-        raise ValueError("codesearch ZIP 摘要不符。")
-    with zipfile.ZipFile(archive) as bundle:
-        if bundle.namelist() != ["codesearch.exe"]:
-            raise ValueError("codesearch 基础归档必须仅包含 codesearch.exe。")
-        if bundle.infolist()[0].external_attr >> 16 & 0o170000 == 0o120000:
-            raise ValueError("codesearch 可执行文件不能为符号链接。")
-    snapshot = models / MODEL_REPO / "snapshots" / MODEL_REVISION
-    for filename, expected in MODEL_FILES.items():
-        if not (snapshot / filename).is_file() or digest(snapshot / filename) != expected:
-            raise ValueError("MiniLM model hash mismatch: " + filename)
 
 
 def add_limbus_network(destination: Path) -> None:
@@ -110,7 +92,7 @@ def add_limbus_network(destination: Path) -> None:
     save_package([{"kind": "pages", "id": PAGE_FILENAME, "files": files}], destination / NETWORK_PAGE_PACKAGE)
 
 
-def assemble(application: Path, archive: Path, destination: Path, info: dict, *, codesearch_archive=None, models=None,
+def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
              default_resources: Path | None = None, beta_number: int | None = None,
              resource_version: str | None = None) -> list[Path]:
     """只复制冻结产物，另加官方 pi 目录；全部校验完成后替换输出 ZIP。"""
@@ -126,9 +108,6 @@ def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
     for name, expected in MODEL_HASHES.items():
         if digest(application / "_internal/rapidocr/models" / name) != expected:
             raise ValueError(f"Packaged OCR model hash mismatch: {name}")
-    codesearch_archive = Path(codesearch_archive or CODESEARCH_ARCHIVE)
-    models = Path(models or MODEL_ROOT)
-    check_codesearch(codesearch_archive, models)
     destination.mkdir(parents=True, exist_ok=True)
     with WorkDirectory(prefix="lalc-release-", dir=destination) as directory:
         stage = Path(directory)
@@ -163,21 +142,6 @@ def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(with_pi / "pi")
         shutil.copyfile(ROOT / "packaging/pi-LICENSE.txt", with_pi / "pi/LICENSE.txt")
-        agent = with_pi / "agent"
-        agent.mkdir()
-        with zipfile.ZipFile(codesearch_archive) as bundle:
-            bundle.extractall(agent)
-        snapshot = Path(MODEL_REPO) / "snapshots" / MODEL_REVISION
-        for filename in MODEL_FILES:
-            target = agent / "models" / snapshot / filename
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(models / snapshot / filename, target)
-        refs = agent / "models" / MODEL_REPO / "refs"
-        refs.mkdir(parents=True)
-        (refs / "main").write_text(MODEL_REVISION, encoding="utf-8")
-        for name in ("codesearch-LICENSE.txt", "MiniLM-LICENSE.txt", "agent-resources-NOTICE.txt"):
-            shutil.copyfile(ROOT / "packaging" / name, agent / name)
-
         if file_manifest(base) != file_manifest(with_pi, exclude_pi=True):
             raise ValueError("Two packages have different application files")
         archives = [(f"LALC-{package_version}-windows-x64-without-agent", base, "LALC"),
@@ -231,8 +195,6 @@ def select_resources(requested, require_version=False):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pi-zip", type=Path, default=ROOT / "pi_resources/pi-windows-x64.zip")
-    parser.add_argument("--codesearch-zip", type=Path, default=CODESEARCH_ARCHIVE)
-    parser.add_argument("--models", type=Path, default=MODEL_ROOT)
     parser.add_argument("--default-resources", type=Path, help="默认资源来源，可指定 LALC 数据目录或分享 ZIP。")
     parser.add_argument("--require-resource-version", action="store_true", help="要求配套的导出时间文本通过校验。")
     parser.add_argument("--beta", type=int, metavar="NUMBER", help="构建指定编号的 Beta 双包。")
@@ -243,7 +205,6 @@ def main(argv=None) -> int:
         parser.error("请在 Windows x64 构建，macOS 不能交叉生成该成品。")
     archive = args.pi_zip.resolve(strict=True)
     check_pi(archive)
-    check_codesearch(args.codesearch_zip, args.models)
     source, resource_version = select_resources(args.default_resources, args.require_resource_version)
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     work = ROOT / ".generated/windows-build"
@@ -260,10 +221,9 @@ def main(argv=None) -> int:
             "mirror": {"rid": os.environ.get("LALC_MIRROR_RID", ""), "os": os.environ.get("LALC_MIRROR_OS", ""),
                        "arch": os.environ.get("LALC_MIRROR_ARCH", "")},
             "environment": installed,
-            "pi": {"version": PI_VERSION, "archive_sha256": PI_SHA256, "source": PI_URL}, "codesearch": {"version": CODESEARCH_VERSION,
-            "archive_sha256": CODESEARCH_SHA256, "model_revision": MODEL_REVISION, "model_files": MODEL_FILES}}
+            "pi": {"version": PI_VERSION, "archive_sha256": PI_SHA256, "source": PI_URL}}
     for path in assemble(work / "dist/LALC", archive, ROOT / "dist", info,
-                         codesearch_archive=args.codesearch_zip, models=args.models, default_resources=source,
+                         default_resources=source,
                          beta_number=args.beta, resource_version=resource_version):
         print(path)
     return 0

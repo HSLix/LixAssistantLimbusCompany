@@ -967,7 +967,6 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
     """真实 pi 验证新工具声明与每轮快照；不调用真实模型。"""
     from PIL import Image
 
-    from lalc.agent_policy import KNOWLEDGE_TOOLS
     from lalc.agent_settings import save_options
     from lalc.run_log_sharing import export_log, import_log
     from lalc import agent_prompts
@@ -985,7 +984,6 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
     archive = root / 'log.zip'
     export_log(root, 1, archive)
     import_log(root, archive)
-    save_options(root, knowledge_enabled=False)
     ticks = iter([{'now': '2026-11-12T10:00:00+08:00', 'timezone': 'CST', 'utc_offset': '+0800'},
                   {'now': '2026-11-12T11:00:00+08:00', 'timezone': 'CST', 'utc_offset': '+0800'}])
     monkeypatch.setattr(agent_prompts, 'local_time_snapshot', lambda: next(ticks))
@@ -993,9 +991,8 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
         names = {item['function']['name'] for item in body['tools']}
         assert 'search_run_logs' in names
         if len(state['calls']) <= 3:
-            assert not names & set(KNOWLEDGE_TOOLS)
+            assert not any(n.startswith("knowledge_") for n in names)
         if len(state['calls']) == 1:
-            save_options(root, knowledge_enabled=True)
             return tool('list_runs', {})
         if len(state['calls']) == 2:
             listed = [message for message in body['messages'] if message['role'] == 'tool']
@@ -1010,7 +1007,6 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
     first_user = next(item for item in chat.history if item.get('role') == 'user')
     original = json.dumps(first_user, sort_keys=True)
     assert asyncio.run(chat.run('second', options))['status'] == 'completed'
-    assert set(KNOWLEDGE_TOOLS) <= {item['function']['name'] for item in state['calls'][-1]['tools']}
     assert json.dumps(next(item for item in chat.history if item.get('role') == 'user'), sort_keys=True) == original
     second_input = read_json(chat.log.root / 'round-2/input.json')
     assert first_input['system_prompt'] == second_input['system_prompt']

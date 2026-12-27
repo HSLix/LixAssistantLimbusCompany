@@ -310,7 +310,6 @@ class RepairConversation:
         options = settings_document(host.service.data_root)
         self.allowed = allowed_tools(self.mode, entry, history_enabled=options["history_enabled"],
                                      runtime_feedback_enabled=options["runtime_feedback_enabled"],
-                                     knowledge_enabled=options["knowledge_enabled"],
                                      manifest_reference_enabled=options["manifest_reference_enabled"])
         self.system_prompt = system_prompt(self.mode, self.entry)
         if entry == "runtime":
@@ -350,7 +349,6 @@ class RepairConversation:
             isolated = _run_policy is not None and _run_policy.isolated
             self.allowed = allowed_tools(self.mode, self.entry, history_enabled=options["history_enabled"],
                                          runtime_feedback_enabled=options["runtime_feedback_enabled"],
-                                         knowledge_enabled=options["knowledge_enabled"],
                                          manifest_reference_enabled=options["manifest_reference_enabled"],
                                          isolated=isolated)
             self.tools.allowed = frozenset(self.allowed)
@@ -395,7 +393,6 @@ class RepairConversation:
             tools.handoff = None
             tools.created_files.clear()
             tools.deleted_files.clear()
-            tools.knowledge.begin_round()
             prior_history = list(self.history)
             context_options = dict(options)
             stage = "attachments"

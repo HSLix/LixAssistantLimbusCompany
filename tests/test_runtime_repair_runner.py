@@ -65,7 +65,7 @@ def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, mon
         with pytest.raises(ValueError, match="只能 Resume"):
             self.tools.resume(base)
         available = allowed_tools("Repair", "runtime", isolated=True, **{
-            name: _run_policy.options[name] for name in ("history_enabled", "knowledge_enabled",
+            name: _run_policy.options[name] for name in ("history_enabled",
                                                          "manifest_reference_enabled", "runtime_feedback_enabled")
         })
         assert {"restore_candidate", "read_run_log", "resume"} <= set(available)
@@ -99,7 +99,7 @@ def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, mon
     for (_, (workflow, game, knowledge)), (_, _, policy, available) in zip(CONDITIONS.items(), seen[::2]):
         assert all((name in policy.excluded_skills) != workflow for name in SKILL_GROUP)
         assert (GAME_SKILL in policy.excluded_skills) != game
-        assert ("knowledge_read" in available) == knowledge
+        assert "knowledge_read" not in available
         assert policy.options["other_run_logs_enabled"] is False
 
     assert phases[0] == (recovery, False, True)
