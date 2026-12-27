@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "manifest_id": "d2c1c65b-6574-4bdc-a0be-e684ca39b4ab",
-  "AdditionalMessage": "简化模板匹配与点击，镜牢商店试用出现和消失等待。",
-  "published_at": "2026-12-26T09:16:30.429241+00:00",
+  "manifest_id": "aa0baa58-e07b-46b2-8097-540c50bbcd37",
+  "AdditionalMessage": "移除计划开头的标题检测与自动点击，直接调度已选任务。",
+  "published_at": "2026-12-27T01:37:12.314650+00:00",
   "components": {
     "plan": {
-      "component_id": "sha256:f47a7ca9cfa0f27e0610db408104b70e90d18bb4094f05505be006a85b6dad1e"
+      "component_id": "sha256:33dfff6225e501f244aa9cf6789d65fc3122ef1cdf474d4f055a056e408f62e3"
     },
     "step.battle_select_winrate": {
       "component_id": "sha256:4bf6c78f8406dd832c9387096f894e648fa1b9fd5df8565872b87d4033ed5b78"

@@ -9,6 +9,9 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+if sys.platform == "win32":
+    import pywintypes
+
 from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer, QSize, QUrl, QSignalBlocker
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QTextDocument
 from PySide6.QtWidgets import (
@@ -254,6 +257,16 @@ class MainWindow(FluentWindow):
     operation_event = Signal(dict)
     feedback_requested = Signal(object)
     page_preview_requested = Signal(object)
+
+    if sys.platform == "win32":
+        def nativeEvent(self, eventType, message):
+            """输入桌面暂不可访问时，让 Qt 默认处理本次窗口边框命中测试。"""
+            try:
+                return super().nativeEvent(eventType, message)
+            except pywintypes.error as exc:
+                if exc.winerror == 5 and exc.funcname == "GetCursorPos":
+                    return False, 0
+                raise
 
     def init_window_appearance(self):
         """让独立构建页面的两个窗口共用外观初始化。"""
@@ -589,17 +602,21 @@ class UserWindow(MainWindow):
         left.setContentsMargins(20, 20, 20, 20)
         left.setSpacing(12)
         dash.addWidget(execution, 1)
+        self.execution_card = execution
         left.addWidget(TitleLabel(tr('Execution')))
+        version = CardWidget()
+        version_layout = QVBoxLayout(version)
+        version_layout.setContentsMargins(16, 16, 16, 16)
         manifest_heading = QHBoxLayout()
         manifest_heading.addWidget(QLabel(tr('Manifest')), 1)
         self.manifest_button = QPushButton(tr('Version history…'))
         self.manifest_button.clicked.connect(self.choose_manifest)
         manifest_heading.addWidget(self.manifest_button)
-        left.addLayout(manifest_heading)
+        version_layout.addLayout(manifest_heading)
         self.manifest_label = ElidedLabel()
-        left.addWidget(self.manifest_label)
+        version_layout.addWidget(self.manifest_label)
         self.manifest_notes = ElidedLabel()
-        left.addWidget(self.manifest_notes)
+        version_layout.addWidget(self.manifest_notes)
         self.latest_card = QFrame()
         self.latest_card.setObjectName('manifest-update')
         CustomStyleSheet(self.latest_card).setCustomStyleSheet(*(
@@ -621,7 +638,7 @@ class UserWindow(MainWindow):
         self.latest_button = PrimaryPushButton(tr('Use latest version'))
         self.latest_button.clicked.connect(lambda: self._interact(self.select_latest_manifest))
         latest_layout.addWidget(self.latest_button)
-        left.addWidget(self.latest_card)
+        version_layout.addWidget(self.latest_card)
         from .user_pages import UserSettings, discover_pages
         if coordinator.page_state is None:
             store = UserSettings(service.data_root)
@@ -644,7 +661,6 @@ class UserWindow(MainWindow):
         self.warning_button.hide()
         task_heading = QHBoxLayout()
         task_heading.addWidget(SubtitleLabel(tr('Task Repetitions')), 1)
-        task_heading.addWidget(self.warning_button)
         left.addLayout(task_heading)
         self.task_warning = QLabel()
         self.task_warning.setWordWrap(True)
@@ -664,7 +680,6 @@ class UserWindow(MainWindow):
         left.addWidget(self.task_scroll, 1)
         self.agent_status = QPushButton()
         self.agent_status.clicked.connect(self.show_agent_settings)
-        left.addWidget(self.agent_status)
         self.start_hint = QLabel()
         self.start_hint.setWordWrap(True)
         left.addWidget(self.start_hint)
@@ -797,10 +812,11 @@ class UserWindow(MainWindow):
             for widget in widgets:
                 content.addWidget(widget)
             information.addWidget(card)
-        information.addStretch()
-        dash.addLayout(information, 1)
+        from .run_editor import RunEditor, label as run_label
+        self.editor = RunEditor(self)
+        dash.addWidget(self.editor, 1)
         self.navigationInterface.addItemHeader(tr('GENERAL'))
-        self.addSubInterface(dashboard, FluentIcon.HOME, tr('Dashboard'))
+        self.addSubInterface(dashboard, FluentIcon.HOME, run_label("运行", "Run"))
         from .run_log_gui import RunLogPage
         self.log_page = RunLogPage(service.data_root, self, list_manifests=self.host.manager.list_manifests)
         self.addSubInterface(self.log_page, FluentIcon.DOCUMENT, tr('Logs'))
@@ -810,6 +826,34 @@ class UserWindow(MainWindow):
         options.setContentsMargins(20, 20, 20, 20)
         options.setSpacing(16)
         options.addWidget(TitleLabel(tr('General Settings')))
+        left.insertWidget(1, version)
+        options.addWidget(self.agent_status)
+        from .home_version import VersionPolicy
+        self.policy = VersionPolicy(self)
+        self.inline_run = False
+        self.network_card = CardWidget()
+        network = QVBoxLayout(self.network_card)
+        network.setContentsMargins(16, 16, 16, 16)
+        network.addWidget(SubtitleLabel(run_label("网络优选", "Network optimization")))
+        self.network_toggle = QCheckBox(run_label("允许指定恢复规则调用网络优选", "Allow network optimization during recovery"))
+        self.network_toggle.toggled.connect(lambda _: self._interact(self.save_network))
+        network.addWidget(self.network_toggle)
+        notice = QLabel(run_label("启动方案时不会执行。手动优选可单独执行。测速后会更新 Windows hosts 中的游戏域名映射，可能需要管理员权限。关闭授权不会撤销已有映射。",
+                              "Only requested recovery actions use this permission. Manual tests can update game mappings in Windows hosts and may require administrator privileges. Disabling this permission leaves existing mappings in place."))
+        notice.setWordWrap(True)
+        network.addWidget(notice)
+        self.network_run = QPushButton(run_label("立即执行", "Optimize now"))
+        self.network_run.clicked.connect(lambda: self._interact(self.manual_network))
+        network.addWidget(self.network_run)
+        self.network_result = QLabel()
+        self.network_result.setWordWrap(True)
+        network.addWidget(self.network_result)
+        undo = QLabel(run_label("如需撤销，请关闭授权，以管理员权限编辑系统 hosts，仅移除 LLC-BABEL-CF 和 LLC-BABEL-AMAZON 标记块中对应的游戏映射。同目录 hosts.llcbabel.bak 保留最近写入前的内容。",
+                                "To undo, turn permission off and edit hosts as administrator. Remove only the game mappings in LLC-BABEL-CF and LLC-BABEL-AMAZON. hosts.llcbabel.bak contains the previous version."))
+        undo.setWordWrap(True)
+        network.addWidget(undo)
+        options.addWidget(self.network_card)
+        options.addLayout(information)
         from .developer_gui import SettingsPage
         from .agent_settings import settings_document
         self.agent_controls = CardWidget()
@@ -986,7 +1030,11 @@ class UserWindow(MainWindow):
         self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
         for page in self.business_pages:
             page.widget.setObjectName(page.page_id)
-            self.addSubInterface(page.widget, page.icon or FluentIcon.APPLICATION, page.name)
+            if page.page_id in ("limbus.network", "luxcavation.settings"):
+                page.widget.hide()
+                continue
+            name = run_label("镜牢通用设置", "Mirror settings") if page.page_id == "mirror.settings" else page.name
+            self.addSubInterface(page.widget, page.icon or FluentIcon.APPLICATION, name)
         self.navigationInterface.addItem('easter-egg', FluentIcon.CERTIFICATE, tr('Easter egg'),
                                          onClick=self.show_easter_egg, selectable=False,
                                          position=NavigationItemPosition.BOTTOM, tooltip=tr('Easter egg'))
@@ -1003,6 +1051,10 @@ class UserWindow(MainWindow):
         self.manifest_timer.timeout.connect(self.refresh_manifest_card)
         self.manifest_timer.start()
         self.render_state(service.status)
+        state = service.status
+        if (self.latest_manifest_id and not state.get("remote_control") and not state.get("activity")
+                and state["phase"] != "running" and self.current_manifest_id != (self.policy.pin or self.latest_manifest_id)):
+            self._interact(self.policy.resolve)
 
     @staticmethod
     def open_repository():
@@ -1298,10 +1350,25 @@ class UserWindow(MainWindow):
             self.show_prepared_update()
 
     def closeEvent(self, event):
+        if self.editor.child_busy:
+            event.ignore()
+            if not self.closing and QMessageBox.question(
+                    self, tr("Exit"), "停止子会话任务并退出？") == QMessageBox.StandardButton.Yes:
+                self.closing = True
+                self.editor.child.stop_run()
+                self.close_timer.start()
+            return
         super().closeEvent(event)
+        if event.isAccepted() and self.editor.child:
+            self.editor.child.shutdown()
         if event.isAccepted() and self.update_workspace is not None:
             shutil.rmtree(self.update_workspace, ignore_errors=True)
             self.update_workspace = None
+
+    def shutdown(self):
+        if self.editor.child:
+            self.editor.child.shutdown()
+        super().shutdown()
 
     def show_agent_settings(self):
         """从首页进入设置并定位到 Agent 卡片。"""
@@ -1421,7 +1488,7 @@ class UserWindow(MainWindow):
         label.setVisible(bool(notes))
 
     def refresh_manifest_card(self):
-        """轮询留存版本，只提示而不自动修改默认版本。"""
+        """刷新首页版本摘要，浏览和轮询不修改已提交的执行快照。"""
         versions = self.host.manager.list_manifests()
         identity = self.host.manager.default_manifest_id()
         if self.current_manifest_id != identity:
@@ -1434,6 +1501,7 @@ class UserWindow(MainWindow):
         self.manifest_label.setToolTip((identity or tr('No Manifest selected')) if versions else summary)
         self.show_manifest_notes(self.manifest_notes, current)
         self.latest_manifest_id = versions[0]["manifest_id"] if versions else None
+        self.policy.display(identity, self.latest_manifest_id)
         self.latest_card.setVisible(bool(versions and self.latest_manifest_id != identity))
         if versions:
             self.latest_label.setText(tr('New version available') + " · " + self.manifest_summary(versions[0]).replace(' · ', '\n'))
@@ -1453,10 +1521,7 @@ class UserWindow(MainWindow):
         if (remote := getattr(self.service, "_remote_mcp", None)) is not None:
             remote.check_local("Default")
         if self.latest_manifest_id:
-            result = self.host.manager.set_default(self.latest_manifest_id)
-            if not result.ok:
-                raise ValueError("; ".join(error.message for error in result.errors))
-            self.render_state(self.service.status)
+            self.policy.save(None)
 
     def choose_manifest(self):
         """筛选只影响浏览，显式设置默认版本后才更新 Default。"""
@@ -1464,13 +1529,29 @@ class UserWindow(MainWindow):
         dialog.setWindowTitle(tr('Version history'))
         dialog.resize(580, 460)
         layout = QVBoxLayout(dialog)
-        notice = QLabel(tr('Select the default version for future runs. Started runs keep their version.'))
+        from .run_editor import label
+        notice = QLabel()
+        notice.setText(label("已固定 ", "Pinned ") + self.policy.pin[:8] if self.policy.pin else
+                       label("自动跟随最新 · 启动时选择兼容当前任务的最新本地版本",
+                             "Follow latest · Use the latest compatible local version at start"))
         notice.setWordWrap(True)
         layout.addWidget(notice)
+        modes = QHBoxLayout()
+        auto = QPushButton(label("恢复自动跟随", "Follow latest") if self.policy.pin else
+                           label("自动跟随最新", "Following latest"))
+        auto.setObjectName("follow-latest")
+        auto.setEnabled(self.policy.pin is not None)
+        modes.addWidget(auto)
+        pin_current = QPushButton(label("固定当前版本", "Pin current version"))
+        pin_current.setEnabled(bool(self.current_manifest_id and self.current_manifest_id != self.policy.pin))
+        modes.addWidget(pin_current)
+        layout.addLayout(modes)
+        layout.addWidget(QLabel(label("仅影响后续运行，已启动的任务继续使用原版本。",
+                                      "Started runs keep their version.")))
         search = SearchLineEdit()
         search.setObjectName('manifest-history-search')
-        search.setPlaceholderText(tr('Search Manifests'))
-        search.setAccessibleName(tr('Search Manifests'))
+        search.setPlaceholderText(label("搜索版本号或更新说明", "Search versions or release notes"))
+        search.setAccessibleName(search.placeholderText())
         layout.addWidget(search)
         choices = ListWidget()
         choices.setObjectName('manifest-history')
@@ -1511,7 +1592,7 @@ class UserWindow(MainWindow):
         details.setVisible(bool(versions))
         layout.addWidget(details)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        select_button = QPushButton(tr('Set as default version'))
+        select_button = QPushButton(label('固定此版本', 'Pin version'))
         select_button.setObjectName('manifest-history-set-default')
         buttons.addButton(select_button, QDialogButtonBox.ButtonRole.ActionRole)
         for button in buttons.buttons():
@@ -1520,7 +1601,7 @@ class UserWindow(MainWindow):
         def selection_changed():
             item = choices.currentItem()
             version = item.data(Qt.ItemDataRole.UserRole) if item and not item.isHidden() else None
-            select_button.setEnabled(bool(version and version['manifest_id'] != self.host.manager.default_manifest_id()))
+            select_button.setEnabled(bool(version and version['manifest_id'] != current))
             details.setPlainText(version['manifest_id'] + ('\n\n' + version['AdditionalMessage'].strip()
                                  if version['AdditionalMessage'].strip() else '') if version else '')
         choices.currentItemChanged.connect(selection_changed)
@@ -1554,11 +1635,17 @@ class UserWindow(MainWindow):
             item = choices.currentItem()
             if item is None or item.isHidden():
                 return
-            result = self.host.manager.set_default(item.data(Qt.ItemDataRole.UserRole)['manifest_id'])
-            if not result.ok:
-                raise ValueError("; ".join(error.message for error in result.errors))
-            self.render_state(self.service.status)
+            self.policy.save(item.data(Qt.ItemDataRole.UserRole)['manifest_id'])
             dialog.accept()
+
+        def follow():
+            self.policy.save(None)
+            dialog.accept()
+        def pin():
+            self.policy.save(current)
+            dialog.accept()
+        pin_current.clicked.connect(lambda: self._interact(pin))
+        auto.clicked.connect(lambda: self._interact(follow))
         select_button.clicked.connect(lambda: self._interact(select))
         buttons.rejected.connect(dialog.reject)
         dialog.exec()
@@ -1637,9 +1724,20 @@ class UserWindow(MainWindow):
                 item.widget().hide()
                 item.widget().deleteLater()
         self.task_rows = {}
+        self.task_pages = {}
+        self.run_tasks = {}
+        from .limbus_network import TASK_ID
+        self.use_editor = any(task["id"] in self.current_supported and task["id"] in ("mirror", "thread", "exp")
+                              for page in self.business_pages for task in page.tasks)
         for page in self.business_pages:
             for task in page.tasks:
                 if task["id"] not in self.current_supported:
+                    continue
+                if task["id"] == TASK_ID:
+                    continue
+                self.run_tasks[task["id"]] = task
+                self.task_pages[task["id"]] = page
+                if self.use_editor:
                     continue
                 saved = self.page_store.task_setting(task["id"])
                 row = QWidget()
@@ -1666,7 +1764,8 @@ class UserWindow(MainWindow):
                 if count is not None:
                     count.valueChanged.connect(lambda _, identity=task["id"]: self._interact(lambda: self.save_task(identity)))
                 self.task_layout.addWidget(row)
-        if not self.task_rows and (not self.current_manifest_id or result.ok):
+        self.refresh_editor()
+        if not self.run_tasks and (not self.current_manifest_id or result.ok):
             empty_state = QWidget()
             empty_layout = QHBoxLayout(empty_state)
             empty_layout.setSpacing(8)
@@ -1677,6 +1776,9 @@ class UserWindow(MainWindow):
                            tr('No tasks match the current Manifest and loaded settings pages.'))
             empty.setWordWrap(True)
             empty_layout.addWidget(empty, 1)
+            choose = QPushButton(tr("Version history…"))
+            choose.clicked.connect(self.choose_manifest)
+            empty_layout.addWidget(choose)
             self.task_layout.addWidget(empty_state)
         self.task_layout.addStretch()
         _, _, warnings = task_inputs(self.business_pages, self.current_supported, self.page_store)
@@ -1692,6 +1794,54 @@ class UserWindow(MainWindow):
         self.warning_button.setToolTip(self.task_warning.text() if issues else tr('View previous notices (no current configuration issues)'))
         self.warning_button.setVisible(bool(issues or self.warning_history))
 
+    def refresh_editor(self):
+        """内置任务使用序列编辑器，只有外部任务的旧工作流保留原生表单。"""
+        from .limbus_network import TASK_ID
+        self.execution_card.setVisible(not self.use_editor)
+        self.editor.setVisible(self.use_editor)
+        installed = any(p.page_id == TASK_ID and any(t["id"] == TASK_ID for t in p.tasks)
+                        for p in self.business_pages)
+        self.network_card.setVisible(installed)
+        if installed:
+            with QSignalBlocker(self.network_toggle):
+                self.network_toggle.setChecked(self.page_store.task_setting(TASK_ID)["enabled"])
+        mirror = self.task_pages.get("mirror")
+        self.editor.bind_mirror(mirror)
+        if self.use_editor:
+            self.editor.refresh()
+        else:
+            self.editor.keys = []
+            self.editor.single = False
+
+    def save_network(self):
+        """恢复授权保留现有受信动作的本机开关。"""
+        from .limbus_network import TASK_ID
+        try:
+            self.page_store.save_task(TASK_ID, self.network_toggle.isChecked(),
+                                      self.page_store.task_setting(TASK_ID)["count"])
+        finally:
+            with QSignalBlocker(self.network_toggle):
+                self.network_toggle.setChecked(self.page_store.task_setting(TASK_ID)["enabled"])
+
+    def manual_network(self):
+        """一次性手动请求沿用已安装页面和助手校验，不修改恢复权限。"""
+        from .limbus_network import optimize_limbus_network
+        from .runtime import RunGate
+        from .run_editor import label
+        if QMessageBox.question(self, label("网络优选", "Network optimization"),
+                label("测速并更新 Windows hosts 中的游戏域名映射？", "Test and update game entries in Windows hosts?")) != QMessageBox.StandardButton.Yes:
+            return
+        gate = RunGate()
+        def execute():
+            with self.service.activity("Network optimization"):
+                return optimize_limbus_network(self.service.data_root, gate, manual=True)
+        def done(result):
+            messages = {"applied": label("优选已应用", "Applied"), "unchanged": label("已是优选地址", "Unchanged"),
+                        "no_permission": label("请检查网络扩展页是否可用", "Check network extension availability")}
+            self.network_result.setText(messages.get(result["status"], label("优选失败", "Failed")) + " · " + result["reason"])
+        self.network_result.setText(label("正在测速…", "Testing…"))
+        self.launch(execute, done)
+
     def save_task(self, identity):
         enabled, count = self.task_rows[identity]
         saved = self.page_store.task_setting(identity)
@@ -1703,7 +1853,7 @@ class UserWindow(MainWindow):
         save_selection(self.service.data_root, "user", provider, enabled=self.user_enabled.isChecked())
         self.coordinator.refresh_agent()
 
-    def start_plan(self):
+    def plan_snapshot(self):
         """提交配置后固定 Manifest 和调度输入，不回读运行中的 GUI。"""
         from .user_pages import task_inputs
         if any(page.context.requires_reload for page in self.business_pages):
@@ -1714,13 +1864,39 @@ class UserWindow(MainWindow):
             value = load_settings(self.service.data_root, side="user", for_use=False)
             if not configuration_complete(value, temporary_keys=self.host.secrets):
                 raise ValueError(tr('Complete the Agent settings or turn off User Agent'))
-        for identity in self.task_rows:
-            self.save_task(identity)
+        from .limbus_network import TASK_ID
+        previous = self.current_manifest_id
+        steps = self.editor.snapshot() if self.use_editor else None
         self.submit_pages()
         self.refresh_tasks()
+        if previous != self.current_manifest_id:
+            raise ValueError(tr("The selected plan is no longer available."))
         repetitions, settings, _ = task_inputs(self.business_pages, self.current_supported, self.page_store)
-        self.service.start_plan(manifest_id=self.current_manifest_id, task_repetitions=repetitions, settings=settings,
-                                use_saved_config=False)
+        if TASK_ID in repetitions:
+            repetitions[TASK_ID] = 0
+        kwargs = {}
+        if steps is not None:
+            from .sequences import freeze_steps
+            pages = {key: (page.page_id, self.run_tasks[key]["show_task_count"])
+                     for key, page in self.task_pages.items()}
+            first = freeze_steps(steps[:1], repetitions, settings, pages)[0][0]
+            repetitions = first.task_repetitions
+            kwargs["_sequence"] = (steps, pages)
+        return dict(manifest_id=self.current_manifest_id, task_repetitions=repetitions, settings=settings,
+                    use_saved_config=False, **kwargs)
+
+    def start_plan(self):
+        if self.editor.child_busy:
+            raise ValueError("子会话任务尚未结束")
+        self.policy.resolve(starting=True)
+        plan = self.plan_snapshot()
+        if self.use_editor and self.editor.background:
+            self.editor.run_child(plan)
+            return
+        self.service.start_plan(**plan)
+        self.inline_run = self.use_editor
+        if self.inline_run:
+            self.editor.live.begin(plan["manifest_id"], self.service.status.get("run_id"))
         self.owns_run = True
         self.render_state(self.service.status)
 
@@ -1741,7 +1917,8 @@ class UserWindow(MainWindow):
         if not hasattr(self, "start_button"):
             return
         self.sync_page_settings(state)
-        busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
+        local_busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
+        busy = local_busy or self.editor.child_busy
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
         for button in getattr(self, "sharing_buttons", []):
@@ -1764,6 +1941,17 @@ class UserWindow(MainWindow):
         self.start_hint.setVisible(not ready)
         self.start_button.setEnabled(not busy and ready)
         controlled = bool(state.get("remote_control"))
+        self.editor.setEnabled((not local_busy or self.owns_run) and not self.jobs)
+        self.editor.version.setEnabled(not controlled)
+        if self.owns_run and self.inline_run:
+            self.editor.render_local(self.service.ui_snapshot(self.editor.live.run_id, self.editor.live.sequence)
+                                     if state["phase"] == "finished" else state)
+        self.editor.ready = ready
+        self.editor.update_start()
+        self.editor.start.setToolTip(self.start_hint.text())
+        self.editor.hint.setText(self.start_hint.text())
+        self.editor.hint.setVisible(not ready)
+        self.network_card.setEnabled(not busy and not self.jobs and not settings_reload)
         self.latest_button.setEnabled(not controlled)
         self.user_enabled.setEnabled(not controlled)
         for enabled, count in self.task_rows.values():
@@ -1774,7 +1962,7 @@ class UserWindow(MainWindow):
             page.widget.setEnabled(not controlled and not page.context.requires_reload)
         self.start_button.setToolTip(tr('The current activity has not finished') if busy else
                                     tr("Run the Default Manifest's Python Plan") if ready else self.start_hint.text())
-        if self.owns_run and state["phase"] == "running":
+        if self.owns_run and state["phase"] == "running" and not self.inline_run:
             if self.trial_dialog is None:
                 from .developer_gui import TrialDialog
                 self.trial_dialog = TrialDialog(self.service, self)
@@ -1787,6 +1975,8 @@ class UserWindow(MainWindow):
                 self.trial_dialog.deleteLater()
                 self.trial_dialog = None
             self.owns_run = False
+            self.inline_run = False
+            self.editor.update_start()
             result = state.get("result") or {}
             if result.get("fatal"):
                 self.fatal_error(result_diagnostics(result))
@@ -1902,7 +2092,8 @@ class GuiCoordinator:
     def busy(self, state):
         """两个窗口共用空闲门槛；MCP 待命本身不占用。"""
         thread = self.service._thread
-        return (self.reloading or state["phase"] == "running" or state.get("activity") or state.get("remote_control")
+        return (self.reloading or self.user is not None and self.user.editor.child_busy
+                or state["phase"] == "running" or state.get("activity") or state.get("remote_control")
                 or thread is not None and thread.is_alive()
                 or any(window.jobs or window.closing for window in (self.user, self.developer) if window))
 
@@ -2055,6 +2246,7 @@ class GuiCoordinator:
 
     def closed(self, window):
         if window is self.user:
+            window.editor.release_overview()
             for page in window.business_pages:
                 page.widget.setParent(None)
             self.user = None

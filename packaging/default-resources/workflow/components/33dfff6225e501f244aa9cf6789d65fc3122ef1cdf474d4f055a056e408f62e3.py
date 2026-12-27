@@ -97,15 +97,6 @@ def execute(ctx: RunContext) -> None:
         f"plan 开始：task_repetitions={ctx.run_state.task_repetitions} settings={ctx.run_state.settings}",
         level="debug",
     )
-    # 开场只做「还在标题界面就点击屏幕中间」这一个辅助动作：task.check_game_ready 命中标题特征时
-    # 最多点三次，之后不再校验是否已经离开标题界面。登录、加载和进入主界面由后续任务各自的页面判定
-    # 负责，所以这里只记录调用结果，不按 completed 判失败、也不记 warning，更不改变后续调度
-    ready = ctx.call("task.check_game_ready")
-    ctx.log(
-        f"开始前处理标题界面：status={ready.get('status')} "
-        f"output={ready.get('output') or {}}"
-    )
-
     # task.daily_chores 在 plan 开头的调用已停用（开发者要求，保留 Task 本身以便需要时重新启用）：
     # plan 刚启动时画面往往还在启动 Logo／标题界面，Task 会按 out_of_scope 零输入交回，整轮 Run 不再补做；
     # 邮件领取与体力转换现在由 task.mirror 每次回到 Window 主界面时按条件补做。

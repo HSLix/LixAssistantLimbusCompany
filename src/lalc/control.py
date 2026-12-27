@@ -280,13 +280,21 @@ class InputSession:
                     and self.monitor.snapshot()[1] == activity_at_check)
 
         def fallback(foreground):
+            started = time.monotonic()
             accepted = self.window.platform.try_attached_focus(hwnd, process_id, foreground, still_idle)
-            self.log_input_wait("已尝试通过前台输入队列切回游戏。", outcome="focus_fallback",
+            message = ("已通过输入队列请求置前，等待确认。" if accepted else
+                       "输入队列置前未成功，将继续重试。请检查游戏是否被弹窗遮挡。")
+            self.log_input_wait(message, outcome="focus_fallback", elapsed_ms=round((time.monotonic() - started) * 1000),
                                 target_hwnd=hwnd, foreground_hwnd=foreground, set_foreground_result=accepted)
             return accepted
 
-        self.window.platform.focus(hwnd, checkpoint=check, max_attempts=None, on_first_attempt=first_attempt,
-                                   fallback=fallback)
+        try:
+            self.window.platform.focus(hwnd, checkpoint=check, max_attempts=20, on_first_attempt=first_attempt,
+                                       fallback=fallback)
+        except WindowError as error:
+            if requested:
+                self.log_input_wait(str(error), level="warning", outcome="focus_failed", target_hwnd=hwnd)
+            raise
         if requested:
             self.log_input_wait("已确认游戏窗口回到前台。", outcome="focus_confirmed", target_hwnd=hwnd)
 

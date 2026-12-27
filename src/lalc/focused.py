@@ -501,8 +501,25 @@ class WindowsWindowPlatform:
         if attached and not user32.AttachThreadInput(thread, current, True):
             return False
         try:
+            if user32.GetForegroundWindow() != foreground:
+                return False
             user32.BringWindowToTop(hwnd)
-            return bool(user32.SetForegroundWindow(hwnd))
+            if user32.SetForegroundWindow(hwnd) or user32.GetForegroundWindow() == hwnd:
+                return True
+            # 前台队列单独连接无效时，在受超时保护的进程里再连接游戏线程。
+            target_pid = wintypes.DWORD()
+            target = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(target_pid))
+            if (not target or target in (thread, current) or target_pid.value != pid
+                    or user32.GetForegroundWindow() != foreground
+                    or not user32.AttachThreadInput(current, target, True)):
+                return False
+            try:
+                if user32.GetForegroundWindow() != foreground:
+                    return False
+                user32.BringWindowToTop(hwnd)
+                return bool(user32.SetForegroundWindow(hwnd))
+            finally:
+                user32.AttachThreadInput(current, target, False)
         finally:
             if attached:
                 user32.AttachThreadInput(thread, current, False)
@@ -541,7 +558,7 @@ class WindowsWindowPlatform:
               max_attempts: int | None = 10,
               on_first_attempt: Callable[[int | None, bool], None] | None = None,
               fallback: Callable[[int], bool] | None = None) -> None:
-        """每隔一秒请求置前；运行会话可在检查点管理持续等待。"""
+        """按尝试次数限制置前，检查点内等待用户空闲不消耗次数。"""
 
         attempts = 0
         next_attempt = time.monotonic()
@@ -558,19 +575,25 @@ class WindowsWindowPlatform:
             if foreground_hwnd == hwnd and not minimized:
                 return
             if time.monotonic() >= next_attempt:
-                if max_attempts is not None and attempts == max_attempts:
+                if max_attempts is not None and attempts >= max_attempts:
+                    if fallback is not None:
+                        raise WindowError(
+                            f"尝试 {attempts} 次仍未能将游戏置前，请切回游戏并检查是否有弹窗遮挡。"
+                            f"目标窗口={hwnd}，前台窗口={foreground_hwnd}，最小化={bool(minimized)}。"
+                        )
                     raise WindowError(
                         f"Cannot focus Target Window after {max_attempts} attempts at 1-second intervals: "
                         f"target_hwnd={hwnd}, foreground_hwnd={foreground_hwnd}, "
                         f"last_set_foreground_result={last_result}."
                     )
                 next_attempt = time.monotonic() + 1.0
-                if max_attempts is None:
+                if max_attempts is None or fallback is not None:
                     if minimized:
                         self.user32.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
                 elif minimized:
                     self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                if fallback is not None and attempts in (1, 2) and foreground_hwnd and foreground_hwnd != hwnd:
+                if (fallback is not None and (attempts in (1, 2) or attempts % 5 == 0 and attempts > 0)
+                        and foreground_hwnd and foreground_hwnd != hwnd):
                     last_result = fallback(foreground_hwnd)
                 else:
                     last_result = bool(self.user32.SetForegroundWindow(hwnd))

@@ -481,6 +481,34 @@ def test_managed_focus_restores_or_retries_attached_focus_a_second_apart(monkeyp
     assert state == {"foreground": 42, "minimized": False}
 
 
+@pytest.mark.parametrize("pid", [7, 8])
+def test_focus_worker_rechecks_game_pid_and_releases_both_queues(pid):
+    """前台线程单独置前失败后，只连接原进程的游戏线程，按相反顺序释放。"""
+    platform = WindowsWindowPlatform.__new__(WindowsWindowPlatform)
+    platform.window_info = lambda hwnd: {"valid": True, "process_id": 7}
+    platform.kernel32 = SimpleNamespace(GetCurrentThreadId=lambda: 5)
+    calls = []
+    results = iter([False, True])
+
+    def thread_id(hwnd, output):
+        if hwnd == 99:
+            return 8
+        output._obj.value = pid
+        return 9
+
+    platform.user32 = SimpleNamespace(
+        GetForegroundWindow=lambda: 99,
+        GetWindowThreadProcessId=thread_id,
+        PeekMessageW=lambda *args: None,
+        AttachThreadInput=lambda *args: calls.append(args) or True,
+        BringWindowToTop=lambda hwnd: None,
+        SetForegroundWindow=lambda hwnd: next(results),
+    )
+    assert platform.request_attached_focus(42, 7, 99) == (pid == 7)
+    extra = [(5, 9, True), (5, 9, False)] if pid == 7 else []
+    assert calls == [(8, 5, True), *extra, (8, 5, False)]
+
+
 def test_attached_focus_releases_the_input_queue_on_native_error():
     """原生置前出错也会释放已连接的输入队列。"""
     platform = WindowsWindowPlatform.__new__(WindowsWindowPlatform)
