@@ -16,7 +16,7 @@ GROUPS = {
     "manifests": {"list": "list_manifests", "read": "read_manifest", "source": "read_manifest_source",
                   "search": "search_manifest_source"},
     "history": {"versions": "list_game_versions", "read": "read_agent_session", "search": "search_agent_sessions"},
-    "pages": {k: "page_" + k for k in ("list", "read", "create", "update", "resource", "preview", "set_enabled")},
+    "pages": {k: "page_" + k for k in ("list", "read", "create", "update", "resource", "render", "preview", "set_enabled")},
     "tests": {"list": "test_list", "read": "test_read", "save": "test_save", "history": "test_history"},
 }
 SINGLE = ("mcp_status", "mcp_acquire", "mcp_release", "mcp_stop", "mcp_query", "list_skills", "read", "edit",
@@ -67,7 +67,9 @@ class Connection:
     async def call(self, session, name, args):
         remote = self.remote
         if name == "mcp_status":
-            return RepairTools.text(remote.snapshot())
+            state = remote.snapshot()
+            state["busy"] = bool(state.pop("operation_id", None))
+            return RepairTools.text(state)
         if not session:
             raise ValueError("请使用支持 MCP 会话的客户端。")
         if name == "mcp_acquire":
@@ -87,7 +89,11 @@ class Connection:
         if name == "mcp_stop":
             if not args:
                 args = {"operation_id": remote.active} if remote.active else {"run_id": self.run_id}
-            return RepairTools.text(remote.stop_run(token, **args))
+            if args.get("run_id") is not None and args["run_id"] != self.run_id:
+                raise ValueError("只能停止本会话试跑。")
+            stopped = remote.stop_run(token, **args)
+            stopped.pop("operation_id", None)
+            return RepairTools.text(stopped)
         if name == "mcp_query":
             wait = args.pop("wait", 0)
             if not args.get("run_id") and self.latest and not self.run_id:

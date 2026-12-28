@@ -57,7 +57,7 @@ class RepairTools:
         if self.cancelled.is_set():
             raise RuntimeError("Repair tool cancelled")
         if self.requested_manifest_id is not None:
-            raise RuntimeError("Recheck 已提交，本轮不再接受工具调用。")
+            raise RuntimeError("resume 已提交，本轮不再接受工具调用。")
         if self.runtime_gate is not None:
             self.runtime_gate.checkpoint()
 
@@ -201,8 +201,8 @@ class RepairTools:
         from .i18n import current_language
         from .page_render import render_snapshot
         drafts = self.page_drafts()
-        if drafts.session.entry != "gui" or "page_render" not in self.allowed:
-            raise ValueError("草稿截图仅限内置 Construct Agent。")
+        if drafts.session.entry not in {"gui", "mcp"} or "page_render" not in self.allowed:
+            raise ValueError("草稿截图需要开发模式。")
         snapshot = drafts.snapshot(filename)
         if theme is not None and theme not in ("light", "dark"):
             raise ValueError("草稿截图主题须为 light 或 dark。")
@@ -518,7 +518,7 @@ class RepairTools:
                           "log": {"run_id": run_id, "first_sequence": 1,
                                   "last_sequence": state["last_sequence"]},
                           "feedback": "用户主动停止了本次运行，建议总结并等待用户的下个指示。" if stopped else
-                          outcome + "按 Run ID 查看日志；需要再试时调用 trial_run，修改 Candidate 后须先 Publish。"})
+                          outcome + "按 Run ID 查看日志；再次试跑草稿请省略 manifest_id。"})
 
     def can_read_run(self, run_id):
         """按宿主记录确定归属，兼容尚未登记试运行 Session 或父 Run 的旧记录。"""

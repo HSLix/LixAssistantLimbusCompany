@@ -49,7 +49,7 @@ def parameter_schema(name, default, tool, annotation=inspect.Parameter.empty):
     integer = {"offset", "limit", "start_sequence", "render_sequence", "run_id", "start_run_id", "text_offset", "history_offset"}
     boolean = {"image", "unknown", "remove", "enabled", "use_saved_config", "auto_park_cursor", "explicit_user_request"}
     arrays = {"images", "tags", "levels", "round_numbers", "repositories"}
-    objects = {"case", "inputs", "run_state", "version_group"}
+    objects = {"keep_names", "case", "inputs", "run_state", "version_group"}
     value: dict[str, Any]
     if name == "region":
         value = {"type": "object", "properties": {key: {"type": "integer"} for key in ("x", "y", "width", "height")},
@@ -99,7 +99,7 @@ def service_catalog(*, local=False):
                   "mcp_release": RemoteWorkbench.release, "mcp_query": RemoteWorkbench.query,
                   "mcp_stop": RemoteWorkbench.stop_run}
     result = []
-    extra = ("report_status", "resume", "read_run_state", "request_feedback", "page_render") if local else ()
+    extra = ("report_status", "resume", "read_run_state", "request_feedback") if local else ()
     for name in (*management, *MCP_TOOLS, "list_skills", *extra):
         function = management.get(name) if name in management else special.get(name, getattr(RepairTools, name, None))
         properties, required = {}, []

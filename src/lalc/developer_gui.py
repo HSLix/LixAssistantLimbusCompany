@@ -2107,7 +2107,7 @@ class RepairPage(QWidget):
             count = len(self.chat.entries)
             self.replay_history(rows)
             self.chat.entries[:] = self.chat.entries[count:] + self.chat.entries[:count]
-            if result and result.get('status') == 'recheck' and not result.get('error'):
+            if result and result.get('status') in ('resume', 'recheck') and not result.get('error'):
                 self.chat.activity(number)['status'] = self.handoff_summary(result)
             self.chat.render(follow=False)
             cursor.setPosition(position + self.chat.document().characterCount() - characters)
@@ -2328,7 +2328,7 @@ class RepairPage(QWidget):
             summary = tr('Insufficient model service balance.')
         elif result.get('error'):
             summary = tr('Error: ') + result['error']
-        elif result.get('status') == 'recheck':
+        elif result.get('status') in ('resume', 'recheck'):
             summary = self.handoff_summary(result)
         else:
             summary = {

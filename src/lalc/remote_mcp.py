@@ -30,7 +30,7 @@ MCP_TOOLS = (
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
     "page_list", "page_read", "page_create", "page_update", "page_resource",
-    "page_preview", "page_set_enabled",
+    "page_render", "page_preview", "page_set_enabled",
 )
 READ_TOOLS = frozenset(("test_list", "test_read", "test_history", "candidate_status", "read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",

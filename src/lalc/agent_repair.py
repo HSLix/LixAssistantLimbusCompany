@@ -432,7 +432,7 @@ class RepairConversation:
                     self.system_prompt += "\n当前评测无人值守。需要人工处理时结束本次修复并说明原因。"
                 if isolated:
                     self.system_prompt += ("\n仅使用本轮提供的资料和当前 Run 日志。"
-                                           "Recheck 必须使用本次尝试中自己发布的版本。")
+                                           "resume 必须使用本次尝试中自己发布的版本。")
                 stage = "attachments"
                 attachments, attachment_records = image_attachments(images, round_path)
                 for attachment in attachment_records:

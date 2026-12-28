@@ -212,7 +212,7 @@ def test_page_render_uses_defaults_and_does_not_install(drafts, theme):
     assert result["content"][-1]["mimeType"] == "image/png"
     assert UserSettings(data_root).value["pages"]["sample.page"] == {"private": True}
     assert not (drafts.installed / "sample").exists()
-    assert "page_render" not in MCP_TOOLS
+    assert "page_render" in MCP_TOOLS
     assert "page_render" not in allowed_tools("Repair", "gui")
 
 
