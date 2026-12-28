@@ -460,167 +460,172 @@ class RepairConversation:
                                     "pi": None, "tested_pi_version": PI_VERSION, "system_prompt": self.system_prompt, "mode": self.mode, "entry": self.entry,
                                     "manifest_references": references}
                 self.log.save_json(f"{prefix}/input.json", input_record)
-                stage = "pi_start"
-                startup = PiStartup()
-                models = await session_models(options, self.log.key, self.log.record)
-                with configured_pi(options, self.host.candidate.resolve(), self.log.key, self.system_prompt,
-                                   require_image=bool(attachments), on_warning=self.log.record,
-                                   startup=startup, models=models) as (command, env, temporary, model):
-                    model_id = model["id"]
-                    self.log.transport_dir = Path(temporary)
-                    payloads = Path(temporary) / "payloads"
-                    payloads.mkdir()
-                    input_record.update(pi=env["LALC_PI_VERSION"], pi_path=command[0])
-                    context.update(pi_version=env["LALC_PI_VERSION"], pi_path=command[0])
-                    self.log.save_json(f"{prefix}/input.json", input_record)
-                    image_path = Path(temporary) / "input-images.json"
-                    image_path.write_text(json.dumps(attachments), encoding="utf-8")
-                    env["LALC_PI_INPUT_IMAGES"] = str(image_path)
-                    env["LALC_PI_INPUT_MESSAGE"] = prompt["message"]
-                    env["LALC_PI_PAYLOAD_DIR"] = str(payloads)
-                    env["LALC_PI_CONVERSATION_ROUND"] = str(self.log.group)
-                    env["LALC_PI_ROUND_REQUEST_LIMIT"] = str(settings["max_requests"])
-                    if _run_policy is not None:
-                        env["LALC_PI_COUNT_COMPACTION_IN_BUDGET"] = "1"
-                    env["LALC_PI_CONNECTION_RETRY_LIMIT"] = str(CONNECTION_RETRY_LIMIT)
-                    env["LALC_PI_REPAIR_FILES"] = json.dumps([str((self.host.candidate / name).resolve()) for name in names])
-                    history_path = Path(temporary) / "history.json"
-                    history_path.write_text(json.dumps(self.log.clean(prior_history)), encoding="utf-8")
-                    env["LALC_PI_HISTORY"] = str(history_path)
-                    env["LALC_PI_SKILLS_ROOT"] = str(skills_root)
-                    env["LALC_PI_SKILLS_SOURCE"] = str(self.host.service.data_root.resolve() / "skills")
-                    from .agent_context import context_bootstrap, checked_session_file
-                    bootstrap = context_bootstrap(self.log, prior_history, context_options)
-                    bootstrap_path = Path(temporary) / "context-bootstrap.json"
-                    bootstrap_path.write_text(json.dumps(bootstrap, ensure_ascii=False), encoding="utf-8")
-                    self.log.image_ids.update(bootstrap["image_ids"])
-                    session_file = checked_session_file((self.session.path if self.session else self.log.root) / "pi")
-                    env["LALC_PI_CONTEXT_BOOTSTRAP"] = str(bootstrap_path)
-                    env["LALC_PI_SESSION_FILE"] = str(session_file)
-                    env["LALC_PI_SESSION_ID"] = self.log.identity
-                    command.remove("--no-session")
-                    command += ["--session", str(session_file)]
-                    expected = list(self.allowed)
-                    env["LALC_PI_ALLOWED_TOOLS"] = json.dumps(expected)
-                    command[command.index("--tools") + 1] = ",".join(expected)
+                if provider == "codex":
+                    from .codex_client import run_codex
+                    stage, model_id = "codex", settings["model"]
+                    result = await run_codex(self, prompt, settings, skills_root, parent_run_id)
+                else:
                     stage = "pi_start"
-                    async with rpc_session(command, env, temporary, self.log.record, startup=startup,
-                                           pool=self.host.service.pi_process) as (send, event):
+                    startup = PiStartup()
+                    models = await session_models(options, self.log.key, self.log.record)
+                    with configured_pi(options, self.host.candidate.resolve(), self.log.key, self.system_prompt,
+                                       require_image=bool(attachments), on_warning=self.log.record,
+                                       startup=startup, models=models) as (command, env, temporary, model):
+                        model_id = model["id"]
+                        self.log.transport_dir = Path(temporary)
+                        payloads = Path(temporary) / "payloads"
+                        payloads.mkdir()
                         input_record.update(pi=env["LALC_PI_VERSION"], pi_path=command[0])
                         context.update(pi_version=env["LALC_PI_VERSION"], pi_path=command[0])
                         self.log.save_json(f"{prefix}/input.json", input_record)
-                        ready = await configure_session(send, event, self.log, expected)
-                        await send({"id": "lalc_prepare", "type": "prompt", "message": "/lalc_prepare"})
-                        preparing_summary = False
-                        while True:
-                            prepared = await event() if preparing_summary else await rpc_event(event, "持久上下文准备")
-                            self.log.record(prepared)
-                            if prepared.get("type") == "lalc_compaction_request":
-                                preparing_summary = True
-                            elif prepared.get("type") == "lalc_compaction_usage":
-                                preparing_summary = False
-                            if prepared.get("type") == "lalc_context_ready":
-                                break
-                            if prepared.get("type") == "lalc_compaction" and prepared.get("phase") == "failed":
-                                if prepared.get("response"):
-                                    raise model_error(prepared["response"], "compaction", self.log.requests,
-                                                      settings["max_requests"], self.log.transport_error)
-                                raise RuntimeError(prepared.get("error", "上下文处理失败"))
-                            if prepared.get("type") == "extension_error" or prepared.get("type") == "response" and not prepared.get("success"):
-                                raise RuntimeError(str(prepared))
-                        (session_file.parent / "initialized").write_text("1\n", encoding="utf-8")
-                        input_record["skills"] = ready.get("skills", [])
-                        self.log.save_json(f"{prefix}/input.json", input_record)
-                        stage = "agent"
-                        self.log.record({"type": "round_started", "editable_files": names, "model": model_id, "prompt": prompt})
-                        # 原图经 context hook 注入，不进入 pi 的 RPC 图片转码流程。
-                        await send({"type": "prompt", "message": "/lalc_run"})
-                        last = {}
-                        while True:
-                            item = await event()
-                            kind = item.get("type")
-                            if kind == "message_update":
-                                self.log.stream(item)
-                                continue
-                            self.log.record(item)
-                            if kind == "lalc_request":
-                                if item.get("budget_message"):
-                                    self.history.append(self.log.clean(item["budget_message"]))
-                            elif kind == "message_end":
-                                received = item.get("message", {})
-                                if received.get("role") != "user":
-                                    self.history.append(self.log.clean(received))
-                                if received.get("role") == "assistant":
-                                    last = received
-                            elif kind == "lalc_context_error" or kind == "lalc_compaction" and item.get("phase") == "failed":
-                                if item.get("response"):
-                                    raise model_error(item["response"], "compaction", self.log.requests,
-                                                      settings["max_requests"], self.log.transport_error)
-                                raise RuntimeError(item.get("error", "上下文处理失败"))
-                            elif kind == "extension_error" or (kind == "response" and not item.get("success")):
-                                raise RuntimeError(str(item))
-                            elif kind == "extension_ui_request":
-                                title = item.get("title", "")
-                                if item.get("method") != "input":
-                                    raise RuntimeError("Unexpected interactive request")
-                                if title.startswith("lalc.image_ids:"):
-                                    stage = "image_index"
-                                    digests = json.loads(title.removeprefix("lalc.image_ids:"))
-                                    value = json.dumps(self.log.image_references(digests))
-                                elif title.startswith("lalc.tool:"):
-                                    request = json.loads(title.removeprefix("lalc.tool:"))
-                                    stage = "tool:" + request["name"]
-                                    pending = asyncio.create_task(asyncio.to_thread(
-                                        tools.call, request["name"], request["arguments"],
-                                        tool_call_id=request.get("tool_call_id")))
-                                    try:
-                                        value = await asyncio.shield(pending)
-                                    except asyncio.CancelledError:
-                                        tools.cancelled.set()
-                                        await asyncio.gather(pending, return_exceptions=True)
-                                        raise
-                                else:
-                                    raise RuntimeError("Unexpected interactive request")
-                                await send({"type": "extension_ui_response", "id": item["id"], "value": value})
-                                stage = "agent"
-                            elif kind == "agent_settled":
-                                if tools.requested_manifest_id is not None:
-                                    result = {"status": "resume", "reason": "executor_handoff", "decision": tools.handoff,
-                                              "manifest_id": tools.requested_manifest_id}
-                                    if parent_run_id is not None:
-                                        result["parent_run_id"] = parent_run_id
-                                elif last.get("stopReason") != "stop":
-                                    error = model_error(last, "provider_request", self.log.requests, settings["max_requests"], self.log.transport_error)
-                                    reason = error.evidence["failure_code"]
-                                    result = {"status": "incomplete", "reason": reason, "answer": last}
-                                    result["error"] = str(error)
-                                    result["diagnostics"] = failed(error, "provider_request")
-                                else:
-                                    stage = "final_answer"
-                                    try:
-                                        answer = final_answer(last)
-                                    except AgentDiagnosticError as error:
-                                        details = failed(error, stage)
-                                        remaining = settings["max_requests"] - self.log.requests
-                                        if _run_policy is not None:
-                                            remaining -= self.log.compaction_requests
-                                        if remaining <= 0:
-                                            result = {"status": "incomplete", "reason": "request_limit",
-                                                      "error": details["message"] + " 本轮请求额度已耗尽。",
-                                                      "diagnostics": {**details, "budget_exhausted": True}}
-                                            break
-                                        feedback = FORMAT_RETRY_PREFIX + details["message"] + "\n" + FORMAT_RETRY
-                                        correction = {"type": "prompt", "message": feedback}
-                                        self.log.record({"type": "final_answer_retry", "diagnostics": details,
-                                                         "requests_remaining": remaining, "prompt": correction})
-                                        self.append_user({"role": "user", "content": [{"type": "text", "text": feedback}],
-                                                          "timestamp": int(datetime.now().timestamp() * 1000)})
-                                        await send(correction)
-                                        last = {}
-                                        stage = "agent"
-                                        continue
-                                    result = {"status": "completed", "reason": "answered", "answer": answer}
-                                break
+                        image_path = Path(temporary) / "input-images.json"
+                        image_path.write_text(json.dumps(attachments), encoding="utf-8")
+                        env["LALC_PI_INPUT_IMAGES"] = str(image_path)
+                        env["LALC_PI_INPUT_MESSAGE"] = prompt["message"]
+                        env["LALC_PI_PAYLOAD_DIR"] = str(payloads)
+                        env["LALC_PI_CONVERSATION_ROUND"] = str(self.log.group)
+                        env["LALC_PI_ROUND_REQUEST_LIMIT"] = str(settings["max_requests"])
+                        if _run_policy is not None:
+                            env["LALC_PI_COUNT_COMPACTION_IN_BUDGET"] = "1"
+                        env["LALC_PI_CONNECTION_RETRY_LIMIT"] = str(CONNECTION_RETRY_LIMIT)
+                        env["LALC_PI_REPAIR_FILES"] = json.dumps([str((self.host.candidate / name).resolve()) for name in names])
+                        history_path = Path(temporary) / "history.json"
+                        history_path.write_text(json.dumps(self.log.clean(prior_history)), encoding="utf-8")
+                        env["LALC_PI_HISTORY"] = str(history_path)
+                        env["LALC_PI_SKILLS_ROOT"] = str(skills_root)
+                        env["LALC_PI_SKILLS_SOURCE"] = str(self.host.service.data_root.resolve() / "skills")
+                        from .agent_context import context_bootstrap, checked_session_file
+                        bootstrap = context_bootstrap(self.log, prior_history, context_options)
+                        bootstrap_path = Path(temporary) / "context-bootstrap.json"
+                        bootstrap_path.write_text(json.dumps(bootstrap, ensure_ascii=False), encoding="utf-8")
+                        self.log.image_ids.update(bootstrap["image_ids"])
+                        session_file = checked_session_file((self.session.path if self.session else self.log.root) / "pi")
+                        env["LALC_PI_CONTEXT_BOOTSTRAP"] = str(bootstrap_path)
+                        env["LALC_PI_SESSION_FILE"] = str(session_file)
+                        env["LALC_PI_SESSION_ID"] = self.log.identity
+                        command.remove("--no-session")
+                        command += ["--session", str(session_file)]
+                        expected = list(self.allowed)
+                        env["LALC_PI_ALLOWED_TOOLS"] = json.dumps(expected)
+                        command[command.index("--tools") + 1] = ",".join(expected)
+                        stage = "pi_start"
+                        async with rpc_session(command, env, temporary, self.log.record, startup=startup,
+                                               pool=self.host.service.pi_process) as (send, event):
+                            input_record.update(pi=env["LALC_PI_VERSION"], pi_path=command[0])
+                            context.update(pi_version=env["LALC_PI_VERSION"], pi_path=command[0])
+                            self.log.save_json(f"{prefix}/input.json", input_record)
+                            ready = await configure_session(send, event, self.log, expected)
+                            await send({"id": "lalc_prepare", "type": "prompt", "message": "/lalc_prepare"})
+                            preparing_summary = False
+                            while True:
+                                prepared = await event() if preparing_summary else await rpc_event(event, "持久上下文准备")
+                                self.log.record(prepared)
+                                if prepared.get("type") == "lalc_compaction_request":
+                                    preparing_summary = True
+                                elif prepared.get("type") == "lalc_compaction_usage":
+                                    preparing_summary = False
+                                if prepared.get("type") == "lalc_context_ready":
+                                    break
+                                if prepared.get("type") == "lalc_compaction" and prepared.get("phase") == "failed":
+                                    if prepared.get("response"):
+                                        raise model_error(prepared["response"], "compaction", self.log.requests,
+                                                          settings["max_requests"], self.log.transport_error)
+                                    raise RuntimeError(prepared.get("error", "上下文处理失败"))
+                                if prepared.get("type") == "extension_error" or prepared.get("type") == "response" and not prepared.get("success"):
+                                    raise RuntimeError(str(prepared))
+                            (session_file.parent / "initialized").write_text("1\n", encoding="utf-8")
+                            input_record["skills"] = ready.get("skills", [])
+                            self.log.save_json(f"{prefix}/input.json", input_record)
+                            stage = "agent"
+                            self.log.record({"type": "round_started", "editable_files": names, "model": model_id, "prompt": prompt})
+                            # 原图经 context hook 注入，不进入 pi 的 RPC 图片转码流程。
+                            await send({"type": "prompt", "message": "/lalc_run"})
+                            last = {}
+                            while True:
+                                item = await event()
+                                kind = item.get("type")
+                                if kind == "message_update":
+                                    self.log.stream(item)
+                                    continue
+                                self.log.record(item)
+                                if kind == "lalc_request":
+                                    if item.get("budget_message"):
+                                        self.history.append(self.log.clean(item["budget_message"]))
+                                elif kind == "message_end":
+                                    received = item.get("message", {})
+                                    if received.get("role") != "user":
+                                        self.history.append(self.log.clean(received))
+                                    if received.get("role") == "assistant":
+                                        last = received
+                                elif kind == "lalc_context_error" or kind == "lalc_compaction" and item.get("phase") == "failed":
+                                    if item.get("response"):
+                                        raise model_error(item["response"], "compaction", self.log.requests,
+                                                          settings["max_requests"], self.log.transport_error)
+                                    raise RuntimeError(item.get("error", "上下文处理失败"))
+                                elif kind == "extension_error" or (kind == "response" and not item.get("success")):
+                                    raise RuntimeError(str(item))
+                                elif kind == "extension_ui_request":
+                                    title = item.get("title", "")
+                                    if item.get("method") != "input":
+                                        raise RuntimeError("Unexpected interactive request")
+                                    if title.startswith("lalc.image_ids:"):
+                                        stage = "image_index"
+                                        digests = json.loads(title.removeprefix("lalc.image_ids:"))
+                                        value = json.dumps(self.log.image_references(digests))
+                                    elif title.startswith("lalc.tool:"):
+                                        request = json.loads(title.removeprefix("lalc.tool:"))
+                                        stage = "tool:" + request["name"]
+                                        pending = asyncio.create_task(asyncio.to_thread(
+                                            tools.call, request["name"], request["arguments"],
+                                            tool_call_id=request.get("tool_call_id")))
+                                        try:
+                                            value = await asyncio.shield(pending)
+                                        except asyncio.CancelledError:
+                                            tools.cancelled.set()
+                                            await asyncio.gather(pending, return_exceptions=True)
+                                            raise
+                                    else:
+                                        raise RuntimeError("Unexpected interactive request")
+                                    await send({"type": "extension_ui_response", "id": item["id"], "value": value})
+                                    stage = "agent"
+                                elif kind == "agent_settled":
+                                    if tools.requested_manifest_id is not None:
+                                        result = {"status": "resume", "reason": "executor_handoff", "decision": tools.handoff,
+                                                  "manifest_id": tools.requested_manifest_id}
+                                        if parent_run_id is not None:
+                                            result["parent_run_id"] = parent_run_id
+                                    elif last.get("stopReason") != "stop":
+                                        error = model_error(last, "provider_request", self.log.requests, settings["max_requests"], self.log.transport_error)
+                                        reason = error.evidence["failure_code"]
+                                        result = {"status": "incomplete", "reason": reason, "answer": last}
+                                        result["error"] = str(error)
+                                        result["diagnostics"] = failed(error, "provider_request")
+                                    else:
+                                        stage = "final_answer"
+                                        try:
+                                            answer = final_answer(last)
+                                        except AgentDiagnosticError as error:
+                                            details = failed(error, stage)
+                                            remaining = settings["max_requests"] - self.log.requests
+                                            if _run_policy is not None:
+                                                remaining -= self.log.compaction_requests
+                                            if remaining <= 0:
+                                                result = {"status": "incomplete", "reason": "request_limit",
+                                                          "error": details["message"] + " 本轮请求额度已耗尽。",
+                                                          "diagnostics": {**details, "budget_exhausted": True}}
+                                                break
+                                            feedback = FORMAT_RETRY_PREFIX + details["message"] + "\n" + FORMAT_RETRY
+                                            correction = {"type": "prompt", "message": feedback}
+                                            self.log.record({"type": "final_answer_retry", "diagnostics": details,
+                                                             "requests_remaining": remaining, "prompt": correction})
+                                            self.append_user({"role": "user", "content": [{"type": "text", "text": feedback}],
+                                                              "timestamp": int(datetime.now().timestamp() * 1000)})
+                                            await send(correction)
+                                            last = {}
+                                            stage = "agent"
+                                            continue
+                                        result = {"status": "completed", "reason": "answered", "answer": answer}
+                                    break
             except asyncio.CancelledError:
                 tools.cancelled.set()
                 result = {"status": "cancelled", "reason": "user_cancelled"}

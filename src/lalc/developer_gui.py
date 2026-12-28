@@ -924,6 +924,7 @@ class SettingsPage(QWidget):
         from .run_editor import label as localized
         from qfluentwidgets import EditableComboBox
         self.provider = QComboBox()
+        self.provider.addItem(localized("Codex（本机客户端）", "Codex (local client)"), userData="codex")
         self.provider.addItem("llama.cpp", userData="llama.cpp")
         self.provider.addItem("DeepSeek", userData="deepseek")
         self.provider.addItem("Splash (Mac)", userData="splash")
@@ -939,12 +940,14 @@ class SettingsPage(QWidget):
         self.limit = QSpinBox()
         self.limit.setRange(2, 2147483647)
         self.key = None
-        for label, control in ((tr('Base URL'), self.url), (tr('Model'), self.model)):
-            layout.addWidget(QLabel(label))
+        self.address_label, self.model_label = QLabel(tr('Base URL')), QLabel(tr('Model'))
+        for label, control in ((self.address_label, self.url), (self.model_label, self.model)):
+            layout.addWidget(label)
             layout.addWidget(control)
         self.secret_state = NativeLabel()
         key_layout = QHBoxLayout()
-        key_layout.addWidget(QLabel(tr('API Key')))
+        self.key_label = QLabel(tr('API Key'))
+        key_layout.addWidget(self.key_label)
         key_layout.addWidget(self.secret_state)
         key_layout.addStretch()
         self.key_button = button(tr('Set'), self.set_api_key, key_layout)
@@ -1075,6 +1078,8 @@ class SettingsPage(QWidget):
             self.submit()
             save_selection(self.host.service.data_root, self.side, provider)
             self.reload()
+            if provider == "codex":
+                self.check(False)
             if self.window.coordinator is not None:
                 self.window.coordinator.refresh_agent()
             if self.side == "developer" and hasattr(self.window, "repair_page"):
@@ -1108,10 +1113,15 @@ class SettingsPage(QWidget):
                             self.loading = True
                             try:
                                 self.model.clear()
-                                self.model.addItems(result.get("model_ids", []))
-                                self.model.setText(selected)
+                                names = result.get("model_ids", [])
+                                self.model.addItems(names)
+                                chosen = selected if selected in names else next(iter(names), "")
+                                self.model.setText(chosen)
                             finally:
                                 self.loading = False
+                            if chosen != selected:
+                                self.dirty = True
+                                self.save()
                         message = tr("Connected and authenticated; model list available ({0} entries). Inference was not tested.").format(result.get("model_count", "—"))
                     elif values["provider"] == "deepseek":
                         message = tr("deepseek-flash is available and supports images. Inference was not tested.")
@@ -1156,7 +1166,18 @@ class SettingsPage(QWidget):
                  if value["provider"] == "splash" else "") +
                 localized("测试连接后可选择模型。请选用支持图片和工具调用的模型。",
                           "Test the connection to list models. Choose a model with image and tool support."))
-            self.model.setReadOnly(value["provider"] == "deepseek")
+            self.model.setReadOnly(True)
+            codex, deepseek = value["provider"] == "codex", value["provider"] == "deepseek"
+            for field in (self.address_label, self.url):
+                field.setVisible(not (deepseek or codex))
+            for field in (self.key_label, self.key_button, self.clear_button, self.secret_state):
+                field.setVisible(not codex)
+            self.model_label.setVisible(not deepseek)
+            self.model.setVisible(not deepseek)
+            self.connection_button.setText(tr("Test connection") if deepseek else localized("获取模型列表", "Fetch models"))
+            self.model_button.setVisible(not codex)
+            if codex:
+                self.provider_hint.setText(localized("使用本机 Codex 的登录与模型列表。", "Use your local Codex account and models."))
             self.model_button.setText(tr('Check model availability') if value["provider"] == "deepseek" else tr('Check model loading status'))
             self.thinking.setChecked(value["thinking"])
             self.effort.setCurrentIndex(self.effort.findData(value["reasoning_effort"]))

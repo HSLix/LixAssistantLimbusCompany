@@ -71,7 +71,12 @@ def check_settings(data_root: Path, values: dict, *, key=None, check_model=False
     try:
         settings = validate_settings(values) if snapshot else load_settings(data_root, values)
         log.key = key if key is not None else resolve_key(SimpleNamespace(ask_api_key=False), settings, data_root)
-        models = _models(settings["base_url"].rstrip("/"), log.key)
+        if settings["provider"] == "codex":
+            import asyncio
+            from .codex_client import model_list
+            models = asyncio.run(model_list())
+        else:
+            models = _models(settings["base_url"].rstrip("/"), log.key)
         result = {"ok": True, "model_count": len(models), "message": f"连接成功，认证通过，可读取模型列表（{len(models)} 项）；未测试推理。"}
         result["model_ids"] = [m["id"] for m in models]
         if check_model:

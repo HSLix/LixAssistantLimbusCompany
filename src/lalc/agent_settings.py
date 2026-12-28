@@ -21,7 +21,7 @@ FIELDS = ("provider", "base_url", "model", "max_requests", "secret_name", "outpu
 DEFAULTS = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-flash",
             "max_requests": 100, "secret_name": None, "output_limit": "server_default",
             "thinking": True, "reasoning_effort": "high"}
-PROVIDERS = {"llama.cpp", "deepseek", "splash", "openai-compatible"}
+PROVIDERS = {"codex", "llama.cpp", "deepseek", "splash", "openai-compatible"}
 SETTINGS_LOCK = threading.RLock()
 OPTION_DEFAULTS = {"manifest_reference_enabled": True, "history_enabled": True, "runtime_feedback_enabled": False,
                    "other_run_logs_enabled": True,
@@ -56,6 +56,8 @@ def checked_options(value: dict) -> dict:
 
 def provider_defaults(provider: str) -> dict:
     """分别提供服务默认值，避免本地配置继承云端 URL 和模型。"""
+    if provider == "codex":
+        return {"base_url": "", "model": None, "thinking": False, "reasoning_effort": "high"}
     if provider in {"splash", "openai-compatible"}:
         return {"base_url": "http://localhost:8000/v1", "model": None,
                 "thinking": False, "reasoning_effort": "high"}
@@ -77,7 +79,7 @@ def validate_settings(value: dict, *, for_use: bool = True) -> dict:
     address = result["base_url"]
     if not isinstance(address, str):
         raise ValueError("base-url must be a complete HTTP(S) API base URL")
-    if for_use:
+    if for_use and provider != "codex":
         parsed = urlsplit(address)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
                 or parsed.password is not None or parsed.query or parsed.fragment):
@@ -130,7 +132,7 @@ def settings_document(data_root: Path, overrides: dict | None = None) -> dict:
                 "user_provider": legacy["provider"], "developer_provider": legacy["provider"],
                 "user_enabled": False, **options}
     # 从双服务版本迁移时不复制地址、模型或凭据，避免跨服务发送密钥。
-    if isinstance(saved["profiles"], dict) and set(saved["profiles"]) == {"llama.cpp", "deepseek"}:
+    if isinstance(saved["profiles"], dict) and set(saved["profiles"]) in ({"llama.cpp", "deepseek"}, PROVIDERS - {"codex"}):
         for provider in PROVIDERS - saved["profiles"].keys():
             value = validate_settings({"provider": provider})
             saved["profiles"][provider] = {field: value[field] for field in FIELDS}
@@ -287,6 +289,8 @@ def save_settings(data_root: Path, values: dict, *, secret: str = "", clear: boo
         document = settings_document(data_root, values)
         value = load_settings(data_root, values, side=side, for_use=False)
         previous = value["secret_name"]
+        if value["provider"] == "codex" and secret:
+            raise ValueError("本机 Codex 由客户端管理登录。")
         if clear:
             value["secret_name"] = None
         elif secret and sys.platform == "win32":

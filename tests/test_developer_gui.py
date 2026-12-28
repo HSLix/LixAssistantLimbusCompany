@@ -586,8 +586,8 @@ def test_settings_checks_unsaved_form_and_invalidates_stale_result(gui, monkeypa
     import threading
     app, window = gui
     page = window.settings_page
-    assert page.provider.currentData() == "deepseek" and page.provider.count() == 4
-    assert {page.provider.itemData(i) for i in range(4)} == {"deepseek", "llama.cpp", "splash", "openai-compatible"}
+    assert page.provider.currentData() == "deepseek" and page.provider.count() == 5
+    assert {page.provider.itemData(i) for i in range(5)} == {"codex", "deepseek", "llama.cpp", "splash", "openai-compatible"}
     page.provider.setCurrentIndex(page.provider.findData("llama.cpp"))
     assert page.output_limit.count() == 1
     assert page.output_limit.currentText() == "使用服务端默认值"
@@ -769,7 +769,7 @@ def test_settings_provider_options_and_memory_keys_are_independent(gui, monkeypa
     assert 'cloud-temporary-key' not in json.dumps(saved)
     assert 'local-temporary-key' not in json.dumps(saved)
     page.provider.setCurrentIndex(page.provider.findData('llama.cpp'))
-    assert page.deepseek_options.isHidden() and not page.model.isReadOnly()
+    assert page.deepseek_options.isHidden() and page.model.isReadOnly()
     assert page.url.text() == 'http://local/custom/api' and page.model.text() == 'local-model'
     assert page.secret_state.text() == '已设置'
     page.save(clear=True)
@@ -993,3 +993,22 @@ def test_context_limits_save_and_reload(gui):
     saved = settings_document(window.service.data_root)
     for name, value in values.items():
         assert saved[name] == page.global_controls[name].value() == value
+
+
+def test_codex_selects_first_visible_model_and_preserves_selection(gui, monkeypatch):
+    """由客户端取得模型顺序，首次选第一项，后续刷新保留选择。"""
+    app, window = gui
+    page = window.settings_page
+    async def models():
+        return [{"id": "z-first"}, {"id": "a-next"}]
+    monkeypatch.setattr("lalc.codex_client.model_list", models)
+    page.provider.setCurrentIndex(page.provider.findData("codex"))
+    wait_jobs(app, window)
+    assert page.model.text() == "z-first"
+    assert page.url.isHidden() and page.key_button.isHidden()
+    page.model.setText("a-next")
+    page.save()
+    page.check(False)
+    wait_jobs(app, window)
+    assert page.model.text() == "a-next"
+    assert page.model.isReadOnly()

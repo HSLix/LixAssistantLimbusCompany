@@ -83,6 +83,10 @@ def parameter_schema(name, default, tool, annotation=inspect.Parameter.empty):
 
 
 def tool_catalog():
+    return service_catalog()
+
+
+def service_catalog(*, local=False):
     """复用服务方法签名，权限名单保持独立；不解析或执行 pi 的 TypeScript。"""
     from mcp import types
     from .agent_history import AgentHistory
@@ -100,7 +104,8 @@ def tool_catalog():
                   "mcp_release": RemoteWorkbench.release, "mcp_query": RemoteWorkbench.query,
                   "mcp_stop": RemoteWorkbench.stop_run}
     result = []
-    for name in (*management, *MCP_TOOLS, "list_skills"):
+    extra = ("report_status", "resume", "read_run_state", "request_feedback", "merge_gift_assets", "page_render") if local else ()
+    for name in (*management, *MCP_TOOLS, "list_skills", *extra):
         function = management.get(name) if name in management else special.get(name, getattr(RepairTools, name, None))
         properties, required = {}, []
         if function:
@@ -112,6 +117,8 @@ def tool_catalog():
                 properties[parameter.name] = parameter_schema(parameter.name, parameter.default, name, parameter.annotation)
                 if parameter.default is inspect.Parameter.empty:
                     required.append(parameter.name)
+        if name == "resume":
+            properties.update(action={"type": "string", "enum": ["execute", "return"]}, value={})
         if name == "page_read":
             properties["image"] = {"type": "boolean", "default": False}
         if name not in management:
