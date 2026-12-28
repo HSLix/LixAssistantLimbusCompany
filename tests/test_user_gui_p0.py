@@ -40,7 +40,7 @@ def test_agent_readiness_matches_start_entry(owner, monkeypatch, provider, addre
     owner.refresh_agent()
     calls = []
     monkeypatch.setattr(user.service, "start_plan", lambda **kwargs: calls.append(kwargs))
-    assert user.start_button.isEnabled() == ready
+    assert user.start_button.isEnabled() and user.editor.ready
     assert user.start_hint.isHidden() == ready
     assert not user.runtime_settings.isHidden() and user.user_enabled.isChecked() == enabled
     if ready:
@@ -48,9 +48,30 @@ def test_agent_readiness_matches_start_entry(owner, monkeypatch, provider, addre
         assert len(calls) == 1
     else:
         assert "待配置" in user.agent_status.toolTip()
-        with pytest.raises(ValueError, match="补全 Agent 配置"):
-            user.start_plan()
+        user.start_button.click()
+        dialog = next(d for d in user.findChildren(QDialog) if d.windowTitle() == "自动修复配置不完整")
+        dialog.reject()
+        assert settings_document(root)["user_enabled"]
         assert not calls
+
+
+@pytest.mark.parametrize("action", ["前往配置", "关闭自动修复"])
+def test_incomplete_repair_actions(owner, monkeypatch, action):
+    from PySide6.QtWidgets import QPushButton
+    user = owner.user
+    user.user_enabled.setChecked(True)
+    monkeypatch.setattr(user.service, "start_plan", lambda **_: pytest.fail("不应自动启动"))
+    user.start_plan()
+    dialog = next(d for d in user.findChildren(QDialog) if d.windowTitle() == "自动修复配置不完整")
+    buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+    assert set(buttons) == {"前往配置", "关闭自动修复"}
+    buttons[action].click()
+    assert not dialog.isVisible()
+    assert settings_document(user.service.data_root)["user_enabled"] == (action == "前往配置")
+    if action == "前往配置":
+        assert user.pages.currentWidget() is user.runtime_view
+    else:
+        assert user.start_hint.isHidden() and not user.user_enabled.isChecked()
 
 
 def test_disabled_agent_does_not_submit_hidden_form(owner, monkeypatch):

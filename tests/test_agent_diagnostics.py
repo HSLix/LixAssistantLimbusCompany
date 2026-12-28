@@ -58,6 +58,29 @@ def test_connection_does_not_require_model_but_model_check_does(tmp_path, monkey
     assert "missing" in result["message"] and "traceback" in result["error"]
 
 
+@pytest.mark.parametrize("status,key,code,summary", [
+    (401, "lalc-no-key", "api_key_missing", "未配置 API Key"),
+    (401, "test-secret", "authentication_rejected", "已携带 API Key"),
+    (403, "test-secret", "access_denied", "权限"),
+    (404, "lalc-no-key", "models_not_found", "/v1"),
+    (429, "test-secret", "rate_limited", "额度"),
+    (502, "test-secret", "service_error", "网关"),
+    (400, "test-secret", "http_error", "服务响应"),
+])
+def test_splash_connection_summary(tmp_path, monkeypatch, status, key, code, summary):
+    def fail(request, timeout):
+        assert request.has_header("Authorization") == (key != "lalc-no-key")
+        raise HTTPError(request.full_url, status, "failure", {},
+                        io.BytesIO(b'{"error":{"message":"invalid or missing API key"}}'))
+
+    monkeypatch.setattr("lalc.pi_probe.urlopen", fail)
+    result = check_settings(tmp_path, {"provider": "splash", "base_url": "http://host/v1"},
+                            key=key, snapshot=True)
+    assert not result["ok"] and summary in result["message"] and f"HTTP {status}" in result["message"]
+    assert result["error"]["failure_code"] == code
+    assert result["error"]["api_key_sent"] == (key != "lalc-no-key")
+
+
 @pytest.mark.parametrize("code", [401, 403, 502])
 def test_http_details_keep_body_cause_and_redact_before_logging(tmp_path, monkeypatch, caplog, code):
     def fail(request, timeout):

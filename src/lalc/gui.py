@@ -2177,6 +2177,45 @@ class UserWindow(MainWindow):
         saved = self.page_store.task_setting(identity)
         self.page_store.save_task(identity, enabled.isChecked(), count.value() if count is not None else saved["count"])
 
+    def prompt_repair_settings(self, value):
+        """停止本次启动；只有明确选择关闭才持久修改自动修复开关。"""
+        from .run_editor import label
+        from .agent_settings import validate_settings
+        try:
+            validate_settings(value)
+        except ValueError:
+            reason = label("请检查服务地址和模型配置。", "Check the service URL and model settings.")
+        else:
+            reason = (label("请设置 API Key。", "Set an API key.") if value["provider"] == "deepseek"
+                      else label("请先选择或填写模型 ID。", "Select or enter a model ID."))
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(label("自动修复配置不完整", "Auto-repair setup incomplete"))
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
+        layout.addWidget(QLabel(f"{value['provider']} · {reason}"))
+        layout.addWidget(QLabel(label("关闭后需重新点击启动，自动修复将保持关闭，直到你再次启用。",
+                                      "After turning it off, start again. Auto-repair stays off until re-enabled.")))
+        actions = QHBoxLayout()
+        actions.addStretch()
+        disable = QPushButton(label("关闭自动修复", "Turn off auto-repair"))
+        configure = PrimaryPushButton(label("前往配置", "Configure"))
+        actions.addWidget(disable)
+        actions.addWidget(configure)
+        layout.addLayout(actions)
+        configure.setDefault(True)
+        configure.clicked.connect(dialog.accept)
+        dialog.accepted.connect(lambda: self.switchTo(self.runtime_view))
+
+        def turn_off():
+            if self.user_enabled.isEnabled():
+                self.user_enabled.setChecked(False)
+            dialog.close()
+
+        disable.clicked.connect(turn_off)
+        dialog.open()
+
     def plan_snapshot(self):
         """提交配置后固定 Manifest 和调度输入，不回读运行中的 GUI。"""
         from .user_pages import task_inputs
@@ -2187,7 +2226,8 @@ class UserWindow(MainWindow):
             self.runtime_settings.submit()
             value = load_settings(self.service.data_root, side="user", for_use=False)
             if not configuration_complete(value, temporary_keys=self.host.secrets):
-                raise ValueError(tr('Complete the Agent settings or turn off User Agent'))
+                self.prompt_repair_settings(value)
+                return None
         from .limbus_network import TASK_ID
         previous = self.current_manifest_id
         steps = self.editor.snapshot() if self.use_editor else None
@@ -2214,6 +2254,8 @@ class UserWindow(MainWindow):
             raise ValueError("子会话任务尚未结束")
         self.policy.resolve(starting=True)
         plan = self.plan_snapshot()
+        if plan is None:
+            return
         if self.use_editor and self.editor.background:
             self.editor.run_child(plan)
             return
@@ -2261,18 +2303,20 @@ class UserWindow(MainWindow):
             self._rendered_manifest_id = identity
             self.refresh_manifest_card()
         settings_reload = any(page.context.requires_reload for page in self.business_pages)
+        from .run_editor import label
         ready = getattr(self, "_agent_ready", True) and not settings_reload
         self.start_hint.setText(tr("Page settings were imported. Reload the application before running.") if settings_reload else
-                                "" if ready else tr('Complete the Agent settings or turn off User Agent'))
+                                "" if ready else label("自动修复配置不完整。点击启动可前往配置或关闭自动修复。",
+                                                    "Auto-repair setup incomplete. Click Start to configure or turn it off."))
         self.start_hint.setVisible(not ready)
-        self.start_button.setEnabled(not busy and ready and not self.jobs)
+        self.start_button.setEnabled(not busy and not settings_reload and not self.jobs)
         controlled = bool(state.get("remote_control"))
         self.editor.setEnabled((not local_busy or self.owns_run) and not self.jobs)
         self.editor.version.setEnabled(not controlled)
         if self.owns_run and self.inline_run:
             self.editor.render_local(self.service.ui_snapshot(self.editor.live.run_id, self.editor.live.sequence)
                                      if state["phase"] == "finished" else state)
-        self.editor.ready = ready
+        self.editor.ready = not settings_reload
         self.editor.update_start()
         self.editor.start.setToolTip(self.start_hint.text())
         self.editor.hint.setText(self.start_hint.text())

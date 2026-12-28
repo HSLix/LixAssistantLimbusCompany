@@ -139,9 +139,26 @@ class PiStartup:
             self.on_warning(event)
 
 
+def _model_http_failure(status: int, sent_key: bool) -> tuple[str, str]:
+    """根据本次模型列表请求判断认证状态，避免把权限或代理问题误报为密钥错误。"""
+    if status == 401:
+        if not sent_key:
+            return "api_key_missing", "当前服务商未配置 API Key。免密服务可留空。请核对服务地址，检查服务或代理是否要求认证。若需要，请单独设置密钥，其他服务商的密钥不会自动复用。"
+        return "authentication_rejected", "已携带 API Key，但认证未通过。请核对密钥是否填错、已过期或与服务地址不匹配，以及代理是否转发认证头。"
+    if status == 403:
+        return "access_denied", "服务拒绝访问模型列表。请检查账户权限、来源 IP 限制和代理访问策略。"
+    if status == 404:
+        return "models_not_found", "找不到模型列表接口。请核对 Base URL 是否需要 /v1，程序会自动追加 /models。"
+    if status == 429:
+        return "rate_limited", "请求受限。请检查调用频率和账户额度，稍后重试。"
+    if 500 <= status < 600:
+        return "service_error", "模型服务或网关返回错误。请检查服务状态及代理日志。"
+    return "http_error", "读取模型列表失败。请查看错误详情中的请求地址和服务响应。"
+
+
 def _models(base_url: str, key: str) -> list[dict]:
     """读取指定服务的模型声明，不触发加载或自动改选供应商。"""
-    request = Request(base_url + "/models", headers={} if key == "lalc-no-key" else {"Authorization": f"Bearer {key}"})
+    request = Request(base_url + "/models", headers={} if not key or key == "lalc-no-key" else {"Authorization": f"Bearer {key}"})
     try:
         with urlopen(request, timeout=10) as response:
             value = json.load(response)
@@ -150,14 +167,13 @@ def _models(base_url: str, key: str) -> list[dict]:
                 raise ValueError("响应必须包含 data 模型列表，每项必须有字符串 id")
             return models
     except HTTPError as error:
-        reason = "authentication failed" if error.code in {401, 403} else "service check failed"
+        sent_key = request.has_header("Authorization")
+        code, hint = _model_http_failure(error.code, sent_key)
         with error:
             body = error.read(65536).decode("utf-8", errors="replace")
-        raise AgentDiagnosticError(f"Model {reason} (HTTP {error.code})，请查看错误详情。", "service_check",
-                                   url=request.full_url, http_status=error.code,
-                                   response_body=redact(body, [key]),
-                                   hint="检查 API Key 和服务权限。" if error.code in {401, 403} else
-                                   "检查模型服务或代理日志；HTTP 状态码不能单独确定故障来源。") from error
+        raise AgentDiagnosticError(f"{hint}（HTTP {error.code}）", "service_check",
+                                   url=request.full_url, http_status=error.code, failure_code=code,
+                                   api_key_sent=sent_key, response_body=redact(body, [key]), hint=hint) from error
     except OSError as error:
         cause = error.reason if isinstance(error, URLError) else error
         if isinstance(cause, TimeoutError) or getattr(cause, "errno", None) == errno.ETIMEDOUT:

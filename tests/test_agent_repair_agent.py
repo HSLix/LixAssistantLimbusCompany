@@ -453,7 +453,7 @@ def test_windows_saved_dpapi_secret_authenticates_real_model(tmp_path):
     if not name:
         pytest.skip("Set LALC_REPAIR_TEST_SECRET_NAME")
     chat, options = live_conversation(tmp_path)
-    with pytest.raises(ValueError, match="authentication failed"):
+    with pytest.raises(ValueError, match="HTTP (401|403)"):
         _models(options.base_url.rstrip("/"), "lalc-no-key")
     target = secret_path(chat.host.service.data_root, name)
     target.parent.mkdir(parents=True, exist_ok=True)
