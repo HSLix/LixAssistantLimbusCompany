@@ -28,7 +28,7 @@ description: 修改 LALC Workflow 后校验发布、试运行验证，或编写�
 
 使用 screenshot 获取 frame_id。run_probe 支持可信 Python，例如 `f=probe.frame("帧编号"); print(f.ocr()); probe.show(f, grid=True)`。probe.capture() 取新图，f.crop(region)、f.color("#ffffff")、f.match("ui/start") 复用原图。仅在需要时调用 probe.click、probe.key_press、probe.drag 或 probe.sleep。每次输入后重新观察。
 
-用 test_list 查关联组件，test_read 可从 run_id 和 call_id 提取起点，缺图时补 frame_id。外部 MCP 对应 tests 的 list、read、save、history。test_save 提交 case_id 和如下 case。图片来自同一工作台的最近 16 帧，保存后复用 image。例中 P 键与区域点击都能完成目标。
+用 tests(action='list') 查关联组件，tests(action='read') 可从 run_id 和 call_id 提取起点，缺图时补 frame_id。外部 MCP 对应 tests 的 list、read、save、history。tests(action='save') 提交 case_id 和如下 case。图片来自同一工作台的最近 16 帧，保存后复用 image。例中 P 键与区域点击都能完成目标。
 
 ```json
 {"logical_name":"steps.winrate","inputs":{},"run_state":{},"start":"before","scenes":{

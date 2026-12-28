@@ -112,7 +112,7 @@ def test_application_settings_align_controls_and_stack_when_narrow(windows):
     from PySide6.QtWidgets import QBoxLayout
 
     app, _, user, _ = windows
-    controls = [user.appearance_choice, user.ocr_backend_choice, user.input_idle_seconds]
+    controls = [user.appearance_choice, user.language_choice, user.ocr_backend_choice, user.input_idle_seconds]
     rows = [control.parentWidget() for control in controls]
     assert len({control.width() for control in controls}) == 1
     for row in rows:
@@ -550,7 +550,13 @@ def test_application_and_both_windows_use_shipped_icon(tmp_path, monkeypatch, fr
 def test_fluent_navigation_keeps_fixed_routes_and_always_visible_task_scrollbar(windows):
     from PySide6.QtCore import Qt
     _, _, user, developer = windows
-    assert [user.pages.widget(i).objectName() for i in range(3)] == ["dashboard", "developer-debug", "general-settings"]
+    assert [user.pages.widget(i).objectName() for i in range(2)] == ["dashboard", "developer-debug"]
+    assert user.pages.widget(2) is user.runtime_view
+    assert user.pages.widget(3) is user.general_settings
+    from lalc.gui import ApplicationSettingRow
+    assert isinstance(user.language_choice.parentWidget(), ApplicationSettingRow)
+    assert user.mirror_cdk_row.parentWidget().objectName() == "mirror-settings"
+    assert user.general_settings.isAncestorOf(user.remote_mcp_page.stdio_toggle)
     user.switchTo(user.general_settings)
     assert user.pages.currentWidget() is user.general_settings
     assert not user.pages.isAnimationEnabled()
@@ -568,7 +574,7 @@ def test_empty_navigation_groups_expand_and_compact_without_extra_pages(windows)
     panel = user.navigationInterface.panel
     widgets = [panel.topLayout.itemAt(i).widget() for i in range(panel.topLayout.count())][2:]
     assert len(widgets) == 7
-    general, dashboard, debug, settings, repair, separator, workflow = widgets
+    general, dashboard, debug, repair, settings, separator, workflow = widgets
     assert isinstance(general, NavigationItemHeader) and general.text() == "通用"
     assert isinstance(workflow, NavigationItemHeader) and workflow.text() == "业务设置"
     assert isinstance(separator, NavigationSeparator)
@@ -578,21 +584,28 @@ def test_empty_navigation_groups_expand_and_compact_without_extra_pages(windows)
     assert user.pages.count() == 4 and not user.business_pages
     assert not developer.navigationInterface.findChildren(NavigationItemHeader)
     assert panel.expandWidth == 220
+    def wait_headers(expanded):
+        # 离屏启动首帧可能较慢，等待实际动画状态。
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if all((header.height() > 0) == expanded for header in (general, workflow)):
+                return
+            QTest.qWait(20)
+        pytest.fail("Navigation headers did not finish changing visibility")
+
     user.navigationInterface.expand(useAni=False)
-    QTest.qWait(200)
-    assert all(header.height() > 0 for header in (general, workflow))
+    wait_headers(True)
     assert separator.isVisible()
     panel.collapse()
     QTest.qWait(400)
-    assert all(header.height() == 0 for header in (general, workflow))
+    wait_headers(False)
     assert separator.isVisible() and separator.width() == 48
     assert dashboard.isCompacted and settings.isCompacted
     user.resize(700, 800)
     app.processEvents()
     user.navigationInterface.expand(useAni=False)
-    QTest.qWait(200)
+    wait_headers(True)
     assert panel.displayMode == NavigationDisplayMode.MENU
-    assert all(header.height() > 0 for header in (general, workflow))
     assert separator.isVisible() and panel.expandWidth == 220
 
 

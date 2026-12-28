@@ -1,36 +1,30 @@
 """将业务方法映射为精简的 MCP 工具。控制凭据只保存在独占传输会话。"""
 import asyncio
+import re
 import time
 import uuid
 
 from .remote_mcp import READ_TOOLS
 from .repair_tools import RepairTools
+from .tool_groups import GROUPS, model_tools
 
-GROUPS = {
-    "assets": {"tree": "asset_tree", "list": "asset_directory", "view": "asset_images",
-               "preview": "preview_crop", "crop": "crop_asset", "archive": "remove_asset",
-               "restore": "restore_asset", "merge": "merge_gift_assets"},
-    "components": {"create": "add_component", "rule": "add_recovery_rule", "delete": "delete_component"},
-    "candidate": {"status": "candidate_status", "replace": "replace_candidate", "restore": "restore_candidate"},
-    "runs": {"list": "list_runs", "read": "read_run_log", "search": "search_run_logs"},
-    "manifests": {"list": "list_manifests", "read": "read_manifest", "source": "read_manifest_source",
-                  "search": "search_manifest_source"},
-    "history": {"versions": "list_game_versions", "read": "read_agent_session", "search": "search_agent_sessions"},
-    "pages": {k: "page_" + k for k in ("list", "read", "create", "update", "resource", "render", "preview", "set_enabled")},
-    "tests": {"list": "test_list", "read": "test_read", "save": "test_save", "history": "test_history"},
-}
 SINGLE = ("mcp_status", "mcp_acquire", "mcp_release", "mcp_stop", "mcp_query", "list_skills", "read", "edit",
           "action_contracts", "validate_and_publish", "trial_run", "screenshot", "run_probe", "run_test")
 
 
-def catalog():
+def catalog(*, local_allowed=None):
     """各操作独立校验，保留明确的必填字段，避免接受其他操作的参数。"""
     from mcp import types
     from .mcp_server import service_catalog
     raw = {t.name: t for t in service_catalog(local=True)}
     result = []
-    for name in (*SINGLE, *GROUPS):
-        actions = GROUPS.get(name, {None: name})
+    names, groups = (*SINGLE, *GROUPS), GROUPS
+    if local_allowed is not None:
+        names, groups = model_tools([n for n in raw if n in local_allowed or n == "list_skills"])
+    references = {method: f"{group}(action='{action}')" for group, actions in GROUPS.items()
+                  for action, method in actions.items()}
+    for name in names:
+        actions = groups.get(name, {None: name})
         schemas, notes = [], []
         for action, method in actions.items():
             if method not in raw:
@@ -48,6 +42,7 @@ def catalog():
                 required = [k for k in required if k != "manifest_id"]
             schemas.append({"type": "object", "properties": props, "required": required, "additionalProperties": False})
             doc = obj.description.split(" Returns an operation ID")[0]
+            doc = re.sub(r"[A-Za-z_][A-Za-z_0-9]*", lambda m: references.get(m[0], m[0]), doc)
             notes.append((action + " · " if action else "") + doc)
         if not schemas:
             continue

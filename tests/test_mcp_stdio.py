@@ -72,9 +72,9 @@ def test_stdio_reuses_gui_and_restores_only_the_selected_transport(gui):
 
     try:
         assert remote.saved_transport == "off" and not remote.enabled
-        remote.initialize()
         old_token = remote.reset_token()
         remote.set_transport("stdio")
+        assert remote.path.exists()
         assert remote.authorized and remote.saved_transport == "stdio"
         assert not remote.authenticate(old_token)
         with pytest.raises(ValueError, match="请先关闭"):

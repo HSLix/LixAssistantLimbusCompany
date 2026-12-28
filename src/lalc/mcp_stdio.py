@@ -32,7 +32,7 @@ def main():
     """仅转发 MCP 协议；错误走 stderr，连接凭据不输出。"""
     endpoint = gui_endpoint()
     if not endpoint:
-        print("请打开 LALC 开发者面板并启用本机 stdio。", file=sys.stderr)
+        print("请在 LALC 通用设置中启用本地 MCP。", file=sys.stderr)
         return 1
     connection = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=120)
     # 工具发现和实际调用之间可能超过服务端的空闲超时。

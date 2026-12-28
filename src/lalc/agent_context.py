@@ -57,7 +57,7 @@ def context_bootstrap(log, history, options):
 def image_reference(session_id, image_id):
     """引用不授予权限；旧图仅由已授权历史工具显式读取。"""
     return (f"[历史图片，非当前画面：session_id={session_id}, image_id={image_id}；"
-            "需要查看时调用 read_agent_session，须具有当前历史读取权限。]")
+            "需要查看时调用 history(action='read')，须具有当前历史读取权限。]")
 
 
 def checked_session_file(directory):

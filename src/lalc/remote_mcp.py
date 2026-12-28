@@ -808,6 +808,8 @@ class RemoteWorkbench:
             self._stdio_token = secrets.token_urlsafe(32) if transport == "stdio" else None
         from .mcp_server import start_server
         try:
+            if transport == "stdio" and not self.path.exists():
+                self.initialize()
             server, thread = start_server(self)
             with self.service._condition:
                 self._server, self._server_thread = server, thread

@@ -386,14 +386,14 @@ class MainWindow(FluentWindow):
         notice.setWordWrap(True)
         agent_layout.insertWidget(1, notice)
 
-    def debug_tools(self):
+    def debug_tools(self, *, local_in_settings=False):
         """调试工具由主窗口托管，远程控制与 Agent 会话的生命周期独立。"""
         from .developer_gui import CapturePage
         from .template_match_gui import RecognitionPage
         from .remote_mcp_gui import RemoteMcpPage
         self.capture_page = CapturePage(self)
         self.recognition_page = RecognitionPage(self)
-        self.remote_mcp_page = RemoteMcpPage(self)
+        self.remote_mcp_page = RemoteMcpPage(self, local_in_settings=local_in_settings)
         self.capture_page.setObjectName("developer-capture")
         self.recognition_page.setObjectName("developer-recognition")
         self.remote_mcp_page.setObjectName("developer-remote-mcp")
@@ -996,7 +996,6 @@ class UserWindow(MainWindow):
                                 "To undo, turn permission off and edit hosts as administrator. Remove only the game mappings in LLC-BABEL-CF and LLC-BABEL-AMAZON. hosts.llcbabel.bak contains the previous version."))
         undo.setWordWrap(True)
         network.addWidget(undo)
-        options.addWidget(self.network_card)
         sharing = CardWidget()
         sharing_layout = QVBoxLayout(sharing)
         sharing_layout.setContentsMargins(16, 16, 16, 16)
@@ -1012,7 +1011,6 @@ class UserWindow(MainWindow):
             sharing_actions.addWidget(entry, 1)
             self.sharing_buttons.append(entry)
         sharing_layout.addLayout(sharing_actions)
-        options.addWidget(sharing)
         application = CardWidget()
         application_layout = QVBoxLayout(application)
         application_layout.setContentsMargins(16, 16, 16, 16)
@@ -1027,6 +1025,22 @@ class UserWindow(MainWindow):
             local_settings.get("appearance", DEFAULT_APPEARANCE)))
         self.appearance_choice.currentIndexChanged.connect(lambda: self._interact(self.save_appearance))
         application_layout.addWidget(ApplicationSettingRow(appearance_label, self.appearance_choice))
+        application_layout.addWidget(HorizontalSeparator())
+        from .i18n import load_language
+        language_label = tr("Interface language")
+        self.language_choice = QComboBox()
+        self.language_choice.setAccessibleName(language_label)
+        for label, language in ((tr("Follow system"), "system"), ("简体中文", "zh_CN"), ("English", "en_US")):
+            self.language_choice.addItem(label, userData=language)
+        self.language_choice.setCurrentIndex(self.language_choice.findData(load_language(service.data_root)))
+        self.language_choice.currentIndexChanged.connect(lambda: self._interact(self.save_gui_language))
+        application_layout.addWidget(ApplicationSettingRow(language_label, self.language_choice))
+        application_layout.addWidget(HorizontalSeparator())
+        debug_tools = self.debug_tools(local_in_settings=True)
+        local_switch = self.remote_mcp_page.stdio_toggle
+        local_switch.setAccessibleName(run_label("启用本地 MCP", "Enable local MCP"))
+        application_layout.addWidget(ApplicationSettingRow(
+            local_switch.accessibleName(), local_switch, self.remote_mcp_page.local_status))
         application_layout.addWidget(HorizontalSeparator())
         self.ocr_backend_choice = QComboBox()
         self.ocr_backend_choice.setAccessibleName("ONNX Runtime")
@@ -1049,51 +1063,9 @@ class UserWindow(MainWindow):
         self.input_idle_seconds.valueChanged.connect(lambda: self._interact(self.save_input_idle_seconds))
         idle_notice = CaptionLabel(tr("Waits for continuous inactivity after takeover or before refocusing. Applies from the next run."))
         application_layout.addWidget(ApplicationSettingRow(idle_label, self.input_idle_seconds, idle_notice))
-        from .agent_settings import secret_path
-        from .framework_update import CDK_SECRET
-        self.mirror_cdk_row = QWidget()
-        self.mirror_cdk_row.setObjectName('mirror-cdk-settings')
-        cdk_row = QHBoxLayout(self.mirror_cdk_row)
-        cdk_row.setContentsMargins(0, 0, 0, 0)
-        mirror_symbol = IconWidget(self.mirror_icon)
-        mirror_symbol.setFixedSize(21, 21)
-        cdk_row.addWidget(mirror_symbol)
-        cdk_row.addWidget(StrongBodyLabel(tr('MirrorChyan')))
-        self.mirror_cdk_status = NativeLabel()
-        cdk_row.addWidget(self.mirror_cdk_status)
-        cdk_row.addStretch()
-        cdk_row.addWidget(HyperlinkButton(FluentIcon.LINK, MIRROR_PROJECT_URL, tr('Get a CDK')))
-        self.set_cdk_button = PrimaryPushButton(tr('Set CDK'))
-        self.set_cdk_button.setAccessibleName(tr('Set MirrorChyan CDK'))
-        self.set_cdk_button.clicked.connect(self.open_mirror_cdk_dialog)
-        cdk_row.addWidget(self.set_cdk_button)
-        self.clear_cdk_button = QPushButton(tr('Clear'))
-        self.clear_cdk_button.setAccessibleName(tr('Clear MirrorChyan CDK'))
-        self.clear_cdk_button.clicked.connect(lambda: self._interact(lambda: self.save_mirror_cdk('')))
-        cdk_row.addWidget(self.clear_cdk_button)
-        application_layout.addWidget(self.mirror_cdk_row)
-        mirror_usage = QLabel(tr('Accelerates downloads for the framework, official resources and theme pack mapping.'))
-        mirror_usage.setWordWrap(True)
-        application_layout.addWidget(mirror_usage)
-        support = CardWidget()
-        support.setObjectName('mirror-support')
-        support_layout = QVBoxLayout(support)
-        support_layout.addWidget(StrongBodyLabel(tr('Support plan')))
-        for text in (
-            tr('MirrorChyan shares part of its revenue with LALC developers. This share supports the built-in Agent in maintaining workflows.'),
-            tr('The results are published in official resource packages that every LALC user can get for free from the Dashboard.'),
-        ):
-            notice = QLabel(text)
-            notice.setWordWrap(True)
-            support_layout.addWidget(notice)
-        application_layout.addWidget(support)
-        self.mirror_cdk_saved = secret_path(service.data_root, CDK_SECRET).is_file()
-        self.set_cdk_button.setEnabled(sys.platform == 'win32')
-        if sys.platform != 'win32':
-            self.set_cdk_button.setToolTip(tr('Saving a MirrorChyan CDK requires Windows'))
-        self.show_mirror_cdk_state()
+        application_layout.addWidget(HorizontalSeparator())
         from .game_version import load_steam_root
-        application_layout.addWidget(QLabel(tr('Steam client directory')))
+        application_layout.addWidget(StrongBodyLabel(tr('Steam client directory')))
         self.steam_directory = QLineEdit()
         self.steam_directory.setPlaceholderText(tr('Directory containing steam.exe; leave unset for automatic discovery'))
         try:
@@ -1110,23 +1082,68 @@ class UserWindow(MainWindow):
         browse_steam.clicked.connect(self.choose_steam_directory)
         steam_path.addWidget(browse_steam)
         application_layout.addLayout(steam_path)
-        from .i18n import load_language
-        application_layout.addWidget(QLabel(tr("Interface language")))
-        self.language_choice = QComboBox()
-        for label, language in ((tr("Follow system"), "system"), ("简体中文", "zh_CN"), ("English", "en_US")):
-            self.language_choice.addItem(label, userData=language)
-        self.language_choice.setCurrentIndex(self.language_choice.findData(load_language(service.data_root)))
-        self.language_choice.currentIndexChanged.connect(lambda: self._interact(self.save_gui_language))
-        application_layout.addWidget(self.language_choice)
         self.reload_button = QPushButton(tr('Save and reload the entire application'))
         self.reload_button.clicked.connect(lambda: self._interact(self.coordinator.request_reload))
         application_layout.addWidget(self.reload_button)
+        log_actions = QHBoxLayout()
         for title, path in ((tr('Open application log directory'), service.data_root / "logs"),
                             (tr('Open Agent check log directory'), service.data_root / "agent-diagnostics")):
             entry = QPushButton(title)
             entry.clicked.connect(lambda _, path=path: self.open_directory(path))
-            application_layout.addWidget(entry)
+            log_actions.addWidget(entry, 1)
+        application_layout.addLayout(log_actions)
         options.addWidget(application)
+        mirror = CardWidget()
+        mirror.setObjectName("mirror-settings")
+        mirror_layout = QVBoxLayout(mirror)
+        mirror_layout.setContentsMargins(16, 16, 16, 16)
+        from .agent_settings import secret_path
+        from .framework_update import CDK_SECRET
+        self.mirror_cdk_row = QWidget()
+        self.mirror_cdk_row.setObjectName('mirror-cdk-settings')
+        cdk_row = QHBoxLayout(self.mirror_cdk_row)
+        cdk_row.setContentsMargins(0, 0, 0, 0)
+        mirror_symbol = IconWidget(self.mirror_icon)
+        mirror_symbol.setFixedSize(21, 21)
+        cdk_row.addWidget(mirror_symbol)
+        cdk_row.addWidget(SubtitleLabel(tr('MirrorChyan')))
+        self.mirror_cdk_status = NativeLabel()
+        cdk_row.addWidget(self.mirror_cdk_status)
+        cdk_row.addStretch()
+        cdk_row.addWidget(HyperlinkButton(FluentIcon.LINK, MIRROR_PROJECT_URL, tr('Get a CDK')))
+        self.set_cdk_button = PrimaryPushButton(tr('Set CDK'))
+        self.set_cdk_button.setAccessibleName(tr('Set MirrorChyan CDK'))
+        self.set_cdk_button.clicked.connect(self.open_mirror_cdk_dialog)
+        cdk_row.addWidget(self.set_cdk_button)
+        self.clear_cdk_button = QPushButton(tr('Clear'))
+        self.clear_cdk_button.setAccessibleName(tr('Clear MirrorChyan CDK'))
+        self.clear_cdk_button.clicked.connect(lambda: self._interact(lambda: self.save_mirror_cdk('')))
+        cdk_row.addWidget(self.clear_cdk_button)
+        mirror_layout.addWidget(self.mirror_cdk_row)
+        mirror_usage = QLabel(tr('Accelerates downloads for the framework, official resources and theme pack mapping.'))
+        mirror_usage.setWordWrap(True)
+        mirror_layout.addWidget(mirror_usage)
+        support = QWidget()
+        support.setObjectName('mirror-support')
+        support_layout = QVBoxLayout(support)
+        support_layout.setContentsMargins(0, 4, 0, 0)
+        support_layout.addWidget(StrongBodyLabel(tr('Support plan')))
+        for text in (
+            tr('MirrorChyan shares part of its revenue with LALC developers. This share supports the built-in Agent in maintaining workflows.'),
+            tr('The results are published in official resource packages that every LALC user can get for free from the Dashboard.'),
+        ):
+            notice = CaptionLabel(text)
+            notice.setWordWrap(True)
+            support_layout.addWidget(notice)
+        mirror_layout.addWidget(support)
+        self.mirror_cdk_saved = secret_path(service.data_root, CDK_SECRET).is_file()
+        self.set_cdk_button.setEnabled(sys.platform == 'win32')
+        if sys.platform != 'win32':
+            self.set_cdk_button.setToolTip(tr('Saving a MirrorChyan CDK requires Windows'))
+        self.show_mirror_cdk_state()
+        options.addWidget(mirror)
+        options.addWidget(self.network_card)
+        options.addWidget(sharing)
         self.debug_page = QScrollArea()
         self.debug_page.setObjectName("developer-debug")
         self.debug_page.setWidgetResizable(True)
@@ -1143,7 +1160,7 @@ class UserWindow(MainWindow):
         self.debug_stack = QStackedWidget()
         debug.addWidget(self.debug_tabs)
         debug.addWidget(self.debug_stack, 1)
-        for page, icon, title in self.debug_tools():
+        for page, icon, title in debug_tools:
             self.debug_stack.addWidget(page)
             self.debug_tabs.addItem(page.objectName(), title,
                                     onClick=lambda *_, page=page: self.debug_stack.setCurrentWidget(page))
@@ -1160,9 +1177,9 @@ class UserWindow(MainWindow):
         from .data_maintenance_gui import DataMaintenancePage
         self.data_maintenance = DataMaintenancePage(self)
         self.cleanup_dialog = self.tool_dialog(tr('Data & Cleanup'), self.data_maintenance, 1060, 740)
-        self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
         self.build_repair_settings()
         self.addSubInterface(self.runtime_view, FluentIcon.PLAY, run_label("AI 自动修复", "AI auto-repair"))
+        self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
         self.navigationInterface.addSeparator()
         self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
         for page in self.business_pages:

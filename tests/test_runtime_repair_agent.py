@@ -75,7 +75,10 @@ def test_real_pi_recheck_ends_round_without_another_request_and_resumes_parent(t
         assert manager.default_manifest_id() == base
         tools = {item["function"]["name"] for item in server["calls"][0]["tools"]}
         assert {"read_run_state", "resume"} <= tools
-        assert not {"trial_run", "remove_asset", "restore_asset", "knowledge_git", "request_feedback"} & tools
+        assert not {"trial_run", "knowledge_git", "request_feedback"} & tools
+        assets = next(t["function"] for t in server["calls"][0]["tools"] if t["function"]["name"] == "assets")
+        assert not {"archive", "restore", "merge"} & {
+            b["properties"]["action"]["const"] for b in assets["parameters"]["oneOf"]}
     finally:
         service.shutdown()
 
@@ -146,12 +149,12 @@ def test_evaluation_filters_actual_tools_and_skill_paths(tmp_path, agent_server)
         first = server["calls"][0]
         assert str(disabled) not in json.dumps(first["messages"], ensure_ascii=False)
         tools = {item["function"]["name"] for item in first["tools"]}
-        assert {"read_run_state", "restore_candidate", "list_runs", "resume"} <= tools
-        assert not {"read_agent_session", "knowledge_read", "read_manifest", "request_feedback"} & tools
+        assert {"read_run_state", "candidate", "runs", "resume"} <= tools
+        assert not {"history", "knowledge_read", "manifests", "request_feedback"} & tools
         chat = service._runtime_chat
         rejected = next(item for item in chat.history if item.get("toolName") == "read")
         assert rejected["isError"]
-        listed = next(item for item in chat.history if item.get("toolName") == "list_runs")
+        listed = next(item for item in chat.history if item.get("toolName") == "runs")
         assert listed["details"]["run_ids"] == [run_id]
         result = next(item["result"] for item in state["trace"] if item["event"] == "runtime_agent_result")
         assert result["reason"] == "request_limit" and result["requests"] == 3

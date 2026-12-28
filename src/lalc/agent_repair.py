@@ -16,6 +16,7 @@ import uuid
 from .pi_probe import CONNECTION_RETRY_LIMIT, PI_VERSION, PiStartup, configured_pi, rpc_event, rpc_session, session_models
 from .repair_tools import RepairTools
 from .agent_policy import allowed_tools
+from .tool_groups import model_tools
 from .manifest_reference import ManifestReference
 from .agent_settings import settings_snapshot
 from .developer import candidate_files, editable_files, file_diff
@@ -508,7 +509,8 @@ class RepairConversation:
                         env["LALC_PI_SESSION_ID"] = self.log.identity
                         command.remove("--no-session")
                         command += ["--session", str(session_file)]
-                        expected = list(self.allowed)
+                        expected, groups = model_tools(self.allowed)
+                        env["LALC_PI_GROUPS"] = json.dumps(groups)
                         env["LALC_PI_ALLOWED_TOOLS"] = json.dumps(expected)
                         command[command.index("--tools") + 1] = ",".join(expected)
                         stage = "pi_start"

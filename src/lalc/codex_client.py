@@ -126,25 +126,22 @@ async def model_list():
 
 def tool_specs(allowed):
     """复用业务参数，连接和审批由当前 LALC 会话持有。"""
-    from .mcp_server import service_catalog
-    specs = []
-    for tool in service_catalog(local=True):
-        if tool.name not in allowed and tool.name != "list_skills":
-            continue
-        schema = dict(tool.input_schema)
-        schema["properties"] = {k: v for k, v in schema["properties"].items()
-                                if k not in {"control_token", "operation_id"}}
-        schema["required"] = [k for k in schema["required"] if k in schema["properties"]]
-        specs.append({"type": "function", "name": tool.name, "description": tool.description.split(" Returns an operation ID")[0],
-                      "inputSchema": schema})
-    return specs
+    from .mcp_catalog import catalog
+    return [{"type": "function", "name": tool.name, "description": tool.description,
+             "inputSchema": tool.input_schema} for tool in catalog(local_allowed=allowed)]
 
 
 def call_tool(tools, skills, request):
     """只将声明的当前工具交给模型。文件操作复用工作台路径校验。"""
     from .remote_mcp import RemoteWorkbench
     from .agent_log import read_json
+    from .tool_groups import GROUPS
     name, args = request["tool"], request["arguments"]
+    if name in GROUPS:
+        args = dict(args)
+        name = GROUPS[name].get(args.pop("action", None))
+        if name is None or name not in tools.allowed:
+            raise ValueError("未授权的工具动作")
     if name in {"read", "edit", "list_skills"}:
         view = SimpleNamespace(host=tools.host, _skills=SimpleNamespace(name=skills))
         view._file = lambda path, scope: RemoteWorkbench._file(view, path, scope)

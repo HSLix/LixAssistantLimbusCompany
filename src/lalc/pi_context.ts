@@ -64,7 +64,7 @@ export function imageWindow(entries, imageIds, sessionId, limit, currentIds = ne
     if (!id) throw new Error("图片没有可恢复的本地 ID，未修改上下文。");
     const content = edits.get(item.entry.id) ?? structuredClone(item.entry.message.content);
     content[item.index] = { type: "text", text:
-      `[历史图片，非当前画面：session_id=${sessionId}, image_id=${id}；需要时调用已授权的 read_agent_session。]` };
+      `[历史图片，非当前画面：session_id=${sessionId}, image_id=${id}；需要时调用已授权的 history(action='read')。]` };
     edits.set(item.entry.id, content);
   }
   return [...edits].map(([targetId, content]) => ({ type: "context_edit" as const, targetId, replacement: { content } }));
@@ -197,7 +197,7 @@ export async function installContext(pi, emit, accounting) {
         `[图片证据 session_id=${bootstrap.session_id}, image_id=${ids[digest(part.data)] ?? "未知"}]` } : part)
       : message.content }));
     const generated = await summarize(stripped, "", ctx, summaryBudget, ctx.signal);
-    const summary = generated.text + `\n历史证据：session_id=${bootstrap.session_id}，截至第 ${process.env.LALC_PI_CONVERSATION_ROUND} 轮；可通过已授权的 read_agent_session 按需查阅原始交互。`;
+    const summary = generated.text + `\n历史证据：session_id=${bootstrap.session_id}，截至第 ${process.env.LALC_PI_CONVERSATION_ROUND} 轮；可通过已授权的 history(action='read') 按需查阅原始交互。`;
     const carried = selected.flatMap(message => Array.isArray(message.content)
       ? message.content.filter(part => part.type === "image") : []);
     const after = 512 + carried.length * 1024 + fixed + count(entries.slice(cut))

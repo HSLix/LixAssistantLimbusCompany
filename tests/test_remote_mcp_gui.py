@@ -139,13 +139,14 @@ def test_manifest_switch_returns_unseen_changes_without_dialog(gui):
     try:
         source = remote.check()["source_manifest_id"]
         draft = remote.host.candidate / "steps.total.py"
-        draft.write_text(draft.read_text() + "\n# unpublished\n")
+        pending = draft.read_bytes() + b"\n# unpublished\n"
+        draft.write_bytes(pending)
         identity = str(uuid.uuid4())
         remote.invoke("replace_candidate", {"manifest_id": source, "reason": "重置草稿"}, token, identity)
         result = wait_operation(remote, identity)["result"]["details"]
         assert result["confirmation_required"] and "diff" not in result
         assert not window.remote_mcp_page.dialogs
-        assert draft.read_text().endswith("# unpublished\n")
+        assert draft.read_bytes() == pending
     finally:
         remote.close()
 
@@ -172,3 +173,34 @@ def test_remote_page_preview_installs_only_the_locally_approved_snapshot(gui):
         assert (remote.service.data_root / "pages/sample/page.py").read_text() == source
     finally:
         remote.close()
+
+
+def test_local_settings_switch_confirms_initializes_and_preserves_workspace(windows, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QMessageBox
+
+    app, _, user, _ = windows
+    page = user.remote_mcp_page
+    switch = page.stdio_toggle
+    remote = page.remote
+    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
+                    QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: next(answers))
+    monkeypatch.setattr("lalc.mcp_server.start_server", lambda _: (
+        SimpleNamespace(should_exit=False), SimpleNamespace(is_alive=lambda: True, join=lambda: None)))
+
+    switch.toggleChecked()
+    assert not switch.isChecked() and not remote.path.exists() and not user.jobs
+    switch.toggleChecked()
+    wait_jobs(app, user)
+    assert switch.isChecked() and remote.saved_transport == "stdio" and not page.toggle.isEnabled()
+    draft = remote.path / "candidate" / "draft.txt"
+    draft.write_text("pending", encoding="utf8")
+    switch.toggleChecked()
+    wait_jobs(app, user)
+    assert not switch.isChecked() and remote.saved_transport == "off" and page.toggle.isEnabled()
+    switch.toggleChecked()
+    wait_jobs(app, user)
+    assert switch.isChecked() and draft.read_text(encoding="utf8") == "pending"
+    switch.toggleChecked()
+    wait_jobs(app, user)

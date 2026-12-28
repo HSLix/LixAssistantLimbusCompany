@@ -21,7 +21,14 @@ pytestmark = pytest.mark.agent
 
 
 def tool(name, arguments):
-    return {"role": "assistant", "tool_calls": [{"index": 0, "id": "call-" + name, "type": "function",
+    from lalc.tool_groups import GROUPS
+    identity = "call-" + name
+    for group, actions in GROUPS.items():
+        for action, method in actions.items():
+            if name == method:
+                name, arguments = group, {"action": action, **arguments}
+                break
+    return {"role": "assistant", "tool_calls": [{"index": 0, "id": identity, "type": "function",
             "function": {"name": name, "arguments": json.dumps(arguments)}}]}, "tool_calls"
 
 
@@ -323,7 +330,7 @@ def test_developer_publish_trial_and_logs_continue_same_round(conversation, monk
     assert result["status"] == "completed", result
     assert result["round"] == 1 and result["requests"] == 6
     assert chat.host.manager.default_manifest_id() == original_default
-    assert {"validate_and_publish", "trial_run", "list_runs", "read_run_log"} <= {
+    assert {"validate_and_publish", "trial_run", "runs"} <= {
         item["function"]["name"] for item in state["calls"][-1]["tools"]}
 
 
@@ -433,7 +440,7 @@ def test_real_model_repairs_fixed_pure_case(tmp_path):
 
 def test_real_model_inspects_assets_and_actions(tmp_path):
     chat, options = live_conversation(tmp_path)
-    result = asyncio.run(chat.run("只分析。实际调用 asset_tree 和 action_contracts，简短报告结果，不修改候选。", options))
+    result = asyncio.run(chat.run("只分析。实际调用 assets(action=tree) 和 action_contracts，简短报告结果，不修改候选。", options))
     print(f"Real model inspection evidence: {chat.log.path}")
     assert result["status"] == "completed", result
     events = [row["event"] for row in read_events(chat.log.path / "events.jsonl")]
@@ -670,7 +677,7 @@ def test_add_both_source_kinds_then_edit_new_files_in_same_round(conversation):
     assert chat.host.validate()["ok"]
     assert (chat.log.path / "round-1/final/new/step.py").exists()
     assert "new/step.py" in (chat.log.path / "round-1/cumulative.diff").read_text(encoding="utf-8")
-    assert any(message.get("toolName") == "add_component" for message in chat.history)
+    assert any(message.get("toolName") == "components" for message in chat.history)
 
 
 def test_multiple_image_formats_are_forwarded_without_conversion_and_retained(conversation, tmp_path):
@@ -989,7 +996,7 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
     monkeypatch.setattr(agent_prompts, 'local_time_snapshot', lambda: next(ticks))
     def respond(body):
         names = {item['function']['name'] for item in body['tools']}
-        assert 'search_run_logs' in names
+        assert 'runs' in names
         if len(state['calls']) <= 3:
             assert not any(n.startswith("knowledge_") for n in names)
         if len(state['calls']) == 1:
@@ -1013,7 +1020,9 @@ def test_log_tool_schema_round_time_and_knowledge_switch_are_frozen(conversation
     assert '10:00:00' in first_input['prompt']['message']
     assert '11:00:00' in second_input['prompt']['message']
     functions = {item['function']['name']: item['function'] for item in state['calls'][0]['tools']}
-    properties = functions['read_run_log']['parameters']['properties']
+    branches = functions['runs']['parameters']['oneOf']
+    assert {b['properties']['action']['const'] for b in branches} == {'list', 'read', 'search'}
+    properties = next(b['properties'] for b in branches if b['properties']['action']['const'] == 'read')
     assert {'levels', 'logical_name'} <= properties.keys()
     assert properties['render_sequence']['type'] == 'integer'
 
@@ -1028,9 +1037,9 @@ def test_manifest_reference_switch_changes_next_round_and_rejects_calls(conversa
     # 构造后改设置，验证每轮重新计算权限；附件不能重新授予工具权限。
     def respond(body):
         names = {item['function']['name'] for item in body['tools']}
-        assert not names & set(MANIFEST_REFERENCE_TOOLS)
+        assert not names & {'manifests', 'candidate'}
         guidance = body['messages'][0]['content'].split('# Tool Guidance\n', 1)[1]
-        assert not any('- ' + name + ':' in guidance for name in MANIFEST_REFERENCE_TOOLS)
+        assert not any('- ' + name + ':' in guidance for name in ('manifests', 'candidate'))
         for name in MANIFEST_REFERENCE_TOOLS:
             result = json.loads(Path(chat.tools.call(name, {})).read_text(encoding="utf-8"))
             assert result['isError']
@@ -1040,7 +1049,7 @@ def test_manifest_reference_switch_changes_next_round_and_rejects_calls(conversa
     assert asyncio.run(chat.run('disabled', options, manifest_references=[source]))['status'] == 'completed'
     state['respond'] = lambda body: answer()
     assert asyncio.run(chat.run('enabled', options))['status'] == 'completed'
-    assert set(MANIFEST_REFERENCE_TOOLS) <= {item['function']['name'] for item in state['calls'][-1]['tools']}
+    assert {'manifests', 'candidate'} <= {item['function']['name'] for item in state['calls'][-1]['tools']}
     assert source in json.dumps(state['calls'][-1]['messages'])
 
 
@@ -1063,4 +1072,4 @@ def test_delete_component_feedback_and_round_authorization(conversation, confirm
     assert (chat.host.candidate / 'steps.total.py').exists() is not confirmed
     assert (chat.host.candidate / 'manifest.json').read_bytes() == before
     assert chat.tools.deleted_files == ({'steps.total.py'} if confirmed else set())
-    assert any(item.get('toolName') == 'delete_component' for item in chat.history)
+    assert any(item.get('toolName') == 'components' for item in chat.history)

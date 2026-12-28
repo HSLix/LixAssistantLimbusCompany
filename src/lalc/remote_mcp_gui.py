@@ -2,9 +2,9 @@
 
 import json
 
-from PySide6.QtCore import Signal, Qt
+from PySide6.QtCore import QSignalBlocker, Signal, Qt
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QMessageBox, QApplication
-from qfluentwidgets import BodyLabel, SubtitleLabel, PushButton, LineEdit, SpinBox, ComboBox, PlainTextEdit
+from qfluentwidgets import CaptionLabel, SwitchButton, BodyLabel, SubtitleLabel, PushButton, LineEdit, SpinBox, ComboBox, PlainTextEdit
 
 from .i18n import tr
 from .mcp_clients import CLIENTS, HTTP_CLIENTS, client_configuration
@@ -17,7 +17,7 @@ class RemoteMcpPage(QWidget):
     page_preview_requested = Signal(object)
     manifest_switch_requested = Signal(object)
 
-    def __init__(self, window):
+    def __init__(self, window, *, local_in_settings=False):
         super().__init__()
         self.host_window = window
         self.remote = window.service.remote_mcp
@@ -42,10 +42,16 @@ class RemoteMcpPage(QWidget):
         row = QHBoxLayout()
         self.toggle = PushButton(tr("Enable MCP control"))
         self.toggle.clicked.connect(lambda: self.toggle_control("http"))
-        self.stdio_toggle = PushButton(tr("Enable local stdio"))
-        self.stdio_toggle.clicked.connect(lambda: self.toggle_control("stdio"))
+        self.stdio_toggle = SwitchButton()
+        self.stdio_toggle.setOnText(tr("On"))
+        self.stdio_toggle.setOffText(tr("Off"))
+        self.stdio_toggle.checkedChanged.connect(self.toggle_local)
+        self.local_status = CaptionLabel()
         row.addWidget(self.toggle)
-        row.addWidget(self.stdio_toggle)
+        if not local_in_settings:
+            row.addWidget(BodyLabel(tr("Enable local stdio")))
+            row.addWidget(self.stdio_toggle)
+            row.addWidget(self.local_status)
         row.addStretch()
         layout.addLayout(row)
         layout.addWidget(SubtitleLabel(tr("Connection")))
@@ -114,6 +120,12 @@ class RemoteMcpPage(QWidget):
         transport = self.remote.saved_transport
         if transport != "off":
             self.host_window.launch(lambda: self.remote.open(transport))
+
+    def toggle_local(self, checked):
+        """授权确认期间维持实际状态，取消或启动失败时不留下假开关。"""
+        with QSignalBlocker(self.stdio_toggle):
+            self.stdio_toggle.setChecked(not checked)
+        self.toggle_control("stdio")
 
     def toggle_control(self, transport):
         """开启即授权该入口，关闭或切换前须完整收尾。"""
@@ -245,7 +257,18 @@ class RemoteMcpPage(QWidget):
         selected = self.remote.transport or self.remote.saved_transport
         available = not self.host_window.jobs and not snapshot["revoking"]
         self.toggle.setText(tr("Disable remote HTTP") if selected == "http" else tr("Enable remote HTTP"))
-        self.stdio_toggle.setText(tr("Disable local stdio") if selected == "stdio" else tr("Enable local stdio"))
+        from .run_editor import label
+        with QSignalBlocker(self.stdio_toggle):
+            self.stdio_toggle.setChecked(selected == "stdio")
+        if selected == "http":
+            note = label("请先在开发调试中关闭远程 HTTP。", "Turn off remote HTTP in Development and debugging first.")
+        elif selected == "stdio" and not snapshot["enabled"] and available:
+            note = label("启动失败，请关闭后重试。", "Startup failed. Turn off and retry.")
+        elif selected == "stdio" and owner:
+            note = label("MCP 控制中", "MCP in control")
+        else:
+            note = label("允许本机 AI 客户端通过 stdio 连接。", "Allow local AI clients to connect via stdio.")
+        self.local_status.setText(note)
         self.toggle.setEnabled(available and selected in {"off", "http"})
         self.stdio_toggle.setEnabled(available and selected in {"off", "stdio"})
         for control in (self.port, self.url, self.save):

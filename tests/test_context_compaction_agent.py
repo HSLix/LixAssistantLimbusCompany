@@ -342,7 +342,7 @@ def test_tool_loop_summary_failure_keeps_evidence_and_does_not_replay(conversati
         {'role': 'assistant', 'content': '之前已读取素材清单，无需重复读取。'}, 'stop')
     result = asyncio.run(chat.run('继续，不要重复工具操作', options))
     assert result['status'] == 'completed', result
-    executed = [e for e in records(chat) if e['type'] == 'tool_execution_end' and e.get('toolName') == 'asset_tree']
+    executed = [e for e in records(chat) if e['type'] == 'tool_execution_end' and e.get('toolName') == 'assets']
     assert len(executed) == 1
 
 

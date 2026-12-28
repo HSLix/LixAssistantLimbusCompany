@@ -11,6 +11,7 @@ import copy
 import json
 
 import pytest
+from lalc.tool_groups import model_tools
 
 import lalc.__main__ as cli
 from lalc.agent_log import read_json, read_events
@@ -78,7 +79,7 @@ def test_invalid_tool_arguments_return_error_without_changing_drafts(conversatio
     script(state, [tool(name, arguments), answer('invalid arguments handled')])
     result = asyncio.run(chat.run('检查无效参数', options))
     assert result['status'] == 'completed' and result['requests'] == 2, result
-    returned = [item for item in chat.history if item.get('toolName') == name]
+    returned = [item for item in chat.history if item.get('toolName') == model_tools([name])[0][0]]
     assert returned[-1]['isError']
     assert any(message.get('role') == 'tool' for message in state['calls'][-1]['messages'])
     assert not (chat.session.path / 'page-drafts').exists()
@@ -115,7 +116,8 @@ def test_page_tool_declarations_same_round_and_restored_drafts(conversation, mod
     result = asyncio.run(chat.run('review page', options, on_page_preview=preview))
     assert result['status'] == 'completed', result
     declared = {item['function']['name'] for item in state['calls'][-1]['tools']}
-    assert (set(PAGE_TOOLS) <= declared) if mode == 'Construct' else not (set(PAGE_TOOLS) & declared)
+    assert ('pages' in declared) == (mode == 'Construct')
+    assert not set(PAGE_TOOLS) & declared
     assert not {'page_read', 'page_update'} & declared
     assert chat.tools.on_page_preview is None
     if mode == 'Construct':
@@ -129,7 +131,7 @@ def test_page_tool_declarations_same_round_and_restored_drafts(conversation, mod
         restored = DeveloperSession(chat.host.service, session.identity, entry='gui').conversation()
         assert PageDrafts(restored.session).snapshot('sample.py')['source'] == SOURCE.replace('"Sample"', '"Updated"').encode()
         assert PageDrafts(restored.session).snapshot('sample.py')['package'].files['assets/info.txt'] == b'hello'
-        assert [message for message in restored.history if message.get('toolName') == 'page_preview'][-1]['details']['status'] == 'not_installed'
+        assert [message for message in restored.history if message.get('toolName') == 'pages' and message['toolCallId'] == 'call-page_preview'][-1]['details']['status'] == 'not_installed'
         assert not (chat.host.service.data_root / 'pages').exists()
     else:
         assert not seen and not (session.path / 'page-drafts').exists()
@@ -184,7 +186,7 @@ def test_actual_gui_page_install_returns_to_agent(conversation, gui, invalid_fir
     notice.cancel.click()
     app.processEvents()
     assert app.activeModalWidget() is None
-    results = [item for item in session.host.conversation.history if item.get('toolName') == 'page_preview']
+    results = [item for item in session.host.conversation.history if item.get('toolName') == 'pages' and item['toolCallId'] == 'call-page_preview']
     if invalid_first:
         assert len(results) == 2
         assert results[0]['isError'] and results[0]['details']['status'] == 'preview_failed'
@@ -224,7 +226,7 @@ def test_tools_restored_after_final_correction(conversation, mode, continuation,
     assert any(message.get('role') == 'system' and message.get('toolsRemoved') for message in chat.history)
     returned = [message for message in chat.history if message.get('toolName') == 'request_feedback']
     assert returned[-1]['details'] == {'status': 'confirmed', 'text': '已检查'}
-    expected = set(chat.allowed)
+    expected = set(model_tools(chat.allowed)[0])
     next_tool = 'action_contracts' if continuation == 'cli' else 'request_feedback'
     steps = iter([tool(next_tool, {} if continuation == 'cli' else {'message': '第二次反馈'}), answer('continued')])
 
@@ -389,7 +391,7 @@ def test_version_history_tools_text_images_and_persistent_context(conversation, 
     result = asyncio.run(current.run('Use versioned historical evidence', options))
     assert result['status'] == 'completed', result
     declared = {item['function']['name'] for item in state['calls'][-1]['tools']}
-    assert {'list_game_versions', 'search_agent_sessions', 'read_agent_session'} <= declared
+    assert 'history' in declared
     assert 'Historical version evidence' in json.dumps(state['calls'][-1])
     results = [message for message in current.history if message.get('role') == 'toolResult']
     assert len(results) == 4 and not any(message.get('isError') for message in results)
@@ -526,8 +528,8 @@ def test_gui_references_are_shared_readonly_tools_and_survive_cli_resume(convers
     payload = state['calls'][-1]
     assert source in json.dumps(payload) and other_id in json.dumps(payload)
     functions = {item['function']['name']: item['function'] for item in payload['tools']}
-    assert {'list_manifests', 'read_manifest', 'read_manifest_source', 'search_manifest_source'} <= functions.keys()
-    assert 'literal substring' in functions['search_manifest_source']['description']
+    assert 'manifests' in functions
+    assert 'literal substring' in functions['manifests']['description']
     search_result = next(message for message in payload['messages']
                          if message.get('tool_call_id') == 'call-search_manifest_source')
     assert json.loads(search_result['content'])['items'][0]['logical_name'] == 'steps.total'
@@ -608,9 +610,9 @@ def test_mode_white_list_hides_and_rejects_disallowed_native_tools(conversation,
                    answer('denied')])
     result = asyncio.run(chat.run('do not allow native edit through a restricted mode', options))
     assert result['status'] == 'completed', result
-    assert [item['function']['name'] for item in state['calls'][-1]['tools']] == ['read_manifest']
+    assert [item['function']['name'] for item in state['calls'][-1]['tools']] == ['manifests']
     guidance = state['calls'][-1]['messages'][0]['content'].split('# Tool Guidance\n', 1)[1]
-    assert [line[2:].split(':', 1)[0] for line in guidance.splitlines() if line.startswith('- ')] == ['read_manifest']
+    assert [line[2:].split(':', 1)[0] for line in guidance.splitlines() if line.startswith('- ')] == ['manifests']
     assert (chat.host.candidate / 'steps.total.py').read_bytes() == before
     assert any(row['event'].get('type') == 'tool_execution_end' and row['event'].get('isError')
                for row in read_events(chat.log.root / 'events.jsonl'))

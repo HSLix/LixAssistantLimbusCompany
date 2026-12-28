@@ -53,3 +53,28 @@ def test_desktop_cli_without_path(monkeypatch, tmp_path):
     assert codex_client.find_codex() is None
     cli.touch()
     assert codex_client.find_codex() == str(cli)
+
+
+def test_grouped_tools_filter_and_dispatch(tmp_path, monkeypatch):
+    import pytest
+
+    allowed = {"list_runs", "read_run_log", "restore_candidate", "resume"}
+    specs = {s["name"]: s["inputSchema"] for s in codex_client.tool_specs(allowed)}
+    assert set(specs) == {"runs", "candidate", "resume", "list_skills"}
+    assert {s["properties"]["action"]["const"] for s in specs["runs"]["oneOf"]} == {"list", "read"}
+    assert specs["candidate"]["properties"]["action"]["const"] == "restore"
+    calls = []
+    monkeypatch.setattr("lalc.agent_log.read_json", lambda path: {})
+
+    def call(name, args, tool_call_id):
+        calls.append((name, args, tool_call_id))
+        return tmp_path / "result.json"
+
+    tools = SimpleNamespace(allowed=allowed, call=call)
+    request = {"tool": "runs", "arguments": {"action": "list", "limit": 2}, "callId": "id"}
+    codex_client.call_tool(tools, tmp_path, request)
+    for args in ({}, {"action": "search"}, {"action": "invalid"}):
+        with pytest.raises(ValueError):
+            codex_client.call_tool(tools, tmp_path, dict(request, arguments=args))
+    codex_client.call_tool(tools, tmp_path, dict(request, tool="resume", arguments={"action": "return"}))
+    assert calls == [("list_runs", {"limit": 2}, "id"), ("resume", {"action": "return"}, "id")]
