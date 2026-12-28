@@ -24,6 +24,7 @@ from .runtime import atomic_write_json, staging_directory
 # 独立列举，pi 权限变化不会自动扩张远程权限。
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
+    "test_list", "test_read", "test_history", "test_save", "run_test",
     "screenshot", "run_probe", "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
     "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "candidate_status", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
@@ -31,7 +32,7 @@ MCP_TOOLS = (
     "page_list", "page_read", "page_create", "page_update", "page_resource",
     "page_preview", "page_set_enabled",
 )
-READ_TOOLS = frozenset(("candidate_status", "read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
+READ_TOOLS = frozenset(("test_list", "test_read", "test_history", "candidate_status", "read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session", "page_list", "page_read", "list_skills"))
 

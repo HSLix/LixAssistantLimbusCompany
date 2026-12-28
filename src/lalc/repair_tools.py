@@ -72,6 +72,11 @@ class RepairTools:
             methods = {"read": self.read_page_scope, "edit": self.edit_page_scope,
                        "asset_tree": self.asset_tree, "asset_directory": self.asset_directory,
                        "asset_images": self.asset_images, "action_contracts": self.action_contracts,
+                       "test_list": self.test_list,
+                       "test_read": self.test_read,
+                       "test_history": self.test_history,
+                       "test_save": self.test_save,
+                       "run_test": self.run_test,
                        "screenshot": self.screenshot, "run_probe": self.run_probe,
                        "game_screenshot": self.game_screenshot, "crop_asset": self.crop_asset,
                        "delete_component": self.delete_component,
@@ -773,6 +778,69 @@ class RepairTools:
         metadata = session.save(path)
         self.log.store.register_image(path)
         return session, metadata, path
+
+    def test_list(self, logical_name=None):
+        """按入口和历次实际调用的逻辑名查用例。"""
+        from .case_library import Library
+        return self.text({"items": Library(self.host.service.data_root).items(logical_name)})
+
+    def test_save(self, case_id, case: dict):
+        """保存独立用例 {logical_name,inputs,run_state,start,scenes:{a:{frame_id,transitions:[{key:"p",to:"b"}]},b:{frame_id,goal:true}},expected_return?}。转换可用 click:[x,y,w,h]、drag:[起点区域,终点区域]、after:秒。可复用原 image。"""
+        from .case_library import Library
+        return self.text(Library(self.host.service.data_root).save(self, case_id, case))
+
+    def test_read(self, case_id=None, scene=None, run_id=None, call_id: int = None):
+        """读取用例和可选场景原图。或传 run_id、call_id 从历史调用提取起点，缺图须补。"""
+        from .case_library import Library
+        lib = Library(self.host.service.data_root)
+        if run_id is not None:
+            from .run_logs import trace_records, image_path
+            from .workbench_probe import Probe, Frame
+            from .recognition import decode_image
+            import cv2
+            root, trace_id = self.run_location(run_id)
+            case = None
+            for event in trace_records(root, trace_id, check=self.checkpoint):
+                if not event:
+                    continue
+                if event.get("call_id") == call_id and event.get("event") == "component_started":
+                    case = dict(logical_name=event["logical_name"], inputs=event["inputs"], start="initial",
+                                scenes={"initial": {"goal": True}})
+                if case is None:
+                    continue
+                if event.get("call_id") == call_id and event.get("event") in {"component_returned", "component_failed"}:
+                    if "return_value" in event:
+                        case["expected_return"] = event["return_value"]
+                    break
+                if not case["scenes"]["initial"].get("frame_id"):
+                    for evidence in (event.get("debug_image"), event.get("return_value")):
+                        if isinstance(evidence, dict) and evidence.get("evidence_id"):
+                            path = image_path(root, trace_id, evidence)
+                            if path and path.is_file():
+                                bgr = decode_image(path.read_bytes())
+                                frame = Frame(self, cv2.cvtColor(bgr, cv2.COLOR_BGR2BGRA).tobytes(), bgr.shape[1::-1])
+                                Probe(self).remember(frame)
+                                case["scenes"]["initial"]["frame_id"] = frame.id
+                                break
+            if case is None:
+                raise ValueError("未找到组件调用。")
+            return self.text(case)
+        case = lib.case(case_id)
+        if scene is None:
+            return self.text(case)
+        return self.image(lib.image(case_id, case["scenes"][scene]["image"]).read_bytes(), {"case": case, "scene": scene})
+
+    def test_history(self, case_id, limit=5):
+        """返回历史执行过程和当时的用例。"""
+        from .case_library import Library
+        return self.text({"history": Library(self.host.service.data_root).history(case_id, limit)})
+
+    def run_test(self, case_id=None, logical_name=None, manifest_id=None):
+        """按用例或关联组件离线执行，省略筛选运行全部，默认使用当前草稿。"""
+        from .case_library import Library
+        lib = Library(self.host.service.data_root)
+        ids = [case_id] if case_id else [c["id"] for c in lib.items(logical_name)]
+        return self.text({"results": [lib.run(self, key, manifest_id) for key in ids]})
 
     def screenshot(self, frame_id=None, region=None, grid=False, ocr=False):
         """获取原图和 frame_id，或复用最近 16 帧。可裁剪、叠加网格、识别原图文字。"""

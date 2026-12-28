@@ -66,6 +66,9 @@ class Probe:
         else:
             session, _, _ = self.tools.capture(auto_park_cursor=False)
         frame = Frame(self.tools, bytes(session.image), session.size, session.captured_at, cached)
+        return self.remember(frame)
+
+    def remember(self, frame):
         self.frames[frame.id] = (frame.image, frame.size, dict(frame.info))
         while len(self.frames) > 16:
             self.frames.pop(next(iter(self.frames)))
@@ -101,7 +104,7 @@ class Probe:
                 local._gate.checkpoint = self.tools.checkpoint
                 local._input_session = local._focused_session = None
                 local._active_executor = WorkflowExecutor(LoadedManifest({"manifest_id": "probe"}, {}, {}),
-                    local._gate, emit, control_input=local._control_input, check_input=local._check_input)
+                    local._gate, emit, manifest_manager=self.tools.host.manager, control_input=local._control_input, check_input=local._check_input)
             executor = self.local._active_executor
         executor._frames.append(_Frame("probe", "probe", "step", "execute", executor._allocate_call_id()))
         try:

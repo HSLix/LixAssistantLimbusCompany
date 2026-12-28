@@ -583,3 +583,26 @@ def test_probe_reuses_pixels_and_cached_trial(remote):
     assert result["status"] == "finished", result
     assert "(6, 8, 3)" in result["result"]["details"]["stdout"]
     assert result["result"]["content"][-1]["type"] == "image"
+
+def test_offline_case_replays_real_steps(remote, monkeypatch):
+    from lalc.workbench_probe import Probe, Frame
+    from lalc import case_library
+    monkeypatch.setattr(case_library, "observe_game_version", lambda _: {"game_version": "1.0"})
+    token = acquired(remote)
+    tools = remote._tools(str(uuid.uuid4()), threading.Event())
+    frame = Probe(tools).remember(Frame(tools, bytes(8*6*4), (8, 6)))
+    case = dict(logical_name="steps.total", inputs={"values": [2]}, start="a", expected_return=2,
+                scenes={"a": {"frame_id": frame.id, "transitions": [{"key": "p", "to": "b"}]},
+                        "b": {"frame_id": frame.id, "goal": True}})
+    result = perform(remote, token, "test_save", dict(case_id="key", case=case))
+    assert result["status"] == "finished", result
+    path = remote.host.candidate/"steps.total.py"
+    path.write_text(path.read_text(encoding="utf8").replace("    return sum", '    ctx.action("control.key_press", key="p")\n    return sum'), encoding="utf8")
+    result = perform(remote, token, "run_test", dict(case_id="key"))
+    assert result["status"] == "finished", result
+    row = result["result"]["details"]["results"][0]
+    assert row["status"] == "passed", row
+    assert row["final_scene"] == "b"
+    result = perform(remote, token, "run_test", dict(case_id="key", manifest_id=remote.check()["source_manifest_id"]))
+    assert result["result"]["details"]["results"][0]["status"] == "goal_not_reached"
+    assert len(remote.invoke("test_history", {"case_id": "key"}, token)["details"]["history"]) == 2
