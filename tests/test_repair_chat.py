@@ -206,7 +206,7 @@ def test_diff_button_reads_current_fixed_baseline(gui):
     expected = window.repair_page.host.diff()
     page.show_diff()
     wait_jobs(app, window)
-    assert page.diff_dialog.findChild(QPlainTextEdit).toPlainText() == expected
+    assert page.diff_dialog.findChild(QPlainTextEdit).toPlainText() == expected.replace("\r\n", "\n")
     page.diff_dialog.close()
 
 

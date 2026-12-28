@@ -254,6 +254,7 @@ class WindowsWindowPlatform:
     TITLE = "LimbusCompany"
     CLASS = "UnityWndClass"
     EXECUTABLE = "limbuscompany.exe"
+    capture_backend = "PrintWindow"
 
     def create_input_backend(self):
         """延迟建立只读输入监测；纯连接诊断不安装输入钩子。"""

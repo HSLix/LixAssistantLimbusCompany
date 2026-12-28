@@ -639,7 +639,7 @@ class WorkflowExecutor:
                     try:
                         if direct:
                             output = self._resume_output(original, decision.get("value"))
-                        else:
+                        elif decision:
                             self.prepare_inputs(replacement, arguments)
                     except (InputValidationError, OutputValidationError) as invalid:
                         self.emit("resume_rejected", {"logical_name": target, "reason": str(invalid)})

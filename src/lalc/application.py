@@ -631,7 +631,7 @@ class ApplicationService:
         assert self._input_session is not None
         if info["process_id"] != self._input_session.process.pid:
             raise WindowError("Target Window process changed during startup.")
-        if isinstance(platform, WindowsWindowPlatform):
+        if getattr(platform, "capture_backend", None) == "PrintWindow":
             self._emit("game_environment", {"width": info["width"], "height": info["height"],
                                             "capture": "PrintWindow", "input": "SendInput"})
 
