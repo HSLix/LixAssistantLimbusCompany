@@ -218,8 +218,16 @@ def test_hover_and_keyboard_menu_and_busy_action_guards(gui, monkeypatch):
     window.show()
     window.switchTo(page)
     app.processEvents()
+    # 排除进入工作台时的异步列表重建，避免鼠标移入后条目已被替换。
+    page.refresh_sessions()
+    app.processEvents()
     point = page.history.visualItemRect(page.history.item(0)).center()
-    QTest.mouseMove(page.history.viewport(), point)
+    # 离屏平台可能在相同光标位置合并移动事件，向视口显式交付本次悬停。
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent
+    view = page.history.viewport()
+    app.sendEvent(view, QMouseEvent(QEvent.Type.MouseMove, point, view.mapToGlobal(point),
+                                  Qt.NoButton, Qt.NoButton, Qt.NoModifier))
     app.processEvents()
     assert page.history.menu_button.isVisible()
     menus = []

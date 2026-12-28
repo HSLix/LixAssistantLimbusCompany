@@ -2583,8 +2583,10 @@ class GuiCoordinator:
             self.developer = None
             self.refresh_agent()
         window.deleteLater()
-        if self.user is None and self.developer is None:
-            QApplication.instance().exit(0)
+        # 嵌入或离屏窗口可能尚未进入事件循环，提前 exit 会使下次模态对话立即返回。
+        app = QApplication.instance()
+        if self.user is None and self.developer is None and app.thread().loopLevel():
+            app.exit(0)
 
     def shutdown(self):
         self.bridge.close()
