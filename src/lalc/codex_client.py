@@ -3,7 +3,9 @@ import asyncio
 import json
 import shutil
 import subprocess
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 
@@ -42,10 +44,46 @@ class Client:
         await self.send(id=message["id"], error={"code": -32601, "message": "Unsupported client request"})
 
 
+def _desktop_roots():
+    """从当前用户注册的 Codex 商店包读取安装目录，避免依赖版本号或盘符。"""
+    if sys.platform != "win32":
+        return
+    import winreg
+
+    packages = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, packages) as key:
+            for index in range(winreg.QueryInfoKey(key)[0]):
+                try:
+                    name = winreg.EnumKey(key, index).lower()
+                    if not (name.startswith("openai.codex_") and name.endswith("__2p2nqsd0c76g0")):
+                        continue
+                    with winreg.OpenKey(key, name) as package:
+                        root, _ = winreg.QueryValueEx(package, "PackageRootFolder")
+                    if isinstance(root, str) and Path(root).is_absolute():
+                        yield Path(root)
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+
+def find_codex():
+    """优先使用 PATH 中的 CLI，再查找桌面客户端随附的命令行程序。"""
+    executable = shutil.which("codex.exe") or shutil.which("codex")
+    if executable:
+        return executable
+    for root in _desktop_roots():
+        cli = root / "app" / "resources" / "codex.exe"
+        if cli.is_file():
+            return str(cli)
+    return None
+
+
 @asynccontextmanager
 async def connect():
     """运行期独占一个子进程，取消或异常时关闭管道并回收进程。"""
-    executable = shutil.which("codex.exe") or shutil.which("codex")
+    executable = find_codex()
     if not executable:
         raise RuntimeError("未找到本机 Codex，请安装并登录 Codex 客户端。")
     process = await asyncio.create_subprocess_exec(

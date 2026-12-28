@@ -1,4 +1,4 @@
-"""本机 Codex 请求使用已选模型。运行 uv run --frozen pytest -q tests/test_codex_client.py。"""
+"""本机 Codex 查找、模型分页和模型选择。运行 uv run --frozen pytest -q tests/test_codex_client.py。"""
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -36,3 +36,20 @@ def test_model_pagination_and_passing_selected_model(monkeypatch, tmp_path):
     result = asyncio.run(codex_client.run_codex(chat, {"message": "test"}, {"model": "a"}, tmp_path, None))
     assert result["answer"]["message"] == "ok"
     assert [p["model"] for _, p in requests[-2:]] == ["a", "a"]
+
+
+def test_path_cli_has_priority(monkeypatch):
+    monkeypatch.setattr(codex_client.shutil, "which", lambda name: "custom" if name == "codex" else None)
+    monkeypatch.setattr(codex_client, "_desktop_roots", lambda: None)
+    assert codex_client.find_codex() == "custom"
+
+
+def test_desktop_cli_without_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(codex_client.shutil, "which", lambda name: None)
+    monkeypatch.setattr(codex_client, "_desktop_roots", lambda: [tmp_path / "old", tmp_path])
+    cli = tmp_path / "app" / "resources" / "codex.exe"
+    cli.parent.mkdir(parents=True)
+    (tmp_path / "app" / "Codex.exe").touch()
+    assert codex_client.find_codex() is None
+    cli.touch()
+    assert codex_client.find_codex() == str(cli)
