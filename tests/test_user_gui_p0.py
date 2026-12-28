@@ -14,7 +14,7 @@ from test_user_pages import app, owner
 
 def test_invalid_other_provider_does_not_block_selection_or_reading(tmp_path):
     save_settings(tmp_path, {"provider": "llama.cpp", "model": "local"}, side="user")
-    save_settings(tmp_path, {"provider": "deepseek", "base_url": "invalid"}, side="developer")
+    save_settings(tmp_path, {"provider": "openai-compatible", "base_url": "invalid"}, side="developer")
     save_selection(tmp_path, "user", "llama.cpp", enabled=False)
     assert not settings_document(tmp_path)["user_enabled"]
     assert load_settings(tmp_path, side="user")["model"] == "local"
@@ -42,7 +42,7 @@ def test_agent_readiness_matches_start_entry(owner, monkeypatch, provider, addre
     monkeypatch.setattr(user.service, "start_plan", lambda **kwargs: calls.append(kwargs))
     assert user.start_button.isEnabled() == ready
     assert user.start_hint.isHidden() == ready
-    assert owner.open_window(True).runtime_settings.isHidden() != enabled
+    assert not user.runtime_settings.isHidden() and user.user_enabled.isChecked() == enabled
     if ready:
         user.start_plan()
         assert len(calls) == 1
@@ -57,27 +57,25 @@ def test_disabled_agent_does_not_submit_hidden_form(owner, monkeypatch):
     def unexpected():
         pytest.fail("关闭 Agent 后不提交隐藏表单")
     with monkeypatch.context() as patch:
-        patch.setattr(owner.open_window(True).runtime_settings, "submit", unexpected)
+        patch.setattr(owner.user.runtime_settings, "submit", unexpected)
         patch.setattr(owner.service, "start_plan", lambda **_: None)
         owner.user.start_plan()
 
 
-def test_user_groups_in_shared_agent_window(owner, app):
-    user = owner.open_window(True)
+def test_repair_form_stays_visible_in_user_window(owner, app):
+    user = owner.user
     page = user.runtime_settings
     assert not hasattr(page, "diagnostics") and page.key is None
-    assert page.isHidden()
+    user.switchTo(user.runtime_view)
+    assert page.isVisible() and page.isEnabled()
     user.user_enabled.setChecked(True)
-    assert not page.isHidden() and page.advanced.isHidden()
+    assert page.advanced.isHidden()
     page.advanced_button.click()
     assert not page.advanced.isHidden()
-    owner.user.agent_status.click()
+    user.agent_status.click()
     app.processEvents()
-    assert owner.developer is user and page.isEnabled()
-    assert hasattr(user.settings_page, "diagnostics")
-    user.switchTo(user.runtime_view)
-    assert page.isVisible()
-    assert user.close()
+    assert owner.developer is not None and page.isEnabled()
+    assert not hasattr(owner.developer, "settings_page")
 
 
 def key_dialog(page):
@@ -86,19 +84,18 @@ def key_dialog(page):
     return dialog, dialog.findChild(QDialogButtonBox)
 
 
-@pytest.fixture(params=["user", "developer"])
+@pytest.fixture(params=["deepseek", "openai-compatible"])
 def api_key_page(owner, request):
-    if request.param == "user":
-        owner.open_window(True).user_enabled.setChecked(True)
-        return owner.open_window(True).runtime_settings
-    return owner.open_window(True).settings_page
+    page = owner.user.runtime_settings
+    page.provider.setCurrentIndex(page.provider.findData(request.param))
+    return page
 
 
 def test_api_key_dialog_cancel_save_and_clear(owner, app, monkeypatch, api_key_page):
     import lalc.agent_settings as settings
     monkeypatch.setattr(settings.sys, "platform", "darwin")
     page = api_key_page
-    provider = "llama.cpp"
+    provider = page.provider.currentData()
     save_selection(owner.service.data_root, page.side, provider)
     page.reload()
     assert page.provider.currentData() == provider
@@ -168,13 +165,13 @@ def test_error_details_expand_and_copy_full_text(app):
 
 
 def test_pending_key_requires_explicit_confirmation_before_handoff_or_reload(owner, app):
-    owner.open_window(True).user_enabled.setChecked(True)
-    page = owner.open_window(True).runtime_settings
+    owner.user.user_enabled.setChecked(True)
+    page = owner.user.runtime_settings
     dialog, _ = key_dialog(page)
     page.key.setText("unconfirmed-key")
     with pytest.raises(ValueError, match="确认或取消"):
         owner.submit_window_settings()
-    assert owner.developer.agent_controls.isEnabled()
+    assert owner.user.agent_controls.isEnabled()
     with pytest.raises(ValueError, match="确认或取消"):
         owner.request_reload()
     assert not owner.reloading and not owner.host.secrets
@@ -213,7 +210,7 @@ def test_task_list_uses_remaining_height_and_no_matching_tasks_message(owner, ap
 
 
 def test_user_check_errors_use_dialog_without_diagnostics_and_do_not_validate_new_input(owner, monkeypatch):
-    user = owner.open_window(True)
+    user = owner.user
     page = user.runtime_settings
     user.user_enabled.setChecked(True)
     result = {"ok": False, "message": "连接失败", "error": {"message": "连接失败", "traceback": "original error"}}

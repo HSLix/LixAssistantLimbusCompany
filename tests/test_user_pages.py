@@ -161,7 +161,7 @@ def test_installed_page_follows_theme_without_replacing_widgets_or_values(owner)
 
 def test_pages_run_real_plan_with_pure_settings_and_independent_snapshot(owner, app, monkeypatch):
     user = owner.user
-    assert user.pages.count() == 5
+    assert user.pages.count() == 6
     assert len(user.business_pages) == 2 and not user.warning_history
     assert list(user.task_rows) == ["sample.loop"]
     enabled, count = user.task_rows["sample.loop"]
@@ -289,70 +289,49 @@ def test_invalid_plan_support_declaration_rejected(declaration, tmp_path):
     assert not result.ok and any(error.code == "plan_tasks_invalid" for error in result.errors)
 
 
-def test_single_editor_handoff_autosaves_and_restores_independent_selection(owner, app):
-    user = owner.open_window(True)
-    deepseek_limit = user.runtime_settings.limit.value()
-    user.runtime_settings.url.setText("http://local-before/v1")
-    user.runtime_settings.submit()
-    developer = owner.open_window(True)
-    assert load_settings(owner.service.data_root)["base_url"] == "http://local-before/v1"
-    assert user.runtime_settings.isEnabled()
-    assert user.agent_controls.isEnabled() and user.user_enabled.isEnabled()
-    assert developer.settings_page.isEnabled()
-    page = developer.settings_page
-    page.provider.setCurrentIndex(page.provider.findData("llama.cpp"))
+def test_shared_editor_and_independent_provider_selection(owner, app):
+    user, developer = owner.user, owner.open_window(True)
+    page = user.runtime_settings
+    picker = developer.repair_page.service_picker
+    root = owner.service.data_root
+    assert page.url.isHidden() and page.model.isHidden()
+    page.provider.setCurrentIndex(page.provider.findData("openai-compatible"))
     page.limit.setValue(7)
-    page.limit.editingFinished.emit()
-    assert load_settings(owner.service.data_root)["max_requests"] == 7
-    assert load_settings(owner.service.data_root, side="user")["provider"] == "deepseek"
-    assert not settings_document(owner.service.data_root)["user_enabled"]
     page.url.setText("http://local-after/v1")
-    page.url.editingFinished.emit()
-    document = settings_document(owner.service.data_root)
+    page.submit()
+    assert load_settings(root)["provider"] == "deepseek"
+    picker.setCurrentIndex(picker.findData("openai-compatible"))
+    assert load_settings(root)["max_requests"] == 7
+    page.provider.setCurrentIndex(page.provider.findData("deepseek"))
+    assert page.url.text() == "https://api.deepseek.com"
+    assert load_settings(root)["base_url"] == "http://local-after/v1"
     for enabled in (True, False, True):
         user.user_enabled.click()
-        saved = settings_document(owner.service.data_root)
-        assert user.user_enabled.isChecked() is enabled
-        assert saved == {**document, "user_enabled": enabled}
-        assert user.runtime_settings.isEnabled()
-        user.runtime_settings.submit()
-        assert settings_document(owner.service.data_root) == saved
+        assert settings_document(root)["user_enabled"] == enabled
+        assert page.isEnabled()
     assert developer.close()
-    user = owner.open_window(True)
-    assert user.user_enabled.isEnabled() and user.user_enabled.isChecked()
-    assert user.runtime_settings.isEnabled()
-    assert user.runtime_settings.provider.currentData() == "deepseek"
-    assert user.runtime_settings.url.text() == "http://local-before/v1"
-    user.runtime_settings.provider.setCurrentIndex(user.runtime_settings.provider.findData("llama.cpp"))
-    assert user.runtime_settings.url.text() == "http://local-after/v1"
-    assert user.runtime_settings.limit.value() == 7
-    user.runtime_settings.provider.setCurrentIndex(user.runtime_settings.provider.findData("deepseek"))
-    assert user.runtime_settings.limit.value() == deepseek_limit
-    assert load_settings(owner.service.data_root)["provider"] == "llama.cpp"
-    assert load_settings(owner.service.data_root, side="user")["provider"] == "deepseek"
+    assert owner.open_window(True).repair_page.service_picker.currentData() == "openai-compatible"
+    assert load_settings(root, side="user")["provider"] == "deepseek"
 
 
 def test_invalid_text_is_saved_and_handed_off_for_later_correction(owner):
-    user = owner.open_window(True)
-    user.runtime_settings.url.setText("invalid")
-    user.runtime_settings.submit()
-    developer = owner.open_window(True)
-    assert developer.settings_page.url.text() == "invalid"
-    assert user.runtime_settings.isEnabled()
+    page = owner.user.runtime_settings
+    page.provider.setCurrentIndex(page.provider.findData("openai-compatible"))
+    page.url.setText("invalid")
+    page.submit()
+    page.reload()
+    assert page.url.text() == "invalid" and page.isEnabled()
     with pytest.raises(ValueError):
-        load_settings(owner.service.data_root)
-    assert developer.close()
-    user = owner.open_window(True)
-    assert user.runtime_settings.isEnabled()
-    assert user.runtime_settings.url.text() == "invalid"
+        load_settings(owner.service.data_root, side="user")
 
 
 def test_settings_can_save_during_agent_activity(owner):
-    page = owner.open_window(True).settings_page
+    page = owner.user.runtime_settings
+    page.provider.setCurrentIndex(page.provider.findData("openai-compatible"))
     with owner.service.activity("Agent"):
         page.url.setText("http://next-round/v1")
         page.submit()
-        assert load_settings(owner.service.data_root)["base_url"] == "http://next-round/v1"
+        assert load_settings(owner.service.data_root, side="user")["base_url"] == "http://next-round/v1"
 
 
 def test_profile_migration_and_auth_snapshot_survive_clear(tmp_path):
@@ -422,7 +401,8 @@ def test_warning_latches_across_window_close_until_new_application(owner):
 
 def test_save_failure_preserves_input_and_blocks_handoff_and_reload(owner, monkeypatch):
     import lalc.agent_settings as settings
-    page = owner.open_window(True).runtime_settings
+    page = owner.user.runtime_settings
+    page.provider.setCurrentIndex(page.provider.findData("openai-compatible"))
     page.url.setText("http://unsaved/v1")
     def fail(*_):
         raise OSError("save failed")
@@ -530,9 +510,9 @@ def create_page(context):
         if second:
             assert isinstance(owner.user, FluentWindow) and isinstance(owner.developer, FluentWindow)
             assert {p.page_id for p in owner.user.business_pages} == {"probe", "new"}
-            assert owner.user.pages.count() == 5
-            assert owner.developer.runtime_settings.isEnabled()
-            assert owner.developer.user_enabled.isEnabled()
+            assert owner.user.pages.count() == 6
+            assert owner.user.runtime_settings.isEnabled()
+            assert owner.user.user_enabled.isEnabled()
             assert context.language == "en_US"
             assert owner.user.start_button.text() == "Start Plan"
             assert not hasattr(owner.developer, "trial_button")
