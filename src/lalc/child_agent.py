@@ -370,6 +370,8 @@ def run_agent(expected_sid=None):
                             preparing = pool.submit(launch_limbus, platform, service.data_root, parent)
                         send(socket, {"preparing": operation})
                         continue
+                    elif cmd == "close_game":
+                        service.completed_game(packet["run"], close=True)
                     elif cmd in ("stop", "pause", "resume"):
                         getattr(service, cmd)()
                     elif cmd in ("show_probe", "probe"):

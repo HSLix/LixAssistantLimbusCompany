@@ -30,12 +30,20 @@ class Sequences:
             raw = json.loads(self.path.read_text("utf-8"))
             if type(raw) is not dict or type(raw.get("plans")) is not list or type(raw.get("tasks")) is not dict:
                 raise ValueError("执行方案格式错误，原文件保留。")
+            scheduled = set()
             for plan in raw["plans"]:
                 if (type(plan) is not dict or not isinstance(plan.get("name"), str)
                         or not plan["name"].strip() or type(plan.get("steps")) is not list):
                     raise ValueError("执行方案格式错误，原文件保留。")
                 for step in plan["steps"]:
                     validate_step(step)
+                if "schedule" in plan or "schedule_id" in plan:
+                    from .sequence_schedule import valid_id, validate_schedule
+                    identity = plan.get("schedule_id")
+                    if not valid_id(identity) or identity in scheduled:
+                        raise ValueError("自动触发序列编号无效或重复")
+                    validate_schedule(plan.get("schedule"))
+                    scheduled.add(identity)
             for key, step in raw["tasks"].items():
                 validate_step(step)
                 if key != step["id"]:

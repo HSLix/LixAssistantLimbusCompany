@@ -975,6 +975,7 @@ class UserWindow(MainWindow):
         from .home_version import VersionPolicy
         self.policy = VersionPolicy(self)
         self.inline_run = False
+        self.running_sequence = None
         self.network_card = CardWidget()
         network = QVBoxLayout(self.network_card)
         network.setContentsMargins(16, 16, 16, 16)
@@ -2273,6 +2274,8 @@ class UserWindow(MainWindow):
         plan = self.plan_snapshot()
         if plan is None:
             return
+        self.running_sequence = (self.editor.plans[self.editor.index].get("schedule_id")
+                                 if self.use_editor and not self.editor.single else None)
         if self.use_editor and self.editor.background:
             self.editor.run_child(plan)
             return
@@ -2661,21 +2664,26 @@ class GuiCoordinator:
             self.ocr_check_thread.join()
 
 
-def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, restore=(), ready=None) -> int:
+def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, restore=(), ready=None,
+            scheduled=None) -> int:
     """归并重复 GUI 入口，在唯一事件循环内持有双窗口。"""
     from .sharing import cleanup_staging
     cleanup_staging()
     if lifecycle is None:
-        return run_application(lambda owner: run_gui(owner, developer=developer, restore=restore, ready=ready))
+        return run_application(lambda owner: run_gui(owner, developer=developer, restore=restore, ready=ready,
+                                                    scheduled=scheduled))
     from .gui_instance import GuiInstance
     app = QApplication.instance() or QApplication(sys.argv)
     instance = GuiInstance()
-    if instance.forward(developer):
+    if instance.forward(developer, scheduled):
         return 0
     service = ApplicationService(default_data_root())
-    coordinator = GuiCoordinator(service, lifecycle, initialize_user_window=True)
+    coordinator = GuiCoordinator(service, lifecycle, initialize_user_window=not scheduled)
+    from .schedule_queue import ScheduleQueue
+    schedules = ScheduleQueue(coordinator, started=bool(scheduled))
     bridge = coordinator.bridge
     def open_requested(developer=False):
+        schedules.auto_close = False
         try:
             coordinator.open_window(developer)
         except Exception as error:
@@ -2689,7 +2697,7 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
         remote = getattr(service, "_remote_mcp", None)
         return remote.stdio_endpoint() if remote is not None else None
 
-    instance.listen(open_requested, stdio_endpoint)
+    instance.listen(open_requested, stdio_endpoint, schedules.enqueue)
     app.setQuitOnLastWindowClosed(False)
     bridge.fatal.connect(lambda details: (coordinator.user or coordinator.developer).fatal_error(details)
                          if coordinator.user or coordinator.developer else lifecycle.present_fatal(details))
@@ -2716,8 +2724,11 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
             windows = (*windows, "user")
         for name in windows:
             coordinator.open_window(name == "developer")
+        if scheduled:
+            schedules.enqueue(scheduled)
         QTimer.singleShot(0, coordinator.start_ocr_check)
         return app.exec()
     finally:
+        schedules.timer.stop()
         interrupt_timer.stop()
         interrupt_timer.deleteLater()

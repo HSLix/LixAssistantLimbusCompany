@@ -322,6 +322,13 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) == 2 and args[0] == "--scheduled-sequence":
+        from .sequence_schedule import valid_id
+        if not valid_id(args[1]):
+            return 2
+        from .gui import run_gui
+        from .lifecycle import run_application
+        return run_application(lambda owner: run_gui(owner, scheduled=args[1]))
     if args == ["--mcp-stdio"]:
         from .mcp_stdio import main as stdio_main
 

@@ -1,4 +1,4 @@
-"""重复 GUI 入口只转交窗口请求，不建立第二套执行服务。"""
+"""向唯一 GUI 服务转交窗口和定时序列请求。"""
 
 from __future__ import annotations
 
@@ -20,28 +20,31 @@ class GuiInstance:
         self.server = None
         self.sockets = set()
 
-    def forward(self, developer: bool) -> bool:
+    def forward(self, developer: bool, scheduled=None) -> bool:
         """现有实例正在初始化时短暂等待，不允许竞争者另建服务。"""
         try:
             self.lock.acquire()
             return False
         except OSError:
             from PySide6.QtCore import QThread
-            for _ in range(40):
+            for _ in range(240 if scheduled else 40):
                 socket = QLocalSocket()
                 socket.connectToServer(self.name)
                 if socket.waitForConnected(100):
-                    socket.write(b"developer\n" if developer else b"user\n")
+                    command = b"developer\n" if developer else b"user\n"
+                    if scheduled:
+                        command = f"schedule {scheduled}\n".encode("ascii")
+                    socket.write(command)
                     if not socket.waitForBytesWritten(1000):
                         raise RuntimeError("无法向已有应用转交窗口请求。")
-                    if not socket.waitForReadyRead(2000) or bytes(socket.readAll()) != b"ok\n":
+                    if not socket.waitForReadyRead(15000 if scheduled else 2000) or bytes(socket.readAll()) != b"ok\n":
                         raise RuntimeError("已有应用未确认窗口请求。")
                     socket.disconnectFromServer()
                     return True
                 QThread.msleep(50)
             raise RuntimeError("已有 LALC 实例未响应，请检查其启动或退出状态。")
 
-    def listen(self, open_window, stdio_endpoint=None):
+    def listen(self, open_window, stdio_endpoint=None, schedule=None):
         """只有启动锁拥有者可清理旧通道并接受窗口唤起请求。"""
         self.server = QLocalServer()
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
@@ -56,10 +59,13 @@ class GuiInstance:
                 def read(socket=socket):
                     if not socket.canReadLine():
                         return
-                    command = bytes(socket.readLine(32))
-                    if command in {b"developer\n", b"user\n"}:
+                    command = bytes(socket.readLine(64))
+                    if command in {b"developer\n", b"user\n"} or (schedule and command.startswith(b"schedule ")):
                         try:
-                            open_window(command == b"developer\n")
+                            if command.startswith(b"schedule "):
+                                schedule(command[9:].removesuffix(b"\n").decode("ascii"))
+                            else:
+                                open_window(command == b"developer\n")
                         except Exception:
                             socket.write(b"rejected\n")
                         else:

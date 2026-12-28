@@ -244,6 +244,11 @@ class RunEditor(QWidget):
         menu.clicked.connect(self.plan_menu)
         bar.addWidget(menu)
         panel.addWidget(self.toolbar)
+        self.schedule_row = None
+        if sys.platform == "win32":
+            from .schedule_gui import ScheduleRow
+            self.schedule_row = ScheduleRow(self)
+            panel.addWidget(self.schedule_row)
         self.heading = SubtitleLabel(label("任务列表", "Tasks"))
         panel.addWidget(self.heading)
         self.items = ListWidget()
@@ -607,6 +612,8 @@ class RunEditor(QWidget):
 
     def draw(self):
         self.toolbar.setVisible(not self.single)
+        if self.schedule_row:
+            self.schedule_row.refresh()
         self.heading.setVisible(self.single)
         self.add.setVisible(not self.single)
         self.items.setToolTip(label("点击编辑任务", "Select a task to edit") if self.single else
@@ -770,10 +777,12 @@ class RunEditor(QWidget):
             self.plan_name("copy")
         elif action == delete and QMessageBox.question(self, label("删除方案", "Delete"),
                 self.plans[self.index]["name"] + "?") == QMessageBox.StandardButton.Yes:
-            self.plans.pop(self.index)
-            self.index = self.position = 0
-            self.save()
-            self.draw()
+            def remove():
+                from .sequence_schedule import update_schedule
+                update_schedule(self.store, self.index, None)
+                self.index = self.position = 0
+                self.draw()
+            self.owner._interact(remove)
 
     def plan_name(self, action):
         name, ok = QInputDialog.getText(self, label("方案", "Plan"), label("方案名称", "Name"),

@@ -123,6 +123,8 @@ class ChildDesktop(QWidget):
         self.launch_deadline = 0
         self.pending = False
         self.queued = self.pid = None
+        self.request_number = 0
+        self.submitted_run = None
         self.auto_launch = self.game_deadline = self.queue_deadline = 0
         self.close_deadline = 0
         self.stable_pid = None
@@ -299,6 +301,8 @@ class ChildDesktop(QWidget):
         if self.socket and (not self.rdp or self.rdp.Connected != 1 or self.sid != child_id()):
             self.drop("之前的子会话已失效")
         self.queued = dict(plan=plan, language=language)
+        self.request_number += 1
+        self.submitted_run = None
         self.outcome = ""
         self.queue_deadline = time.monotonic() + 180
         self.buttons(bool(self.pid))
@@ -353,6 +357,7 @@ class ChildDesktop(QWidget):
         if self.busy and not keep_waiting:
             self.outcome = f"{reason}，任务已中止"
         self.pid = self.stable_pid = None
+        self.submitted_run = None
         if self.close_deadline:
             self.close_deadline = self.game_deadline = 0
         self.auto_launch = 0
@@ -459,6 +464,8 @@ class ChildDesktop(QWidget):
                     if data.get("logs"):
                         self.logs.emit(data["logs"])
                     pid = self.pid = data["pid"]
+                    if data.get("started"):
+                        self.submitted_run = data.get("run")
                     if self.close_deadline:
                         if pid:
                             self.close_deadline = 0

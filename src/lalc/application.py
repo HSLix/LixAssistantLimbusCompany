@@ -86,6 +86,7 @@ class ApplicationService:
         self._fatal = False
         self._condition = threading.Condition()
         self._thread: threading.Thread | None = None
+        self._run_window = None
         self._activity: str | None = None
         self._activity_lock: ProcessLock | None = None
         self._run_lock: ProcessLock | None = None
@@ -651,6 +652,25 @@ class ApplicationService:
                 raise WindowError("Target Window did not reach the required 1280 × 720 client area.")
             self._emit("target_window_resized", {"before": window_diagnostics(before), "after": window_diagnostics(after)})
 
+    def completed_game(self, run_id, *, close=False):
+        """仅检查或请求关闭本次执行已核验的游戏窗口，禁止跨运行、跨桌面查杀。"""
+        import ctypes
+        from ctypes import wintypes
+        with self._condition:
+            if (not self._run_window or not run_id or self._state["phase"] != "finished"
+                    or self._state["run_id"] != run_id):
+                return False
+            hwnd, pid = self._run_window
+            platform = self._window_platform()
+            if hwnd not in platform.find_windows():
+                return False
+            info = platform.window_info(hwnd)
+            if not info["valid"] or info["process_id"] != pid:
+                return False
+            if close and not platform.user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0):  # WM_CLOSE
+                raise WindowError("游戏窗口未接受关闭请求")
+            return True
+
     def _new_input_session(self, **options) -> InputSession:
         """共用本次执行的输入监测、空闲设置和当前 Manifest 的恢复能力。"""
         assert self._focused_session is not None and self._gate is not None
@@ -738,6 +758,7 @@ class ApplicationService:
         if trace_path.exists():
             raise StartError("trace_conflict", f"Trace already exists for Run {run_id}.")
         self._gate = gate
+        self._run_window = None
         self._focused_session = None
         self._input_session = None
         self._trace_path = trace_path
@@ -1090,6 +1111,10 @@ class ApplicationService:
             self._release_run_lock()
             self._state.update(phase="finished", paused=False, pause_info=None, resume_pending=False,
                                default_manifest_id=self.manifest_manager.default_manifest_id(), result=result)
+            # 恢复流程可能已重新绑定到另一个游戏进程，只记住最后一次成功连接的窗口。
+            session = self._focused_session
+            if session and session.hwnd and session.process_id:
+                self._run_window = (session.hwnd, session.process_id)
             self._focused_session = None
             self._input_session = None
             self._gate = None
