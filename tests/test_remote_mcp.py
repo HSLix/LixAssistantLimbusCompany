@@ -565,3 +565,21 @@ def test_draft_trial_never_publishes(remote):
         assert remote.host.manager.list_manifests() == original
     finally:
         remote.close()
+
+def test_probe_reuses_pixels_and_cached_trial(remote):
+    from types import SimpleNamespace
+    token = acquired(remote)
+    service = remote.service
+    service._focused_session = SimpleNamespace(image=bytes(8*6*4), size=(8, 6), captured_at="now")
+    service._state["phase"] = "running"
+    try:
+        image = remote.invoke("screenshot", {}, token)["details"]
+        assert image["cached"] and image["captured_at"] == "now"
+    finally:
+        service._state["phase"] = "idle"
+        service._focused_session = None
+    code = f"f=probe.frame('{image['frame_id']}'); print(f.crop().shape); probe.show(f, grid=True)"
+    result = perform(remote, token, "run_probe", {"code": code})
+    assert result["status"] == "finished", result
+    assert "(6, 8, 3)" in result["result"]["details"]["stdout"]
+    assert result["result"]["content"][-1]["type"] == "image"

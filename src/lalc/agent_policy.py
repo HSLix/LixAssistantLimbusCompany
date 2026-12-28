@@ -16,7 +16,7 @@ class RunAgentPolicy:
 
 
 BASE_TOOLS = ("read", "edit", "asset_tree", "asset_directory", "asset_images",
-              "action_contracts", "game_screenshot", "crop_asset", "add_component", "add_recovery_rule",
+              "action_contracts", "screenshot", "run_probe", "game_screenshot", "crop_asset", "add_component", "add_recovery_rule",
               "validate_and_publish", "trial_run", "list_runs", "read_run_log", "search_run_logs", "preview_crop", "remove_asset", "restore_asset",
               "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source", "restore_candidate",
               "list_game_versions", "search_agent_sessions", "read_agent_session")

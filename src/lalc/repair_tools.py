@@ -72,6 +72,7 @@ class RepairTools:
             methods = {"read": self.read_page_scope, "edit": self.edit_page_scope,
                        "asset_tree": self.asset_tree, "asset_directory": self.asset_directory,
                        "asset_images": self.asset_images, "action_contracts": self.action_contracts,
+                       "screenshot": self.screenshot, "run_probe": self.run_probe,
                        "game_screenshot": self.game_screenshot, "crop_asset": self.crop_asset,
                        "delete_component": self.delete_component,
                        "add_component": self.add_component, "add_recovery_rule": self.add_recovery_rule,
@@ -772,6 +773,20 @@ class RepairTools:
         metadata = session.save(path)
         self.log.store.register_image(path)
         return session, metadata, path
+
+    def screenshot(self, frame_id=None, region=None, grid=False, ocr=False):
+        """获取原图和 frame_id，或复用最近 16 帧。可裁剪、叠加网格、识别原图文字。"""
+        from .workbench_probe import Probe
+        probe = Probe(self)
+        frame = probe.frame(frame_id) if frame_id else probe.capture()
+        if ocr:
+            frame.info["ocr"] = frame.ocr(region=region)
+        return probe.show(frame, region, grid)
+
+    def run_probe(self, code):
+        """可信 Python，print 输出。f=probe.capture() 或 probe.frame(id)，f.crop/ocr/match/color，probe.show(f, region=None, grid=False, mark=None)，probe.click/key_press/drag/sleep。"""
+        from .workbench_probe import Probe
+        return Probe(self).execute(code)
 
     def game_screenshot(self, *, auto_park_cursor: bool = True):
         """返回同次原图、网格图及默认设置的完整 OCR；识别失败保留图片并说明错误，不支持韩文。

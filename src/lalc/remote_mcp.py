@@ -24,7 +24,7 @@ from .runtime import atomic_write_json, staging_directory
 # 独立列举，pi 权限变化不会自动扩张远程权限。
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
-    "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
+    "screenshot", "run_probe", "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
     "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "candidate_status", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
@@ -659,7 +659,7 @@ class RemoteWorkbench:
             raise ValueError("未知 MCP 工具或参数。")
         if name != "list_skills" and name not in self.allowed:
             raise ValueError("当前授权关闭了此工具类别。")
-        if name in READ_TOOLS:
+        if name in READ_TOOLS or (name == "screenshot" and self.service._state["phase"] == "running"):
             with self.service._condition:
                 self.verify_control(control_token)
                 if self.active:
