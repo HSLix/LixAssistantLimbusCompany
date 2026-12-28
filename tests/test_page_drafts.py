@@ -56,7 +56,7 @@ def test_persistent_drafts_readonly_source_settings_and_permissions(drafts):
     installed.mkdir()
     marker = root / "must-not-execute"
     code = f'from pathlib import Path\nPath({str(marker)!r}).touch()\n' + SOURCE
-    (installed / "sample.py").write_text(code, encoding="utf-8")
+    (installed / "sample.py").write_bytes(code.encode("utf8"))
     UserSettings(root).save("pages", "sample.page", {"field": "old"})
     assert drafts.list()["items"][0]["filename"] == "sample.py"
     first = drafts.read(filename="sample.py", limit=10)
