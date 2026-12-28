@@ -3,6 +3,7 @@ import ctypes
 import os
 import re
 import sys
+import threading
 from importlib.metadata import version
 from contextlib import suppress
 
@@ -55,7 +56,39 @@ def _screens():
     return output
 
 
-def collect(options, trial=False):
+_version_lock = threading.Lock()
+
+
+def game_identity(root, timeout=.12):
+    """有界等待游戏版本读取，避免上次探测仍阻塞时继续创建线程。"""
+    from .game_version import observe_game_version
+    if not _version_lock.acquire(blocking=False):
+        return {}
+    values = {}
+
+    def read():
+        try:
+            data = observe_game_version(root, remember=False)
+            for key, pattern in (("game_version", r"[0-9]+[.][0-9]+[.][0-9]+[a-zA-Z0-9.+-]*"),
+                                 ("steam_build_id", r"[0-9]+")):
+                if re.fullmatch(pattern, str(data.get(key))):
+                    values[key] = data[key]
+        except Exception:
+            pass
+        finally:
+            _version_lock.release()
+
+    worker = threading.Thread(target=read, name="run-game-version", daemon=True)
+    try:
+        worker.start()
+    except RuntimeError:
+        _version_lock.release()
+        return {}
+    worker.join(timeout)
+    return {} if worker.is_alive() else values
+
+
+def collect(options, trial=False, *, root=None):
     """系统信息只用于诊断，读取失败时保留已获得的字段。"""
     result = {"platform": sys.platform, "bits": ctypes.sizeof(ctypes.c_void_p) * 8,
               "logical_processors": os.cpu_count(), "packaged": bool(getattr(sys, "frozen", False))}
@@ -67,6 +100,9 @@ def collect(options, trial=False):
         result["app"] = version("lix-assistant-limbus-company")
     if sys.platform == "win32":
         result["windows_build"] = sys.getwindowsversion().build
+        if root is not None:
+            with suppress(Exception):
+                result.update(game_identity(root))
         with suppress(Exception):
             result["monitors"] = _screens()
         with suppress(Exception):

@@ -289,7 +289,8 @@ class ApplicationService:
             if remote_trial:
                 entry["remote_operation_id"] = remote.operation_id
             from .run_environment import collect
-            environment = collect(options, _developer_trial)
+            environment = collect(options, _developer_trial, root=self.data_root)
+            environment["game_language"] = self.game_language
             run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config, environment)
             self._agent_policy = _agent_policy
             self._run_idle_seconds = idle_seconds
@@ -630,6 +631,9 @@ class ApplicationService:
         assert self._input_session is not None
         if info["process_id"] != self._input_session.process.pid:
             raise WindowError("Target Window process changed during startup.")
+        if isinstance(platform, WindowsWindowPlatform):
+            self._emit("game_environment", {"width": info["width"], "height": info["height"],
+                                            "capture": "PrintWindow", "input": "SendInput"})
 
     def _prepare_game_window(self, hwnd: int, process_id: int) -> None:
         """连接或恢复后，核验窗口身份、前台和客户区尺寸。"""

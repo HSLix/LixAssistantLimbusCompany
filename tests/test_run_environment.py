@@ -20,3 +20,10 @@ def test_environment_removed_from_export_without_changing_offsets():
     assert b"private" not in target.getvalue()
     assert len(target.getvalue()) == len(raw)
     assert json.loads(target.getvalue()[:len(first)])["inputs"] == {"value": 3}
+
+def test_game_identity_omits_paths_and_errors(tmp_path, monkeypatch):
+    from lalc import game_version
+    from lalc.run_environment import game_identity
+    monkeypatch.setattr(game_version, "observe_game_version", lambda root, remember: {
+        "game_version": "1.2.3", "steam_build_id": "123", "errors": [str(root)], "saved": remember})
+    assert game_identity(tmp_path) == {"game_version": "1.2.3", "steam_build_id": "123"}

@@ -216,7 +216,7 @@ def _identifiers(game, manifest):
     return game_version, build_id, errors
 
 
-def observe_game_version(data_root):
+def observe_game_version(data_root, *, remember=True):
     """独立取得两个 ID；任何发现或解析故障变成观测诊断，不启动游戏。"""
     result = {"game_version": None, "steam_build_id": None,
               "observed_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"), "errors": []}
@@ -251,7 +251,7 @@ def observe_game_version(data_root):
         version, build, errors = _identifiers(game, manifest)
         result.update(game_version=version, steam_build_id=build)
         result["errors"].extend(errors)
-        if config_valid and (version or build) and saved != str(root):
+        if remember and config_valid and (version or build) and saved != str(root):
             _save_root(data_root, root)
     except Exception as error:
         result["errors"].append({"field": "installation", "type": type(error).__name__, "message": str(error)})
