@@ -276,7 +276,7 @@ class EvaluationWindow(QMainWindow):
                 str(row["requests"]),
                 f"{row['reported_tokens']} ({row['requests_with_token_usage']}/{row['requests']})" if row["requests"] != "" else "",
                 str(row["repair_seconds"]),
-                f"工作流 {row['workflow_skill_reads']} · 游戏 {row['game_skill_reads']} · 知识库 {row['knowledge_queries']}" if row["attempt"] != "" else "",
+                f"工作流 {row['workflow_skill_reads']} · 游戏 {row['game_skill_reads']}" if row["attempt"] != "" else "",
                 f"{row['repair_run_id']} / {row['verify_run_id']}" if row["repair_run_id"] != "" else "",
                 str(row["attempt"]),
             )
@@ -368,12 +368,8 @@ class EvaluationWindow(QMainWindow):
 
     def _capture(self):
         if self.root is not None:
-            def done(index):
-                if index.get("excluded_links"):
-                    QMessageBox.information(self, "备份完成", f"已跳过 {len(index['excluded_links'])} 个知识库链接。"
-                                            "链接目标未复制；恢复资源时，这些当前链接会保存在差异归档中。")
-            self._work("正在备份 Assets、Skills 和外部知识库…",
-                       lambda: capture_snapshot(self.root, self.data_root), done)
+            self._work("正在备份 Assets 和 Skills…",
+                       lambda: capture_snapshot(self.root, self.data_root), lambda _: None)
 
     def _compare(self):
         if self.root is not None:
@@ -385,7 +381,7 @@ class EvaluationWindow(QMainWindow):
     def _restore(self):
         if self.root is None:
             return
-        answer = QMessageBox.warning(self, "确认恢复资源", "这会用快照覆盖当前 Assets、Skills 和外部知识库。\n"
+        answer = QMessageBox.warning(self, "确认恢复资源", "这会用快照覆盖当前 Assets 和 Skills。\n"
                                      "不同的当前文件会归档在本批次中；正式 Manifest 和运行日志不变。继续吗？",
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                      QMessageBox.StandardButton.No)

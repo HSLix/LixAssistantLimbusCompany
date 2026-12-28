@@ -16,21 +16,20 @@ from lalc.work_files import work_file
 
 
 CONDITIONS = {
-    "all": (True, True, True),
-    "none": (False, False, False),
-    "no_workflow": (False, True, True),
-    "no_game": (True, False, True),
-    "no_knowledge": (True, True, False),
+    "all": (True, True),
+    "none": (False, False),
+    "no_workflow": (False, True),
+    "no_game": (True, False),
 }
 CONDITION_LABELS = {"all": "全部开启", "none": "全部关闭", "no_workflow": "关闭工作流 Skills",
-                    "no_game": "关闭游戏知识 Skill", "no_knowledge": "关闭外部知识库"}
+                    "no_game": "关闭游戏知识 Skill"}
 SKILL_GROUP = ("workflow-conventions", "workflow-development", "workflow-repair")
 GAME_SKILL = "limbuscompany-knowledge"
 REPORT_FIELDS = (
-    "case_id", "condition", "workflow_skills_enabled", "game_skill_enabled", "knowledge_enabled",
+    "case_id", "condition", "workflow_skills_enabled", "game_skill_enabled",
     "outcome", "requests",
     "reported_tokens", "requests_with_token_usage", "repair_seconds", "agent_seconds", "verify_seconds",
-    "workflow_skill_reads", "game_skill_reads", "knowledge_queries", "original_manifest_id",
+    "workflow_skill_reads", "game_skill_reads", "original_manifest_id",
     "final_manifest_id", "repair_run_id", "verify_run_id", "attempt",
 )
 
@@ -92,7 +91,7 @@ def load_plan(root: Path) -> dict:
 
 
 def schedule(plan: dict) -> list[tuple[str, str]]:
-    """逐故障轮换五种条件的先后，顺序固定且可复现。"""
+    """逐故障轮换四种条件的先后，顺序固定且可复现。"""
     names = tuple(CONDITIONS)
     return [(case["id"], names[(position + offset) % len(names)])
             for position, case in enumerate(plan["cases"]) for offset in range(len(names))]
@@ -138,7 +137,6 @@ def report_rows(root: Path) -> list[dict]:
         rows.append({
             "case_id": case_id, "condition": condition,
             "workflow_skills_enabled": int(enabled[0]), "game_skill_enabled": int(enabled[1]),
-            "knowledge_enabled": int(enabled[2]),
             "outcome": result.get("outcome", "pending"), "requests": metrics.get("requests", ""),
             "reported_tokens": metrics.get("reported_tokens", ""),
             "requests_with_token_usage": metrics.get("requests_with_token_usage", ""),
@@ -146,7 +144,6 @@ def report_rows(root: Path) -> list[dict]:
             "verify_seconds": result.get("verify_seconds", ""),
             "workflow_skill_reads": sum(skills.get(name, 0) for name in SKILL_GROUP) if attempts else "",
             "game_skill_reads": skills.get(GAME_SKILL, 0) if attempts else "",
-            "knowledge_queries": metrics.get("knowledge_queries", ""),
             "original_manifest_id": manifests[case_id], "final_manifest_id": result.get("final_manifest_id", ""),
             "repair_run_id": result.get("repair_run_id", ""), "verify_run_id": result.get("verify_run_id", ""),
             "attempt": len(attempts) if attempts else "",

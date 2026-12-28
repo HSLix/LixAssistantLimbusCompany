@@ -44,7 +44,7 @@ def _batch(tmp_path):
     return root, manager, base, recovery, fault
 
 
-def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, monkeypatch):
+def test_four_conditions_run_separately_with_shared_attempt_budget(tmp_path, monkeypatch):
     root, manager, base, recovery, fault = _batch(tmp_path)
     seen = []
     phases = []
@@ -92,11 +92,11 @@ def test_five_conditions_run_separately_with_shared_attempt_budget(tmp_path, mon
 
     monkeypatch.setattr(ApplicationService, "start_plan", start)
     monkeypatch.setattr(RepairConversation, "run", model)
-    assert "完成 5" in EvaluationRunner(root, tmp_path).run()
-    assert [item[1] for item in seen] == [100, 40] * 5
-    assert [item[0] for item in seen[::2]] == [fault] * 5
-    assert len({item[0] for item in seen[1::2]}) == 5
-    for (_, (workflow, game, knowledge)), (_, _, policy, available) in zip(CONDITIONS.items(), seen[::2]):
+    assert "完成 4" in EvaluationRunner(root, tmp_path).run()
+    assert [item[1] for item in seen] == [100, 40] * 4
+    assert [item[0] for item in seen[::2]] == [fault] * 4
+    assert len({item[0] for item in seen[1::2]}) == 4
+    for (_, (workflow, game)), (_, _, policy, available) in zip(CONDITIONS.items(), seen[::2]):
         assert all((name in policy.excluded_skills) != workflow for name in SKILL_GROUP)
         assert (GAME_SKILL in policy.excluded_skills) != game
         assert "knowledge_read" not in available
@@ -144,7 +144,7 @@ def test_stop_then_continue_starts_at_original_manifest_and_keeps_old_run(tmp_pa
         assert "已停止" in runner.run()
     first, = load_attempts(root)["C01:all"]
     assert first["outcome"] == "interrupted"
-    assert "完成 5" in EvaluationRunner(root, tmp_path).run()
+    assert "完成 4" in EvaluationRunner(root, tmp_path).run()
     old, latest = load_attempts(root)["C01:all"]
     assert old == first and latest["repair_run_id"] > old["repair_run_id"]
     assert latest["outcome"] == "repair_failed" and set(launched) == {fault}
@@ -161,7 +161,7 @@ def test_failed_recovery_stops_before_first_fault(tmp_path, monkeypatch):
 
     async def exhausted(self, _prompt, _args, *, request_limit, _run_policy, **kwargs):
         assert request_limit == 100 and not _run_policy.isolated
-        assert _run_policy.options["knowledge_enabled"] and not _run_policy.options["runtime_feedback_enabled"]
+        assert "knowledge_enabled" not in _run_policy.options and not _run_policy.options["runtime_feedback_enabled"]
         self.log.record({"type": "lalc_request", "requests": 1})
         return {"status": "incomplete", "reason": "request_limit", "requests": request_limit}
 

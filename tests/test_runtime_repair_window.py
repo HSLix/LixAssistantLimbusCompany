@@ -22,7 +22,7 @@ def test_window_shows_latest_checkpoint_result(tmp_path: Path):
                                          "metrics": {"requests": 3, "reported_tokens": 100,
                                                      "requests_with_token_usage": 2, "knowledge_queries": 1}})
     window = EvaluationWindow(tmp_path)
-    assert window.table.rowCount() == 5
+    assert window.table.rowCount() == 4
     assert window.table.item(0, 2).text() == "verified"
     assert window.table.item(0, 4).text() == "100 (2/3)"
     window.table.selectRow(0)
@@ -55,7 +55,7 @@ def test_new_batch_selects_published_manifests_without_changing_default(tmp_path
     assert plan["recovery_manifest_id"] == ids[3]
     assert [case["id"] for case in plan["cases"]] == ["C01", "C02"]
     assert not (tmp_path / "manifests" / "default.json").exists()
-    assert window.table.rowCount() == 10
+    assert window.table.rowCount() == 8
     window.close()
 
 

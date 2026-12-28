@@ -34,12 +34,12 @@ class BatchStopped(Exception):
 
 
 def condition_policy(policy, condition):
-    """五种条件共享历史隔离，仅改变两组 Skills 和知识库。"""
-    workflow, game, knowledge = CONDITIONS[condition]
+    """四种条件共享历史隔离，仅改变两组 Skills。"""
+    workflow, game = CONDITIONS[condition]
     excluded = (() if workflow else SKILL_GROUP) + (() if game else (GAME_SKILL,))
     return replace(policy, isolated=True, excluded_skills=frozenset(excluded), options={
         **policy.options, "manifest_reference_enabled": False, "history_enabled": False,
-        "other_run_logs_enabled": False, "knowledge_enabled": knowledge,
+        "other_run_logs_enabled": False,
     })
 
 
@@ -122,7 +122,7 @@ class EvaluationRunner:
         options = settings_document(self.data_root)
         self.recovery_policy = RunAgentPolicy(True, settings, key, {**options, "runtime_feedback_enabled": False,
                                                "manifest_reference_enabled": True, "history_enabled": True,
-                                               "other_run_logs_enabled": True, "knowledge_enabled": True})
+                                               "other_run_logs_enabled": True})
         self.saved = UserSettings(self.data_root).value
         for index, (case, condition) in enumerate(targets):
             try:
@@ -188,9 +188,8 @@ class EvaluationRunner:
     def _restore(self, save, phase):
         self._checkpoint()
         save(phase=phase)
-        links = set()
-        actual = _files(self.data_root, excluded_links=links)
-        if links or actual != self.snapshot_files:
+        actual = _files(self.data_root)
+        if actual != self.snapshot_files:
             archive = _restore_snapshot(self.root, self.data_root, expected=self.snapshot_files)
             if archive is not None:
                 save(**{phase: archive.relative_to(self.root).as_posix()})

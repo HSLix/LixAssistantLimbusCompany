@@ -1,4 +1,4 @@
-"""评测共享资源快照：只复制 Assets、Skills、知识库，必要时安全恢复。"""
+"""评测共享资源快照：只复制 Assets 和 Skills，必要时安全恢复。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from lalc.process_lock import ProcessLock
 from .batch import load_attempts
 
 
-RESOURCES = ("assets", "skills", "knowledge")
+RESOURCES = ("assets", "skills")
 
 
 def _extended_windows_path(path: str) -> str:
@@ -43,8 +43,8 @@ def _hash(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _files(root: Path, *, excluded_links: set[str] | None = None) -> dict[str, str]:
-    """知识库链接不可供 Agent 读取，跳过并记录；其他资源链接仍拒绝。"""
+def _files(root: Path) -> dict[str, str]:
+    """仅核对工作流素材和技能，拒绝链接。"""
     root = _io_path(root)
     result = {}
     for name in RESOURCES:
@@ -61,20 +61,12 @@ def _files(root: Path, *, excluded_links: set[str] | None = None) -> dict[str, s
                 path = parent / entry
                 if path.is_symlink() or path.is_junction():
                     dirs.remove(entry)
-                    if name == "knowledge":
-                        if excluded_links is not None:
-                            excluded_links.add(path.relative_to(root).as_posix())
-                        continue
                     raise ValueError(f"资源包含链接或特殊文件：{path}")
                 if not path.is_dir():
                     raise ValueError(f"资源包含链接或特殊文件：{path}")
             for entry in files:
                 path = parent / entry
                 if path.is_symlink() or path.is_junction():
-                    if name == "knowledge":
-                        if excluded_links is not None:
-                            excluded_links.add(path.relative_to(root).as_posix())
-                        continue
                     raise ValueError(f"资源包含链接或特殊文件：{path}")
                 if not path.is_file():
                     raise ValueError(f"资源包含链接或特殊文件：{path}")
@@ -93,16 +85,18 @@ def _snapshot_index(batch: Path) -> dict:
     if (not isinstance(index, dict) or index.get("version") != 1
             or not isinstance(index.get("files"), dict)
             or not all(isinstance(name, str) and isinstance(digest, str) and len(digest) == 64
-                       and name.split("/", 1)[0] in RESOURCES for name, digest in index["files"].items())):
+                       and name.split("/", 1)[0] in (*RESOURCES, "knowledge") for name, digest in index["files"].items())):
         raise ValueError("资源快照索引无效。")
+    # 读取旧快照时忽略已退役资源，恢复操作也不触碰该目录。
     actual = _files(resources)
+    index["files"] = {k:v for k,v in index["files"].items() if k.split("/", 1)[0] in RESOURCES}
     if actual != index["files"]:
         raise ValueError("资源快照内容与索引不符。")
     return index
 
 
 def compare_environment(batch: Path, data_root: Path) -> dict[str, list[str]]:
-    """只比较三类共享资源；不修改环境或快照。"""
+    """只比较两类共享资源；不修改环境或快照。"""
     with ProcessLock("game"):
         expected = _snapshot_index(Path(batch))["files"]
         actual = _files(Path(data_root))
@@ -129,15 +123,14 @@ def _capture_snapshot(batch: Path, data_root: Path) -> dict:
         pending = Path(directory) / "snapshot"
         resources = pending / "resources"
         resources.mkdir(parents=True)
-        excluded_links = set()
-        expected = _files(data_root, excluded_links=excluded_links)
+        expected = _files(data_root)
         for relative in expected:
             target = resources / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(data_root / relative, target)
         if _files(resources) != expected:
             raise ValueError("复制期间资源发生变化；旧快照保持不变。")
-        index = {"version": 1, "files": expected, "excluded_links": sorted(excluded_links)}
+        index = {"version": 1, "files": expected}
         (pending / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         backup = batch / f".snapshot-previous-{uuid.uuid4()}"
         if old.exists():
@@ -204,9 +197,8 @@ def _restore_snapshot(batch: Path, data_root: Path, *, expected: dict[str, str] 
                 except OSError as error:
                     raise RuntimeError(f"资源回滚失败，旧副本保留在 {backup}") from error
             raise
-    excluded_links = set()
-    previous = _files(backup, excluded_links=excluded_links)
-    changed = {name for name, digest in previous.items() if expected.get(name) != digest} | excluded_links
+    previous = _files(backup)
+    changed = {name for name, digest in previous.items() if expected.get(name) != digest}
     for name in previous.keys() - changed:
         (backup / name).unlink()
     for path in sorted(backup.rglob("*"), key=lambda item: len(item.parts), reverse=True):

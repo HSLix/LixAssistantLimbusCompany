@@ -21,9 +21,9 @@ def test_batch_rotates_conditions_and_retains_old_attempts(tmp_path: Path):
                          {"id": "C02", "manifest_id": FAULT_B, "fault": "TypeError"}])
     from experiments.runtime_repair.batch import load_plan
     order = schedule(load_plan(root))
-    assert len(order) == 10
-    assert order[:5] == [("C01", value) for value in ("all", "none", "no_workflow", "no_game", "no_knowledge")]
-    assert order[5] == ("C02", "none")
+    assert len(order) == 8
+    assert order[:4] == [("C01", value) for value in ("all", "none", "no_workflow", "no_game")]
+    assert order[4] == ("C02", "none")
     assert record_attempt(root, "C01", "all", {"outcome": "interrupted"}) == 1
     assert record_attempt(root, "C01", "all", {
         "outcome": "verified", "repair_run_id": 7, "verify_run_id": 8,
@@ -39,6 +39,6 @@ def test_batch_rotates_conditions_and_retains_old_attempts(tmp_path: Path):
     target = export_csv(root, tmp_path / "results.csv")
     with target.open(encoding="utf-8-sig", newline="") as stream:
         exported = list(csv.DictReader(stream))
-    assert len(exported) == 10
+    assert len(exported) == 8
     assert exported[0]["requests"] == "12"
     assert exported[0]["requests_with_token_usage"] == "11"

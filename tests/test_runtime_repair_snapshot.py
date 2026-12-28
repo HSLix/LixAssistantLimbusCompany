@@ -32,7 +32,7 @@ def test_snapshot_restores_only_shared_resources_and_keeps_changes(tmp_path: Pat
     (root / "traces").mkdir()
     (root / "traces" / "1.jsonl").write_text("untouched", encoding="utf-8")
     assert compare_environment(batch, root) == {
-        "added": ["assets/new.png"], "missing": ["knowledge/note.md"], "changed": ["skills/guide.md"]}
+        "added": ["assets/new.png"], "missing": [], "changed": ["skills/guide.md"]}
     with pytest.raises(PermissionError):
         restore_snapshot(batch, root)
     archived = restore_snapshot(batch, root, automatic=True)
@@ -41,7 +41,7 @@ def test_snapshot_restores_only_shared_resources_and_keeps_changes(tmp_path: Pat
     assert (archived / "skills" / "guide.md").read_text(encoding="utf-8") == "changed"
     assert (root / "assets" / "original.png").read_bytes() == b"original"
     assert not (root / "assets" / "new.png").exists()
-    assert (root / "knowledge" / "note.md").read_text(encoding="utf-8") == "original"
+    assert not (root / "knowledge" / "note.md").exists()
     assert (root / "traces" / "1.jsonl").read_text(encoding="utf-8") == "untouched"
     assert compare_environment(batch, root) == {"added": [], "missing": [], "changed": []}
     record_attempt(batch, "C1", "all", {"outcome": "failed"})
@@ -69,7 +69,7 @@ def test_restore_rolls_back_prior_resource_when_later_resource_is_invalid(tmp_pa
     assert (root / "skills").is_symlink()
 
 
-def test_knowledge_link_is_excluded_and_archived_without_following_target(tmp_path: Path):
+def test_legacy_knowledge_link_is_left_untouched(tmp_path: Path):
     root = tmp_path / "data"
     (root / "knowledge" / "Charge-Grinder" / "AppDir").mkdir(parents=True)
     target = tmp_path / "outside.txt"
@@ -80,13 +80,12 @@ def test_knowledge_link_is_excluded_and_archived_without_following_target(tmp_pa
                          "00000000-0000-4000-8000-000000000002",
                          [{"id": "C1", "manifest_id": "00000000-0000-4000-8000-000000000003", "fault": "one fault"}])
     index = capture_snapshot(batch, root)
-    assert index["excluded_links"] == ["knowledge/Charge-Grinder/AppDir/DirIcon"]
+    assert not any(name.startswith("knowledge/") for name in index["files"])
     assert not (batch / "snapshot" / "resources" / "knowledge" / "Charge-Grinder" / "AppDir" / "DirIcon").exists()
     assert compare_environment(batch, root) == {"added": [], "missing": [], "changed": []}
     archived = restore_snapshot(batch, root, automatic=True)
-    assert archived is not None
-    assert (archived / "knowledge" / "Charge-Grinder" / "AppDir" / "DirIcon").is_symlink()
-    assert not link.exists()
+    assert archived is None
+    assert link.is_symlink()
     assert target.read_text(encoding="utf-8") == "outside"
     assert compare_environment(batch, root) == {"added": [], "missing": [], "changed": []}
 
@@ -103,7 +102,7 @@ def test_windows_extended_path_preserves_unicode_and_unc(path, expected):
 
 def test_snapshot_copies_and_restores_long_unicode_paths(tmp_path: Path):
     root = tmp_path / "中文用户名" / "LALC"
-    relative = Path("knowledge", "镜牢资料" + "a" * 82, "深层目录" + "b" * 82,
+    relative = Path("skills", "镜牢资料" + "a" * 82, "深层目录" + "b" * 82,
                     "画面说明" + "c" * 82 + ".md")
     live = _io_path(root / relative)
     live.parent.mkdir(parents=True)
