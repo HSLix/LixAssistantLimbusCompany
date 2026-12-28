@@ -1136,5 +1136,6 @@ def test_case_view_shows_historical_scenes_and_actions(windows, monkeypatch):
     page.refresh()
     assert page.history.count() == 2 and page.steps.count() >= 3
     assert not page.preview.pixmap().isNull()
+    assert "1.2" in page.summary.text() and "steps.total" in page.summary.text()
     page.steps.setCurrentIndex(1)
     assert "component_started" in page.detail.toPlainText() and "1.2" in page.detail.toPlainText()

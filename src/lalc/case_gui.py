@@ -10,6 +10,14 @@ from .case_library import Library
 from .run_editor import label
 
 
+def result_label(status):
+    """给开发者显示结果，原始状态码仍在详情中。"""
+    labels = {"passed": "通过", "error": "执行异常", "unexpected_action": "未定义动作",
+              "incompatible": "参数不兼容", "wrong_return": "返回值不符",
+              "missing_component": "缺少组件", "goal_not_reached": "未到达目标"}
+    return label(labels.get(status, status), status.replace("_", " ")) if status else "—"
+
+
 class CasePage(QWidget):
     """人工只选择版本和运行范围，场景由 Agent 维护。"""
 
@@ -41,13 +49,30 @@ class CasePage(QWidget):
         split.addWidget(page)
         split.setStretchFactor(1, 2)
         self.history, self.steps = QComboBox(), QComboBox()
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.preview, self.detail = QLabel(), QPlainTextEdit()
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(240, 140)
         self.preview.setScaledContents(False)
         self.detail.setReadOnly(True)
-        for widget in (self.history, self.steps, self.preview, self.detail):
-            right.addWidget(widget)
+        for picker in (self.history, self.steps, self.target):
+            picker.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            picker.setMinimumContentsLength(12)
+        right.addWidget(self.history)
+        right.addWidget(self.summary)
+        controls = QHBoxLayout()
+        previous, following = QPushButton(label("上一步", "Back")), QPushButton(label("下一步", "Next"))
+        previous.clicked.connect(lambda: self.steps.setCurrentIndex(max(0, self.steps.currentIndex()-1)))
+        following.clicked.connect(lambda: self.steps.setCurrentIndex(min(self.steps.count()-1, self.steps.currentIndex()+1)))
+        controls.addWidget(previous)
+        controls.addWidget(self.steps, 1)
+        controls.addWidget(following)
+        right.addLayout(controls)
+        right.addWidget(self.preview)
+        right.addWidget(self.detail, 1)
         self.tree.currentItemChanged.connect(self.choose)
         self.history.currentIndexChanged.connect(self.timeline)
         self.steps.currentIndexChanged.connect(self.show_step)
@@ -71,7 +96,7 @@ class CasePage(QWidget):
             name = case["logical_name"]
             if name not in groups:
                 groups[name] = QTreeWidgetItem(self.tree, [name])
-            row = QTreeWidgetItem(groups[name], [case.get("name") or case["id"], case["status"] or "—"])
+            row = QTreeWidgetItem(groups[name], [case.get("name") or case["id"], result_label(case["status"])])
             row.setData(0, Qt.UserRole, case["id"])
             if first is None or selected == case["id"]:
                 first = row
@@ -90,15 +115,22 @@ class CasePage(QWidget):
         if key := self.selected():
             self.history.addItem(label("当前用例", "Current case"), {"case": self.lib.case(key)})
             for run in self.lib.history(key, 50):
-                self.history.addItem(f'{run["recorded_at"]} · {run["target"]} · {run["status"]} · {run["duration_ms"]} ms', run)
+                self.history.addItem(f'{run["recorded_at"]} · {run["target"]} · {result_label(run["status"])} · {run["duration_ms"]} ms', run)
             self.history.setCurrentIndex(1 if self.history.count() > 1 else 0)
 
     def timeline(self):
         self.steps.clear()
+        self.summary.clear()
         self.preview.clear()
         self.detail.clear()
         if run := self.history.currentData():
-            for name in run["case"]["scenes"]:
+            case = run["case"]
+            created, updated = (case.get(k) or "—" for k in ("created_game_version", "updated_game_version"))
+            versions = label(f"创建时游戏版本 {created}    最近修订版本 {updated}",
+                             f"Created on game {created}    Last edited on game {updated}")
+            path = [case["start"]] + [e["data"]["to"] for e in run.get("events", []) if e["event"] == "transition"]
+            self.summary.setText(case["logical_name"] + "    " + versions + "\n" + " → ".join(path))
+            for name in case["scenes"]:
                 self.steps.addItem(name, dict(scene=name))
             for i, event in enumerate(run.get("events", []), 1):
                 self.steps.addItem(f'{i} · {event["scene"]} · {event["event"]} · {event["data"].get("logical_name","")}', event)
@@ -123,7 +155,10 @@ class CasePage(QWidget):
             if "x" in args and "y" in args and all(type(args[k]) is int for k in ("x", "y")):
                 painter.drawEllipse(args["x"]-10, args["y"]-10, 20, 20)
             painter.end()
-        self.preview.setPixmap(pix.scaled(max(240, self.width()-400), 300, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        if pix.isNull():
+            self.preview.setText(label("场景图片不可用", "Scene image unavailable"))
+        else:
+            self.preview.setPixmap(pix.scaled(max(240, self.width()-400), 300, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self.detail.setPlainText(json.dumps({"step": step, **{k:v for k,v in run.items() if k != "events"}},
                                            indent=2, ensure_ascii=False))
 
