@@ -91,6 +91,8 @@ def test_windows_pipe_and_controls(monkeypatch):
     from PySide6.QtNetwork import QLocalSocket
     from PySide6.QtTest import QTest
     from lalc import child_desktop as desktop
+    processes = set()
+    monkeypatch.setattr(desktop, "steam_sessions", lambda: processes)
     app = QApplication.instance() or QApplication([])
     panel = desktop.ChildDesktop()
     panel.show()
@@ -176,7 +178,23 @@ def test_windows_pipe_and_controls(monkeypatch):
     assert commands[-4:] == ["start", "pause", "resume", "stop"]
     assert not panel.busy and not panel.stopping
     status(pid=None)
+    closed = []
+    processes.add(("limbuscompany.exe", sid + 1))
+    monkeypatch.setattr(desktop, "WindowsWindowPlatform", lambda: SimpleNamespace(
+        find_windows=lambda: [123], window_info=lambda hwnd: dict(valid=True, process_id=42),
+        user32=SimpleNamespace(PostMessageW=lambda hwnd, msg, *_: closed.append((hwnd.value, msg)) or True)))
+    monkeypatch.setattr(desktop, "session_id", lambda pid=None: sid + 1)
     panel.request_run(plan, "zh_CN")
+    status(pid=None)
+    assert panel.close_deadline and closed == [(123, 0x0010)]
+    assert not [p for p in agent.receive(client) if p["cmd"] == "launch_game"]
+    panel.stop_run()
+    processes.clear()
+    status(pid=None)
+    assert not panel.close_deadline and not [p for p in agent.receive(client) if p["cmd"] == "launch_game"]
+    processes.add(("limbuscompany.exe", sid + 1))
+    panel.request_run(plan, "zh_CN")
+    processes.clear()
     status(pid=None)
     assert [p["cmd"] for p in agent.receive(client) if p["cmd"] != "status"] == ["launch_game"]
     panel.stop_run()
@@ -264,21 +282,23 @@ def test_probe_uses_own_coordinates_after_five_frames(monkeypatch):
     panel.close()
     app.processEvents()
 
-def test_child_steam_launch_is_confined(monkeypatch, tmp_path):
-    """仅启动固定游戏，其他会话已有 Steam 时拒绝转交。"""
+@pytest.mark.parametrize("steam_sid", [6, 9])
+def test_child_steam_launch_is_confined(monkeypatch, tmp_path, steam_sid):
+    """允许主、子桌面 Steam 正常切换，仍拒绝第三方会话及尚未退出的主游戏。"""
     import subprocess
     from lalc import game_version
     calls = []
     platform = SimpleNamespace(sid=6, check_link=lambda: None, find_windows=lambda: [])
     monkeypatch.setattr(subprocess, "Popen", lambda args, cwd: calls.append((args, cwd)))
-    monkeypatch.setattr(agent, "steam_sessions", lambda: {("steam.exe", 1)})
-    with pytest.raises(WindowError, match="其他桌面"):
-        agent.launch_limbus(platform, tmp_path)
+    for conflict in [("steam.exe", 1), ("limbuscompany.exe", 9), ("limbuscompany.exe", 1)]:
+        monkeypatch.setattr(agent, "steam_sessions", lambda: {("steam.exe", 9), conflict})
+        with pytest.raises(WindowError, match="其他桌面"):
+            agent.launch_limbus(platform, tmp_path, 9)
     assert not calls
-    monkeypatch.setattr(agent, "steam_sessions", lambda: {("steam.exe", 6)})
+    monkeypatch.setattr(agent, "steam_sessions", lambda: {("steam.exe", steam_sid)})
     monkeypatch.setattr(game_version, "load_steam_root", lambda _: tmp_path)
     monkeypatch.setattr(game_version, "installation", lambda _: (tmp_path, None, None))
-    agent.launch_limbus(platform, tmp_path)
+    agent.launch_limbus(platform, tmp_path, 9)
     assert calls == [([str(tmp_path / "steam.exe"), "-applaunch", "1973530"], tmp_path)]
 
 

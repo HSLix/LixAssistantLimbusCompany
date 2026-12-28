@@ -494,6 +494,8 @@ class RunEditor(QWidget):
             text = "已暂停" if child.paused else "子会话执行中"
         elif child and child.pending:
             text = "正在提交任务…"
+        elif child and child.close_deadline:
+            text = "正在关闭主桌面的游戏…"
         elif child and child.game_deadline:
             text = "等待游戏启动…"
         elif child and child.launch_deadline:

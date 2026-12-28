@@ -11,7 +11,28 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout
 from .child_agent import LIMIT, peer_session, pipe_name, receive, send, session_id, session_active
+from .child_agent import steam_sessions
+from .focused import WindowsWindowPlatform, WindowError
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton
+
+
+def close_parent_game(parent, child):
+    """仅在需要切换桌面时请求本桌面的唯一游戏窗口正常退出。"""
+    processes = steam_sessions()
+    if ("limbuscompany.exe", parent) not in processes:
+        return False
+    if any(sid not in (parent, child) for _, sid in processes) or ("limbuscompany.exe", child) in processes:
+        raise WindowError("多个桌面正在使用游戏或 Steam，已取消切换")
+    platform = WindowsWindowPlatform()
+    windows = platform.find_windows()
+    if len(windows) != 1:
+        raise WindowError("无法确定主桌面的唯一游戏窗口，已取消切换")
+    info = platform.window_info(windows[0])
+    if not info["valid"] or not info["process_id"] or session_id(info["process_id"]) != parent:
+        raise WindowError("主桌面游戏窗口已变化，已取消切换")
+    if not platform.user32.PostMessageW(wintypes.HWND(windows[0]), 0x0010, 0, 0):  # WM_CLOSE
+        raise WindowError("主桌面游戏未接受关闭请求")
+    return True
 
 
 def child_id():
@@ -103,6 +124,7 @@ class ChildDesktop(QWidget):
         self.pending = False
         self.queued = self.pid = None
         self.auto_launch = self.game_deadline = self.queue_deadline = 0
+        self.close_deadline = 0
         self.stable_pid = None
         self.retried = False
         self.stopping = False
@@ -240,18 +262,34 @@ class ChildDesktop(QWidget):
         """撤销尚未下发的快照，迟到的心跳不能重新启动任务。"""
         self.queued = None
         self.queue_deadline = self.game_deadline = 0
+        self.close_deadline = 0
         self.outcome = reason
         self.message.setText(reason)
         self.buttons(bool(self.pid))
 
     def launch_game(self):
-        """仅请求已核验的子代理启动指定游戏。"""
+        """等待主游戏退出后再由子代理启动，Steam 自行切换会话。"""
         if self.socket and not self.pid and not self.game_deadline:
             self.stable_pid = None
             self.game_deadline = time.monotonic() + 120
-            self.message.setText("正在等待子桌面的游戏窗口…")
-            self.buttons(False)
-            self.command("launch_game")
+            try:
+                if not self.rdp or self.rdp.Connected != 1 or child_id() != self.sid or not session_active(self.sid):
+                    raise WindowError("子会话不可用")
+                if close_parent_game(session_id(), self.sid):
+                    self.close_deadline = time.monotonic() + 20
+                    self.message.setText("正在关闭主桌面的游戏…")
+                    self.buttons(False)
+                    return
+            except (OSError, WindowError) as exc:
+                self.finish_wait(str(exc))
+                return
+            self.send_launch()
+
+    def send_launch(self):
+        self.close_deadline = 0
+        self.message.setText("正在等待子桌面的游戏窗口…")
+        self.buttons(False)
+        self.command("launch_game")
 
     def request_run(self, plan, language):
         """主窗口提交快照。登录、代理和游戏就绪后只发送一次。"""
@@ -315,6 +353,8 @@ class ChildDesktop(QWidget):
         if self.busy and not keep_waiting:
             self.outcome = f"{reason}，任务已中止"
         self.pid = self.stable_pid = None
+        if self.close_deadline:
+            self.close_deadline = self.game_deadline = 0
         self.auto_launch = 0
         if not keep_waiting:
             self.queued = None
@@ -419,6 +459,13 @@ class ChildDesktop(QWidget):
                     if data.get("logs"):
                         self.logs.emit(data["logs"])
                     pid = self.pid = data["pid"]
+                    if self.close_deadline:
+                        if pid:
+                            self.close_deadline = 0
+                        elif time.monotonic() >= self.close_deadline:
+                            self.finish_wait("主桌面游戏退出超时，已取消切换")
+                        elif ("limbuscompany.exe", session_id()) not in steam_sessions():
+                            self.send_launch()
                     if pid and self.game_deadline and pid == self.stable_pid:
                         self.game_deadline = 0
                         self.message.setText("游戏已就绪，可从主窗口运行任务。")

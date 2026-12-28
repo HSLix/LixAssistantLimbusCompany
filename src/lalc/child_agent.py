@@ -190,7 +190,7 @@ def steam_sessions():
         wts.WTSFreeMemory(entries)
 
 
-def launch_limbus(platform, root):
+def launch_limbus(platform, root, parent):
     """只允许显式启动已安装的 Limbus，不接受管道传来的路径或命令。"""
     import subprocess
     from .game_version import APP_ID, installation, load_steam_root
@@ -199,8 +199,10 @@ def launch_limbus(platform, root):
     if platform.find_windows():
         return
     processes = steam_sessions()
-    if any(sid != platform.sid for _, sid in processes):
-        raise WindowError("其他桌面正在运行 Steam 或游戏，请先退出，或在子桌面手动打开游戏")
+    # 父会话由管道对端核验。允许 Steam 自行切换桌面，不向主客户端发送退出命令。
+    if any(sid != platform.sid and (name, sid) != ("steam.exe", parent)
+           for name, sid in processes):
+        raise WindowError("其他桌面仍在运行游戏或第三个会话正在使用 Steam，已停止启动")
     if ("limbuscompany.exe", platform.sid) in processes:
         return
     steam = load_steam_root(root)
@@ -365,7 +367,7 @@ def run_agent(expected_sid=None):
                         if cmd == "start":
                             preparing = pool.submit(start_child_plan, service, platform, packet)
                         else:
-                            preparing = pool.submit(launch_limbus, platform, service.data_root)
+                            preparing = pool.submit(launch_limbus, platform, service.data_root, parent)
                         send(socket, {"preparing": operation})
                         continue
                     elif cmd in ("stop", "pause", "resume"):
