@@ -83,20 +83,20 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     with pytest.raises(ValueError):
         remote.invoke("recheck", {}, token)
     assert remote.invoke("list_skills", {}, token)["details"]["skills"]
-    from lalc.mcp_server import tool_catalog
-    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "replace_candidate")
+    from lalc.mcp_server import service_catalog
+    schema = next(tool.input_schema for tool in service_catalog() if tool.name == "replace_candidate")
     assert set(schema["required"]) == {"manifest_id", "reason", "control_token", "operation_id"}
     assert "tools" not in schema["properties"] and "op" not in schema["properties"]
-    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "validate_and_publish")
+    schema = next(tool.input_schema for tool in service_catalog() if tool.name == "validate_and_publish")
     assert set(schema["required"]) == set(schema["properties"]) == {"summary", "control_token", "operation_id"}
     assert schema["properties"]["summary"]["type"] == "string"
 
 
 def test_restore_candidate_uses_remote_baseline_without_approval(remote):
     from lalc.developer import candidate_files
-    from lalc.mcp_server import tool_catalog
+    from lalc.mcp_server import service_catalog
 
-    schema = next(tool.input_schema for tool in tool_catalog() if tool.name == "restore_candidate")
+    schema = next(tool.input_schema for tool in service_catalog() if tool.name == "restore_candidate")
     assert set(schema["required"]) == set(schema["properties"]) == {"control_token", "operation_id"}
     token = acquired(remote)
     candidate = remote.host.candidate
@@ -171,10 +171,10 @@ def test_unmapped_annotation_falls_back_instead_of_raising():
         "required": ["x", "y", "width", "height"], "additionalProperties": False}
 
 
-def test_tool_catalog_reflects_annotated_signatures_without_changing_legacy_ones():
+def test_service_catalog_reflects_annotated_signatures_without_changing_legacy_ones():
     """目录生成端到端：新增注解立即生效，而现有无注解签名（含 future 注解参数）保持不变。"""
     pytest.importorskip("mcp")
-    from lalc.mcp_server import tool_catalog
+    from lalc.mcp_server import service_catalog
 
     def listed(self, scope, depth: int = None, level: float = 0.0, repositories: list = None):
         """Fake annotated signature used only to exercise reflection."""
@@ -182,7 +182,7 @@ def test_tool_catalog_reflects_annotated_signatures_without_changing_legacy_ones
     original = RemoteWorkbench.list_skills
     RemoteWorkbench.list_skills = listed
     try:
-        tool = next(item for item in tool_catalog() if item.name == "list_skills")
+        tool = next(item for item in service_catalog() if item.name == "list_skills")
     finally:
         RemoteWorkbench.list_skills = original
     properties = tool.input_schema["properties"]
@@ -191,7 +191,7 @@ def test_tool_catalog_reflects_annotated_signatures_without_changing_legacy_ones
     assert properties["repositories"] == {"type": ["array", "null"]}
     assert tool.input_schema["required"] == ["scope", "control_token"]  # list_skills 是只读工具，无 operation_id
     # 存量签名（game_screenshot 的 auto_park_cursor 来自 future 字符串注解）逐字节不变。
-    catalog = {item.name: item for item in tool_catalog()}
+    catalog = {item.name: item for item in service_catalog()}
     screenshot = catalog["game_screenshot"].input_schema["properties"]
     assert screenshot["auto_park_cursor"] == {"type": "boolean", "default": True}
     assert catalog["preview_crop"].input_schema["properties"]["region"]["type"] == "object"
@@ -617,3 +617,20 @@ def test_offline_case_replays_real_steps(remote, monkeypatch):
     result = perform(remote, token, "run_test", dict(case_id="key", manifest_id=remote.check()["source_manifest_id"]))
     assert result["result"]["details"]["results"][0]["status"] == "goal_not_reached"
     assert len(remote.invoke("test_history", {"case_id": "key"}, token)["details"]["history"]) == 2
+
+def test_public_catalog_and_probe_lifetime(remote, monkeypatch):
+    from lalc.mcp_server import tool_catalog
+    from lalc.workbench_probe import Frame, Probe
+    from lalc.application import ApplicationService
+    assert len(tool_catalog()) == 22
+    token = acquired(remote)
+    tools = remote._tools(str(uuid.uuid4()), threading.Event())
+    frame = Probe(tools).remember(Frame(tools, bytes(8*6*4), (8, 6)))
+    actions = []
+    monkeypatch.setattr(ApplicationService, "_control_input", lambda _, op, fields: actions.append((op, fields)))
+    result = perform(remote, token, "run_probe", {"code": 'probe.key_press("p"); probe.click(20, 30)'})
+    assert not result["result"].get("isError"), result
+    assert actions == [("key_press", {"key": "p"}), ("click", {"x": 20, "y": 30})]
+    remote.release(token)
+    with pytest.raises(ValueError, match="过期"):
+        Probe(tools).frame(frame.id)

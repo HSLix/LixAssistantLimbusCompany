@@ -78,7 +78,9 @@ def parameter_schema(name, default, tool, annotation=inspect.Parameter.empty):
 
 
 def tool_catalog():
-    return service_catalog()
+    """返回实际传给 SDK 客户端的 22 个公开工具。"""
+    from .mcp_catalog import catalog
+    return catalog()
 
 
 def service_catalog(*, local=False):
@@ -142,8 +144,8 @@ def make_app(remote):
     from starlette.responses import JSONResponse
     import jsonschema
 
-    from .mcp_catalog import Connection, catalog as public_catalog
-    catalog = public_catalog()
+    from .mcp_catalog import Connection
+    catalog = tool_catalog()
     connection = Connection(remote)
     schemas = {tool.name: tool.input_schema for tool in catalog}
 

@@ -118,6 +118,9 @@ async def run_codex(chat, prompt, settings, skills, parent_run_id):
     """一个 Agent 轮次对应一次本机对话，显式传入用户选择的模型。"""
     from .agent_repair import final_answer
     tools = chat.tools
+    if "page_list" in tools.allowed:
+        # pi 复用 read/edit 的页面作用域，本机客户端与 MCP 使用独立的页面接口。
+        tools.allowed = frozenset(tools.allowed) | {"page_read", "page_update"}
     specs = tool_specs(tools.allowed)
     names = {item["name"] for item in specs}
     async with connect() as client:
@@ -143,7 +146,13 @@ async def run_codex(chat, prompt, settings, skills, parent_run_id):
                 try:
                     if params["tool"] not in names:
                         raise ValueError("未声明的工具")
-                    result = await asyncio.to_thread(call_tool, tools, skills, params)
+                    pending = asyncio.create_task(asyncio.to_thread(call_tool, tools, skills, params))
+                    try:
+                        result = await asyncio.shield(pending)
+                    except asyncio.CancelledError:
+                        tools.cancelled.set()
+                        await asyncio.gather(pending, return_exceptions=True)
+                        raise
                     items = [{"type": "inputText", "text": p["text"]} if p["type"] == "text" else
                              {"type": "inputImage", "imageUrl": f"data:{p['mimeType']};base64,{p['data']}"}
                              for p in result["content"]]

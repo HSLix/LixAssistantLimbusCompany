@@ -360,6 +360,7 @@ class RemoteWorkbench:
 
     def _release_locked(self):
         self.previews.clear()
+        vars(self.host).pop("_probe_frames", None)
         self._seen_candidate = None
         if self._skills:
             try:
