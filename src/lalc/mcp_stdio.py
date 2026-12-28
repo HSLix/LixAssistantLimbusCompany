@@ -47,6 +47,8 @@ def main():
             connection.request("POST", "/mcp", body=line, headers=headers)
             response = connection.getresponse()
             content = response.read()
+            if session_id := response.getheader("Mcp-Session-Id"):
+                headers["Mcp-Session-Id"] = session_id
             if response.status not in {200, 202}:
                 print("LALC 拒绝 stdio 请求，请检查当前 MCP 开关并重新连接。", file=sys.stderr)
                 return 1

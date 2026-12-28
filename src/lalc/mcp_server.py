@@ -15,16 +15,11 @@ from .remote_mcp import MCP_TOOLS, READ_TOOLS, RemoteWorkbench
 from .repair_tools import RepairTools
 
 INSTRUCTIONS = """LALC Windows development workbench. Ask the local user to enable the selected MCP transport in the Developer GUI, then start with mcp_status.
-Acquire once with mcp_acquire and retain control_token privately for subsequent tools and reconnection. Another chat must not take over.
-Read list_skills and relevant Skill files (read scope=skills) before development; action_contracts is authoritative for APIs.
-Tool input schemas follow the service method signatures: an annotated parameter decides its own type.
-Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
-Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
-validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
-Before replace_candidate, explain the reason and exact target Manifest ID. Review candidate_status first. Replacing discards unpublished changes. If confirmation_required, review changes before requesting again.
-Use restore_candidate to discard unpublished Candidate changes and return to the current workbench's opening snapshot without local confirmation.
-Local approval is completed in Windows LALC. Network loss does not stop tasks or release control. No remote pause/resume, Runtime Recheck, shell, or arbitrary filesystem access.
-Release only when idle. If control_token is lost, ask the local user to turn off MCP control. Workflow Python is trusted code, not sandboxed.
+Acquire once with mcp_acquire. This transport session holds exclusive control. Release with mcp_release when idle.
+Read list_skills, relevant Skill files (read scope=skills) and action_contracts before development.
+Review candidate action=status before replace. trial_run defaults to the draft. Workflow and Probe Python are trusted.
+Use mcp_query(wait=3) for pending operations or trial progress. Never repeat an uncertain input after network loss.
+A lost session requires the local user to revoke control. Local approval prompts appear in Windows LALC.
 """
 
 
@@ -54,7 +49,7 @@ def parameter_schema(name, default, tool, annotation=inspect.Parameter.empty):
     integer = {"offset", "limit", "start_sequence", "render_sequence", "run_id", "start_run_id", "text_offset", "history_offset"}
     boolean = {"image", "unknown", "remove", "enabled", "use_saved_config", "auto_park_cursor", "explicit_user_request"}
     arrays = {"images", "tags", "levels", "round_numbers", "repositories"}
-    objects = {"inputs", "run_state", "version_group"}
+    objects = {"case", "inputs", "run_state", "version_group"}
     value: dict[str, Any]
     if name == "region":
         value = {"type": "object", "properties": {key: {"type": "integer"} for key in ("x", "y", "width", "height")},
@@ -104,7 +99,7 @@ def service_catalog(*, local=False):
                   "mcp_release": RemoteWorkbench.release, "mcp_query": RemoteWorkbench.query,
                   "mcp_stop": RemoteWorkbench.stop_run}
     result = []
-    extra = ("report_status", "resume", "read_run_state", "request_feedback", "merge_gift_assets", "page_render") if local else ()
+    extra = ("report_status", "resume", "read_run_state", "request_feedback", "page_render") if local else ()
     for name in (*management, *MCP_TOOLS, "list_skills", *extra):
         function = management.get(name) if name in management else special.get(name, getattr(RepairTools, name, None))
         properties, required = {}, []
@@ -147,7 +142,9 @@ def make_app(remote):
     from starlette.responses import JSONResponse
     import jsonschema
 
-    catalog = tool_catalog()
+    from .mcp_catalog import Connection, catalog as public_catalog
+    catalog = public_catalog()
+    connection = Connection(remote)
     schemas = {tool.name: tool.input_schema for tool in catalog}
 
     async def list_tools(_context, _params):
@@ -162,16 +159,8 @@ def make_app(remote):
                 jsonschema.validate(arguments, schemas[params.name])
             except jsonschema.ValidationError as error:
                 raise ValueError("无效工具参数：" + ".".join(map(str, error.path))) from None
-            name = params.name
-            if name in {"mcp_status", "mcp_acquire", "mcp_release", "mcp_query", "mcp_stop"}:
-                method = {"mcp_status": remote.snapshot, "mcp_acquire": remote.acquire, "mcp_release": remote.release,
-                          "mcp_query": remote.query, "mcp_stop": remote.stop_run}[name]
-                value = await asyncio.to_thread(method, **arguments)
-                result = RepairTools.text(value)
-            else:
-                control = arguments.pop("control_token")
-                identity = arguments.pop("operation_id", None)
-                result = await asyncio.to_thread(remote.invoke, name, arguments, control, identity)
+            session = _context.request.headers.get("mcp-session-id")
+            result = await connection.call(session, params.name, arguments)
             return types.CallToolResult(content=result["content"], structured_content=result.get("details"),
                                         is_error=result.get("isError", False))
         except Exception as error:
@@ -185,7 +174,7 @@ def make_app(remote):
     if external.hostname:
         hosts.extend([external.hostname, external.netloc, external.hostname + ":443"])
         origins.append("https://" + external.netloc)
-    manager = StreamableHTTPSessionManager(server, stateless=True, json_response=True,
+    manager = StreamableHTTPSessionManager(server, stateless=False, json_response=True,
         security_settings=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=origins))
 
     @asynccontextmanager

@@ -51,16 +51,17 @@ def test_stdio_reuses_gui_and_restores_only_the_selected_transport(gui):
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer) as client:
                 await client.initialize()
-                assert any(tool.name == "page_preview" for tool in (await client.list_tools()).tools)
+                assert any(tool.name == "pages" for tool in (await client.list_tools()).tools)
                 # Uvicorn 默认在 5 秒后关闭空闲 HTTP 连接，stdio 会话需继续可用。
                 await asyncio.sleep(5.5)
                 assert not (await client.call_tool("mcp_status")).is_error
                 result = await client.call_tool("mcp_acquire")
                 assert not result.is_error and remote.owner
-                token = result.structured_content["control_token"]
+                assert "control_token" not in result.structured_content
+                assert not (await client.call_tool("candidate", {"action": "status"})).is_error
                 names = {tool.name for tool in (await client.list_tools()).tools}
                 assert "request_feedback" not in names
-                assert "delete_component" in names
+                assert "components" in names
 
     async def pump():
         task = asyncio.create_task(exchange())

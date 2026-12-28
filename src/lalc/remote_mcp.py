@@ -24,7 +24,7 @@ from .runtime import atomic_write_json, staging_directory
 # 独立列举，pi 权限变化不会自动扩张远程权限。
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
-    "test_list", "test_read", "test_history", "test_save", "run_test",
+    "merge_gift_assets", "test_list", "test_read", "test_history", "test_save", "run_test",
     "screenshot", "run_probe", "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
     "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "candidate_status", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",

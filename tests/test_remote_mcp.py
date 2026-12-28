@@ -78,7 +78,7 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     gui_tools = set(allowed_tools("Construct", "gui"))
     remote_tools = set(MCP_TOOLS)
     assert remote_tools - gui_tools == {"page_read", "page_update", "candidate_status", "replace_candidate"}
-    assert gui_tools - remote_tools == {"page_render", "merge_gift_assets", "request_feedback"}
+    assert gui_tools - remote_tools == {"page_render", "request_feedback"}
     token = acquired(remote)
     with pytest.raises(ValueError):
         remote.invoke("recheck", {}, token)
@@ -453,22 +453,31 @@ def test_streamable_http_authentication_discovery_and_tool_call(remote):
         assert client.post("/mcp", json=initialize, headers=headers).status_code == 200
         assert client.post("/mcp", json=initialize, headers={**headers, "Host": "windows.example.ts.net:8443",
             "Origin": "https://windows.example.ts.net:8443"}).status_code == 200
+        headers["Mcp-Session-Id"] = client.post("/mcp", json=initialize, headers=headers).headers["Mcp-Session-Id"]
         listing = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers)
         tools = {tool["name"]: tool for tool in listing.json()["result"]["tools"]}
-        assert set(MCP_TOOLS) <= tools.keys() and "recheck" not in tools and "pause" not in tools
-        assert tools["read_run_log"]["inputSchema"]["properties"]["render_sequence"]["type"] == ["integer", "null"]
-        search = tools["search_manifest_source"]
-        assert search["annotations"]["readOnlyHint"]
-        assert set(search["inputSchema"]["required"]) == {"control_token", "manifest_id", "query"}
-        assert "operation_id" not in search["inputSchema"]["properties"]
-        assert "next_offset" in search["description"]
+        from lalc.mcp_catalog import GROUPS, SINGLE
+        assert tools.keys() == set(GROUPS) | set(SINGLE)
+        assert len(tools) == 22
+        assert tools["manifests"]["annotations"]["readOnlyHint"]
+        for tool in tools.values():
+            assert "operation_id" not in str(tool["inputSchema"])
+            assert "control_token" not in str(tool["inputSchema"])
         call = client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
             "name": "mcp_status", "arguments": {}}}, headers=headers)
         assert call.status_code == 200 and not call.json()["result"]["isError"]
-        control_token = acquired(remote)
+        result = client.post("/mcp", json={"jsonrpc":"2.0", "id":5, "method":"tools/call",
+            "params":{"name":"mcp_acquire","arguments":{}}}, headers=headers).json()["result"]
+        assert not result["isError"], result
+        other = dict(headers)
+        other.pop("Mcp-Session-Id")
+        other["Mcp-Session-Id"] = client.post("/mcp", json=initialize, headers=other).headers["Mcp-Session-Id"]
+        denied = client.post("/mcp", json={"jsonrpc":"2.0", "id":6, "method":"tools/call",
+            "params":{"name":"candidate","arguments":{"action":"status"}}}, headers=other).json()["result"]
+        assert denied["isError"]
         call = client.post("/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-            "name": "search_manifest_source", "arguments": {
-                "control_token": control_token, "manifest_id": remote.check()["source_manifest_id"],
+            "name": "manifests", "arguments": {
+                "action": "search", "manifest_id": remote.check()["source_manifest_id"],
                 "query": "IF VALUE > 0",
             }}}, headers=headers)
         assert call.status_code == 200
@@ -493,19 +502,21 @@ def test_real_http_server_starts_serves_a_tool_and_shuts_down(remote):
     remote.open()
     assert remote.snapshot()["authorized"]
 
+    session = {}
     def rpc(sequence, method, params):
         body = {"jsonrpc": "2.0", "id": sequence, "method": method, "params": params}
         request = Request(f"http://127.0.0.1:{port}/mcp", json.dumps(body).encode(), headers={
-            "Authorization": "Bearer " + bearer, "Content-Type": "application/json",
+            **session, "Authorization": "Bearer " + bearer, "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream"})
         with local_http.open(request, timeout=8) as response:
+            session["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
             return json.load(response)["result"]
 
     rpc(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                          "clientInfo": {"name": "local-protocol-test", "version": "1"}})
     acquired = rpc(2, "tools/call", {"name": "mcp_acquire", "arguments": {}})
     assert not acquired.get("isError"), acquired
-    assert acquired["structuredContent"]["control_token"] and remote.owner
+    assert "control_token" not in acquired["structuredContent"] and remote.owner
     remote.close()
     assert not remote.enabled and not remote.authorized and not remote.owner
     assert remote._server_thread is None
