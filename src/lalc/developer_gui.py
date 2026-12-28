@@ -878,11 +878,19 @@ class SettingsPage(QWidget):
         layout = QVBoxLayout(self)
         from .i18n import current_language
         self.global_controls = {}
+        from .run_editor import label as localized
+        main_layout = layout
+        if side == "user":
+            layout = QVBoxLayout()
+            self.repair_mode = QComboBox()
+            self.repair_mode.addItem(localized("全自动 · 无需回答问题", "Automatic · No questions"), userData=False)
+            self.repair_mode.addItem(localized("协助式 · 允许 AI 提问", "Assisted · Allow questions"), userData=True)
+            self.global_controls["runtime_feedback_enabled"] = self.repair_mode
+            self.repair_mode.currentIndexChanged.connect(lambda: self.change_option("runtime_feedback_enabled", self.repair_mode.currentData()))
+            main_layout.addWidget(self.repair_mode)
         option_labels = ({"manifest_reference_enabled": tr('Allow querying published Manifests and restoring the Candidate'),
                           "history_enabled": tr('Allow searching Agent history'),
-                          "other_run_logs_enabled": tr('Allow viewing logs from other runs')} if side == "developer" else {
-            "runtime_feedback_enabled": tr('Allow requesting human feedback'),
-        })
+                          "other_run_logs_enabled": tr('Allow viewing logs from other runs')})
         for name, label in option_labels.items():
             control = QCheckBox(label)
             self.global_controls[name] = control
@@ -895,7 +903,7 @@ class SettingsPage(QWidget):
             self.global_controls["recovery_limit"] = control
             layout.addWidget(control)
             control.valueChanged.connect(lambda value: self.change_option("recovery_limit", value))
-        if side == "developer":
+        if side in {"user", "developer"}:
             layout.addWidget(QLabel(tr('Context compaction')))
             mode = QComboBox()
             mode.addItem(tr('Ratio of used context'), userData="ratio")
@@ -922,6 +930,8 @@ class SettingsPage(QWidget):
             notice.setWordWrap(True)
             layout.addWidget(notice)
         from .run_editor import label as localized
+        advanced_options = layout
+        layout = main_layout
         from qfluentwidgets import EditableComboBox
         self.provider = QComboBox()
         self.provider.addItem(localized("Codex（本机客户端）", "Codex (local client)"), userData="codex")
@@ -964,6 +974,7 @@ class SettingsPage(QWidget):
             self.advanced_button.toggled.connect(self.advanced.setVisible)
             layout.addWidget(self.advanced_button)
             self.advanced.hide()
+            advanced.addLayout(advanced_options)
         advanced.addWidget(QLabel(tr('Maximum model requests per recovery') if side == "user"
                                  else tr('Maximum model requests per message')))
         advanced.addWidget(self.limit)
@@ -1079,7 +1090,8 @@ class SettingsPage(QWidget):
             save_selection(self.host.service.data_root, self.side, provider)
             self.reload()
             if provider == "codex":
-                self.check(False)
+                if self.side == "user" or not self.window.coordinator:
+                    self.check(False)
             if self.window.coordinator is not None:
                 self.window.coordinator.refresh_agent()
             if self.side == "developer" and hasattr(self.window, "repair_page"):
@@ -1353,7 +1365,17 @@ class RepairPage(QWidget):
         self.mode.setFixedWidth(240)
         self.mode.addItem('Construct', 'Construct', icon=FluentIcon.CODE)
         self.mode.addItem('Repair', 'Repair', icon=FluentIcon.DEVELOPER_TOOLS)
-        self.mode.setCurrentItem('Repair')
+        self.mode.setCurrentItem('Construct' if window.coordinator else 'Repair')
+        if window.coordinator:
+            self.service_picker = QComboBox()
+            for name, key in (("Codex", "codex"), ("DeepSeek", "deepseek"), ("OpenAI compatible", "openai-compatible"),
+                              ("llama.cpp", "llama.cpp"), ("Splash", "splash")):
+                self.service_picker.addItem(name, userData=key)
+            selected = settings_document(window.service.data_root)["developer_provider"]
+            self.service_picker.setCurrentIndex(self.service_picker.findData(selected))
+            self.service_picker.currentIndexChanged.connect(lambda: window._interact(
+                lambda: save_selection(window.service.data_root, "developer", self.service_picker.currentData())))
+            top.addWidget(self.service_picker)
         top.addWidget(self.mode)
         top.addStretch()
         self.context_button = TransparentToolButton(FluentIcon.SETTING, self)
@@ -1755,6 +1777,10 @@ class RepairPage(QWidget):
 
     def update_source(self):
         self.update_source_label()
+        if self.window.coordinator:
+            from .run_editor import label
+            self.baseline.setItemText(0, label("空白工作流", "Blank workflow"))
+            return
         self.baseline.setItemText(0, tr('Blank (Construct only)') if self.mode.currentRouteKey() == 'Construct'
                                   else tr('Select a published Manifest'))
 
@@ -2198,7 +2224,8 @@ class RepairPage(QWidget):
             if not message:
                 raise ValueError('消息不能为空。')
             session = self.session
-            mode, source = self.mode.currentRouteKey(), self.baseline.currentData()
+            mode = session.mode if session else ("Construct" if self.window.coordinator else self.mode.currentRouteKey())
+            source = self.baseline.currentData()
             image_items, references = list(self.images), list(self.manifest_references)
             attachments = image_items + draft_attachments([], references)
             images = []
@@ -2526,7 +2553,7 @@ class RepairPage(QWidget):
         for control in (self.refresh_button, self.history, self.message, self.attach):
             control.setEnabled(not busy)
         preparing = self.session is None
-        self.mode.setVisible(preparing)
+        self.mode.setVisible(preparing and not self.window.coordinator)
         self.mode.setEnabled(preparing and not busy)
         self.publish_badge.setVisible(not preparing)
         self.context_button.setVisible(preparing)

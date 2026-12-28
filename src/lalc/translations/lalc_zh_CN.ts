@@ -1887,8 +1887,8 @@ Original pixel region: {2}</source>
       <translation>核验会在本应用中运行页面 Python；批准不会立即安装。未核验的页面在安装前需要额外确认。</translation>
     </message>
     <message>
-      <source>Imported history is read-only external knowledge. Conversations, baseline, Candidate and page drafts cannot restore a Session or replay tools.</source>
-      <translation>历史将导入只读外部知识库；对话、基线、Candidate 和页面草稿不能恢复为可执行会话，也不会重放工具。</translation>
+      <source>Imported history is a read-only archive. Conversations, baseline, Candidate and page drafts cannot restore a Session or replay tools.</source>
+      <translation>历史将导入只读档案。对话、基线、Candidate 和页面草稿不能恢复为可执行会话，也不会重放工具。</translation>
     </message>
     <message>
       <source>No contents in this category.</source>

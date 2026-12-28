@@ -215,7 +215,7 @@ def test_shared_windows_and_independent_idle_close(windows):
     assert owner.open_window(True) is developer
     assert user.pages.widget(0).objectName() == 'dashboard'
     pages = {developer.pages.widget(i).objectName() for i in range(developer.pages.count())}
-    assert pages == {"developer-settings", "runtime-settings", "developer-workbench"}
+    assert pages == {"developer-workbench"}
     assert [user.debug_stack.widget(i).objectName() for i in range(3)] == [
         "developer-capture", "developer-recognition", "developer-remote-mcp"]
     assert developer.close()
@@ -552,8 +552,8 @@ def test_fluent_navigation_keeps_fixed_routes_and_always_visible_task_scrollbar(
     assert user.pages.currentWidget() is user.general_settings
     assert not user.pages.isAnimationEnabled()
     assert user.task_scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOn
-    developer.switchTo(developer.settings_view)
-    assert developer.pages.currentWidget() is developer.settings_view
+    developer.open_agent_config()
+    assert user.pages.currentWidget() is user.runtime_view
     assert not developer.pages.isAnimationEnabled()
 
 
@@ -564,15 +564,15 @@ def test_empty_navigation_groups_expand_and_compact_without_extra_pages(windows)
     app, _, user, developer = windows
     panel = user.navigationInterface.panel
     widgets = [panel.topLayout.itemAt(i).widget() for i in range(panel.topLayout.count())][2:]
-    assert len(widgets) == 6
-    general, dashboard, debug, settings, separator, workflow = widgets
+    assert len(widgets) == 7
+    general, dashboard, debug, settings, repair, separator, workflow = widgets
     assert isinstance(general, NavigationItemHeader) and general.text() == "通用"
     assert isinstance(workflow, NavigationItemHeader) and workflow.text() == "业务设置"
     assert isinstance(separator, NavigationSeparator)
     assert dashboard._icon == FluentIcon.HOME and settings._icon == FluentIcon.SETTING
     assert debug._icon == FluentIcon.CODE
     assert panel.displayMode == NavigationDisplayMode.EXPAND
-    assert user.pages.count() == 3 and not user.business_pages
+    assert user.pages.count() == 4 and not user.business_pages
     assert not developer.navigationInterface.findChildren(NavigationItemHeader)
     assert panel.expandWidth == 220
     user.navigationInterface.expand(useAni=False)
@@ -753,11 +753,10 @@ def test_native_owned_modal_keeps_other_fluent_window_editable(windows):
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     dialog.show()
     try:
-        developer.switchTo(developer.settings_view)
         developer.activateWindow()
-        developer.settings_page.url.setFocus()
+        developer.repair_page.message.setFocus()
         QTest.qWait(150)
-        assert app.focusWidget() is developer.settings_page.url
+        assert app.focusWidget() is developer.repair_page.message
     finally:
         dialog.accept()
         QTest.qWait(150)
@@ -776,8 +775,8 @@ def test_user_run_blocks_developer_activity_but_allows_settings_and_idle_close(w
         app.processEvents()
         assert user.trial_dialog is not None
         assert not user.capture_page.capture_button.isEnabled()
-        assert developer.settings_page.url.isEnabled()
-        developer.settings_page.url.setText('http://saved-for-next-round/v1')
+        assert user.runtime_settings.url.isEnabled()
+        user.runtime_settings.url.setText('http://saved-for-next-round/v1')
         with pytest.raises(StartError):
             developer.host.capture()
         assert developer.close()
@@ -1057,7 +1056,7 @@ def test_trace_updates_do_not_reload_settings_or_versions(windows, monkeypatch):
     from lalc.agent_settings import save_selection
     save_selection(user.service.data_root, 'user', 'llama.cpp', enabled=True)
     user.refresh_manifest_card()
-    assert user.coordinator.developer.user_enabled.isChecked() and not user._agent_ready
+    assert user.user_enabled.isChecked() and not user._agent_ready
     save_selection(user.service.data_root, 'user', 'llama.cpp', enabled=False)
     owner.refresh_agent()
     assert user._agent_ready and user.start_button.isEnabled()

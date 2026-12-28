@@ -313,6 +313,49 @@ class MainWindow(FluentWindow):
         layout = QVBoxLayout(root)
         self.pages = self.stackedWidget
         self.pages.setAnimationEnabled(False)
+        if coordinator is None:
+            self.build_repair_settings()
+        if coordinator is None:
+            self.settings_page = SettingsPage(self)
+            self.settings_view = QScrollArea()
+            self.settings_view.setWidgetResizable(True)
+            self.settings_view.setWidget(self.settings_page)
+            self.settings_view.setStyleSheet('QScrollArea {border: none; background: transparent;}')
+            self.settings_view.viewport().setAutoFillBackground(False)
+            self.settings_page.setAutoFillBackground(False)
+            self.settings_view.setObjectName("developer-settings")
+        self.repair_page = RepairPage(self)
+        self.operation_event.connect(self.repair_page.show_event)
+        self.feedback_requested.connect(self.repair_page.show_feedback)
+        self.page_preview_requested.connect(self.repair_page.show_page_preview)
+        self.repair_page.setObjectName("developer-workbench")
+        # 单独嵌入开发窗口时没有用户主窗口，调试工具仍由当前窗口托管。
+        if coordinator is None:
+            for page, icon, name in self.debug_tools():
+                item = self.addSubInterface(page, icon, name)
+                if page is self.remote_mcp_page:
+                    self.remote_mcp_nav = item
+            self.init_mcp_indicator()
+        self.addSubInterface(self.repair_page, FluentIcon.CHAT, tr("Agent Workbench"))
+        if coordinator is None:
+            self.addSubInterface(self.runtime_view, FluentIcon.PLAY, label("AI 自动修复", "AI auto-repair"))
+            self.addSubInterface(self.settings_view, FluentIcon.SETTING, label("开发与对话设置", "Development settings"))
+        else:
+            self.navigationInterface.addItem("shared-settings", FluentIcon.SETTING,
+                label("模型设置", "Model settings"), onClick=self.open_agent_config, selectable=False)
+        self.navigationInterface.expand(useAni=False)
+        self.pages.currentChanged.connect(self._refresh_workbench_on_entry)
+        self.widgetLayout.removeWidget(self.stackedWidget)
+        layout.addWidget(self.stackedWidget, 1)
+        self.notifications = NotificationList(self)
+        self.widgetLayout.addWidget(root)
+        self.render_state(service.status)
+
+    def build_repair_settings(self):
+        """运行修复和开发会话共用服务配置，关闭修复仍可设置模型。"""
+        from .developer_gui import SettingsPage
+        from .run_editor import label
+        service = self.service
         self.runtime_view = QScrollArea()
         self.runtime_view.setWidgetResizable(True)
         from .agent_settings import settings_document
@@ -320,8 +363,8 @@ class MainWindow(FluentWindow):
         agent_layout = QVBoxLayout(self.agent_controls)
         agent_layout.setContentsMargins(16, 16, 16, 16)
         heading = QHBoxLayout()
-        heading.addWidget(SubtitleLabel(tr('User Agent')), 1)
-        self.user_enabled = QCheckBox(tr('Enable User Agent'))
+        heading.addWidget(SubtitleLabel(label("AI 自动修复", "AI auto-repair")), 1)
+        self.user_enabled = QCheckBox(label("启用自动修复", "Enable auto-repair"))
         self.user_enabled.setChecked(settings_document(service.data_root)["user_enabled"])
         self.user_enabled.toggled.connect(lambda _: self._interact(self.save_user_enabled))
         heading.addWidget(self.user_enabled)
@@ -332,38 +375,13 @@ class MainWindow(FluentWindow):
         agent_layout.addWidget(self.runtime_settings)
         agent_layout.addStretch()
         self.runtime_view.setWidget(self.agent_controls)
-        self.runtime_settings.setVisible(self.user_enabled.isChecked())
-        self.settings_page = SettingsPage(self)
-        self.repair_page = RepairPage(self)
-        self.settings_view = QScrollArea()
-        self.settings_view.setWidgetResizable(True)
-        self.settings_view.setWidget(self.settings_page)
-        self.settings_view.setStyleSheet('QScrollArea {border: none; background: transparent;}')
-        self.settings_view.viewport().setAutoFillBackground(False)
-        self.settings_page.setAutoFillBackground(False)
-        self.operation_event.connect(self.repair_page.show_event)
-        self.feedback_requested.connect(self.repair_page.show_feedback)
-        self.page_preview_requested.connect(self.repair_page.show_page_preview)
-        self.settings_view.setObjectName("developer-settings")
         self.runtime_view.setObjectName("runtime-settings")
-        self.repair_page.setObjectName("developer-workbench")
-        # 单独嵌入开发窗口时没有用户主窗口，调试工具仍由当前窗口托管。
-        if coordinator is None:
-            for page, icon, name in self.debug_tools():
-                item = self.addSubInterface(page, icon, name)
-                if page is self.remote_mcp_page:
-                    self.remote_mcp_nav = item
-            self.init_mcp_indicator()
-        self.addSubInterface(self.repair_page, FluentIcon.CHAT, tr("Agent Workbench"))
-        self.addSubInterface(self.runtime_view, FluentIcon.PLAY, label("运行时修复", "Runtime repair"))
-        self.addSubInterface(self.settings_view, FluentIcon.SETTING, label("开发与对话设置", "Development settings"))
-        self.navigationInterface.expand(useAni=False)
-        self.pages.currentChanged.connect(self._refresh_workbench_on_entry)
-        self.widgetLayout.removeWidget(self.stackedWidget)
-        layout.addWidget(self.stackedWidget, 1)
-        self.notifications = NotificationList(self)
-        self.widgetLayout.addWidget(root)
-        self.render_state(service.status)
+        self.runtime_view.setStyleSheet("QScrollArea {border:none;background:transparent}")
+        self.runtime_view.viewport().setAutoFillBackground(False)
+        notice = QLabel(label("常规恢复失败后，允许 AI 查看截图与日志、操作游戏并运行工作流代码。云端服务会接收修复所需资料。",
+                             "If normal recovery fails, AI can inspect screenshots and logs, control the game and run workflow code. Cloud services receive repair context."))
+        notice.setWordWrap(True)
+        agent_layout.insertWidget(1, notice)
 
     def debug_tools(self):
         """调试工具由主窗口托管，远程控制与 Agent 会话的生命周期独立。"""
@@ -390,11 +408,14 @@ class MainWindow(FluentWindow):
             lambda _: QTimer.singleShot(0, self, lambda: self.render_mcp_navigation(
                 self.remote_mcp_page.remote.snapshot())))
 
+    def open_agent_config(self):
+        user = self.coordinator.open_window(False)
+        user.switchTo(user.runtime_view)
+
     def save_user_enabled(self):
         from .agent_settings import settings_document, save_selection
         provider = settings_document(self.service.data_root)["user_provider"]
         save_selection(self.service.data_root, "user", provider, enabled=self.user_enabled.isChecked())
-        self.runtime_settings.setVisible(self.user_enabled.isChecked())
         if self.coordinator:
             self.coordinator.refresh_agent()
 
@@ -470,7 +491,7 @@ class MainWindow(FluentWindow):
             self.coordinator.closed(self)
 
     def agent_forms(self):
-        return (self.settings_page, self.runtime_settings) if hasattr(self, "runtime_settings") else ()
+        return tuple(getattr(self, name) for name in ("settings_page", "runtime_settings") if hasattr(self, name))
 
     def _finish_close(self):
         remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "remote_mcp_page") else None
@@ -503,7 +524,7 @@ class MainWindow(FluentWindow):
             if conversation:
                 keys.update(conversation.log.keys)
             page = self.pages.currentWidget() if hasattr(self, "pages") else None
-            if settings_page and page in (self.settings_view, self.runtime_view):
+            if settings_page and page in (getattr(self, "settings_view", None), getattr(self, "runtime_view", None)):
                 page = settings_page
             panel = getattr(page, "diagnostics", None)
             log = conversation.log if page is not None and page is getattr(self, "repair_page", None) and conversation else None
@@ -563,10 +584,12 @@ class MainWindow(FluentWindow):
                 self.fatal_error(result_diagnostics(result))
         busy = state["phase"] == "running" or bool(state.get("activity")) or bool(self.jobs) or self.closing
         controlled = bool(state.get("remote_control"))
-        self.settings_page.render(busy or controlled)
+        if hasattr(self, "settings_page"):
+            self.settings_page.render(busy or controlled)
         self.repair_page.render(busy or controlled)
-        self.runtime_settings.render(busy or controlled)
-        self.user_enabled.setEnabled(not controlled)
+        if hasattr(self, "runtime_settings"):
+            self.runtime_settings.render(busy or controlled)
+            self.user_enabled.setEnabled(not controlled)
         self.render_debug(state)
 
     def render_debug(self, state):
@@ -1135,6 +1158,8 @@ class UserWindow(MainWindow):
         self.data_maintenance = DataMaintenancePage(self)
         self.cleanup_dialog = self.tool_dialog(tr('Data & Cleanup'), self.data_maintenance, 1060, 740)
         self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
+        self.build_repair_settings()
+        self.addSubInterface(self.runtime_view, FluentIcon.PLAY, run_label("AI 自动修复", "AI auto-repair"))
         self.navigationInterface.addSeparator()
         self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
         for page in self.business_pages:
@@ -2156,8 +2181,7 @@ class UserWindow(MainWindow):
             raise ValueError(tr("Page settings were imported. Reload the application before running."))
         from .agent_settings import settings_document, load_settings, configuration_complete
         if settings_document(self.service.data_root)["user_enabled"]:
-            if self.coordinator.developer:
-                self.coordinator.developer.runtime_settings.submit()
+            self.runtime_settings.submit()
             value = load_settings(self.service.data_root, side="user", for_use=False)
             if not configuration_complete(value, temporary_keys=self.host.secrets):
                 raise ValueError(tr('Complete the Agent settings or turn off User Agent'))
@@ -2216,6 +2240,9 @@ class UserWindow(MainWindow):
         self.sync_page_settings(state)
         local_busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
         busy = local_busy or self.editor.child_busy
+        if hasattr(self, "runtime_settings"):
+            self.user_enabled.setEnabled(not state.get("remote_control"))
+            self.runtime_settings.render(busy or bool(self.jobs))
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
         for button in getattr(self, "sharing_buttons", []):
@@ -2290,6 +2317,9 @@ class UserWindow(MainWindow):
             return
         from .developer_gui import FeedbackDialog
         dialog = FeedbackDialog(request, self)
+        from .run_editor import label
+        dialog.setWindowTitle(label("AI 修复需要你的帮助", "AI repair needs your help"))
+        dialog.cancel.setText(label("停止任务", "Stop task"))
         dialog.cancel.clicked.disconnect()
         dialog.cancel.clicked.connect(lambda: (self.service.stop(), request.close(), dialog.close()))
         self.runtime_feedback_dialog = dialog
@@ -2367,13 +2397,11 @@ class GuiCoordinator:
         complete = configuration_complete(load_settings(self.service.data_root, side="user", for_use=False),
                                           temporary_keys=self.host.secrets)
         status = (tr('Enabled') if document["user_enabled"] else tr('Disabled')) + " · " + (tr('Configured') if complete else tr('Needs configuration'))
-        if self.developer:
-            with QSignalBlocker(self.developer.user_enabled):
-                self.developer.user_enabled.setChecked(document["user_enabled"])
-            self.developer.runtime_settings.setVisible(document["user_enabled"])
-            self.developer.agent_summary.setText(status)
         if not self.user:
             return
+        with QSignalBlocker(self.user.user_enabled):
+            self.user.user_enabled.setChecked(document["user_enabled"])
+        self.user.agent_summary.setText(status)
         self.user.agent_status.setToolTip(tr("User Agent: {0} · {1}").format(document['user_provider'], status))
         self.user._agent_ready = not document["user_enabled"] or complete
         self.user.render_state(self.service.status)

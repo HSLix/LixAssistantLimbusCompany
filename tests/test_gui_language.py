@@ -67,8 +67,8 @@ def test_activity_blocks_language_selection_and_reload(owner):
     user = owner.user
     game_language = owner.service.game_language
     developer = owner.open_window(True)
-    assert developer.agent_controls.isEnabled()
-    assert developer.runtime_settings.isEnabled()
+    assert developer.coordinator.user.agent_controls.isEnabled()
+    assert developer.coordinator.user.runtime_settings.isEnabled()
     assert user.language_choice.isEnabled()
     assert not hasattr(developer, "language_choice")
     before = user.start_button.text()
