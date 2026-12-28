@@ -105,11 +105,11 @@ def test_user_settings_are_locked_and_restore_after_release(windows):
     try:
         coordinator.render_state(user.service.status)
         assert not user.start_button.isEnabled() and not user.latest_button.isEnabled()
-        assert not developer.user_enabled.isEnabled()
+        assert not user.user_enabled.isEnabled()
         assert all(not p.widget.isEnabled() for p in user.business_pages)
         remote.release(token)
         coordinator.render_state(user.service.status)
-        assert developer.user_enabled.isEnabled()
+        assert user.user_enabled.isEnabled()
     finally:
         remote.close()
 
@@ -131,7 +131,7 @@ def test_remote_feedback_uses_local_dialog_and_returns_actual_answer(gui):
         remote.close()
 
 
-def test_manifest_switch_uses_local_confirmation(gui):
+def test_manifest_switch_returns_unseen_changes_without_dialog(gui):
     from PySide6.QtWidgets import QMessageBox
 
     app, window = gui
@@ -142,11 +142,9 @@ def test_manifest_switch_uses_local_confirmation(gui):
         draft.write_text(draft.read_text() + "\n# unpublished\n")
         identity = str(uuid.uuid4())
         remote.invoke("replace_candidate", {"manifest_id": source, "reason": "重置草稿"}, token, identity)
-        pump(app, lambda: bool(window.remote_mcp_page.dialogs))
-        dialog = window.remote_mcp_page.dialogs[0]
-        assert "重置草稿" in dialog.text() and source in dialog.text() and "未发布修改" in dialog.text()
-        dialog.button(QMessageBox.StandardButton.No).click()
-        assert wait_operation(remote, identity)["result"]["details"]["replaced"] is False
+        result = wait_operation(remote, identity)["result"]["details"]
+        assert result["confirmation_required"] and "diff" not in result
+        assert not window.remote_mcp_page.dialogs
         assert draft.read_text().endswith("# unpublished\n")
     finally:
         remote.close()

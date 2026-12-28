@@ -77,7 +77,7 @@ def test_remote_construct_tools_include_remote_page_read_and_update(remote):
     from lalc.agent_policy import allowed_tools
     gui_tools = set(allowed_tools("Construct", "gui"))
     remote_tools = set(MCP_TOOLS)
-    assert remote_tools - gui_tools == {"page_read", "page_update", "replace_candidate"}
+    assert remote_tools - gui_tools == {"page_read", "page_update", "candidate_status", "replace_candidate"}
     assert gui_tools - remote_tools == {"page_render", "merge_gift_assets", "request_feedback"}
     token = acquired(remote)
     with pytest.raises(ValueError):
@@ -229,7 +229,7 @@ def test_latest_is_not_default_and_reset_protects_candidate(remote):
     assert drafts.read("drafts", "sample.py")["source"] == SOURCE
 
 
-def test_manifest_switch_requires_fresh_approval_and_resets_candidate(remote):
+def test_manifest_switch_reviews_current_changes_and_resets_candidate(remote):
     from lalc.page_drafts import PageDrafts
     from test_page_drafts import SOURCE
 
@@ -243,34 +243,22 @@ def test_manifest_switch_requires_fresh_approval_and_resets_candidate(remote):
     requests = []
     remote.on_manifest_switch = requests.append
 
-    def switch(target, reason):
-        identity = str(uuid.uuid4())
-        remote.invoke("replace_candidate", {"manifest_id": target, "reason": reason}, token, identity)
-        deadline = time.monotonic() + 3
-        while len(requests) < 1 and time.monotonic() < deadline:
-            time.sleep(.01)
-        assert requests and remote.query(token, operation_id=identity)["status"] == "waiting_local"
-        return identity, requests.pop()
+    def switch(target):
+        return perform(remote, token, "replace_candidate", {"manifest_id": target, "reason": "重置草稿"})["result"]["details"]
 
-    identity, request = switch(source, "重置草稿")
-    assert source in request.message and "重置草稿" in request.message and "未发布修改" in request.message
-    request.finish("skipped")
-    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is False
-    assert draft.read_text().endswith("# unpublished\n")
-    assert remote.check()["last_published_manifest_id"] == published
-
-    identity, request = switch(source, "重新从来源复制")
-    request.finish("confirmed")
-    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is True
+    first = switch(source)
+    assert first["confirmation_required"] and "# unpublished" in first["diff"]
+    draft.write_text(original + "\n# modified again\n")
+    assert switch(source)["confirmation_required"]
+    assert switch(source)["replaced"] and not requests
     assert draft.read_text() == original
     assert remote.check()["source_manifest_id"] == source
     assert remote.check()["last_published_manifest_id"] is None
     assert PageDrafts(remote).read("drafts", "sample.py")["source"] == SOURCE
     assert remote.host.manager.default_manifest_id() == source
 
-    identity, request = switch(published, "切换到刚发布的版本")
-    request.finish("confirmed")
-    assert wait_operation(remote, identity)["result"]["details"]["replaced"] is True
+    assert "diff" not in remote.invoke("candidate_status", {}, token)["details"]
+    assert switch(published)["replaced"]
     assert remote.check()["source_manifest_id"] == published
     assert remote.check()["last_published_manifest_id"] is None
 
@@ -292,7 +280,7 @@ def test_manifest_switch_preparation_failure_keeps_old_candidate(remote, monkeyp
     draft.write_text(draft.read_text() + "\n# keep me\n")
     before = draft.read_text()
     workspace = remote.check()
-    remote.on_manifest_switch = lambda request: request.finish("confirmed")
+    remote.invoke("candidate_status", {}, token)
     def fail(*args, **kwargs):
         raise OSError("write failed")
     monkeypatch.setattr(remote.host.manager, "initialize_candidate", fail)

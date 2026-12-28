@@ -25,13 +25,13 @@ from .runtime import atomic_write_json, staging_directory
 MCP_TOOLS = (
     "read", "edit", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "game_screenshot", "preview_crop", "crop_asset", "remove_asset", "restore_asset",
-    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "replace_candidate", "restore_candidate",
+    "add_component", "add_recovery_rule", "delete_component", "validate_and_publish", "trial_run", "candidate_status", "replace_candidate", "restore_candidate",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session",
     "page_list", "page_read", "page_create", "page_update", "page_resource",
     "page_preview", "page_set_enabled",
 )
-READ_TOOLS = frozenset(("read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
+READ_TOOLS = frozenset(("candidate_status", "read", "asset_tree", "asset_directory", "asset_images", "action_contracts",
     "list_runs", "read_run_log", "search_run_logs", "list_manifests", "read_manifest", "read_manifest_source", "search_manifest_source",
     "list_game_versions", "search_agent_sessions", "read_agent_session", "page_list", "page_read", "list_skills"))
 
@@ -359,6 +359,7 @@ class RemoteWorkbench:
 
     def _release_locked(self):
         self.previews.clear()
+        self._seen_candidate = None
         if self._skills:
             try:
                 self._skills.cleanup()
@@ -568,35 +569,55 @@ class RemoteWorkbench:
                                           for p in files if p.name == "SKILL.md"],
                                  "read_with": {"tool": "read", "scope": "skills"}})
 
-    def replace_candidate(self, manifest_id: str, reason: str, *, tools, op):
-        """Agent 先说明理由和目标 ID，再逐次取得本地确认并替换 MCP Candidate；未发布修改会丢失。"""
-        from .human_feedback import FeedbackRequest
-        from .manifest_reference import ManifestReference
+    def _candidate_status(self):
+        """只对工作台发布过的版本生成 Diff，首次发布前以开局副本判断改动。"""
+        from .developer import file_diff
+        workspace = self.check()
+        last = workspace["last_published_manifest_id"]
+        current = candidate_files(self.host.candidate)
+        if last:
+            with staging_directory(self.root, prefix=".published-") as stage:
+                errors = self.host.manager.initialize_candidate(stage / "candidate", manifest_id=last)
+                if errors:
+                    raise ValueError("无法读取上次发布版本。")
+                baseline = candidate_files(stage / "candidate")
+        else:
+            baseline = self.host.baseline()
+        details = {"source_manifest_id": workspace["source_manifest_id"], "last_published_manifest_id": last,
+                   "files": sorted(current), "has_unpublished_changes": current != baseline,
+                   "added": sorted(current.keys() - baseline.keys()), "deleted": sorted(baseline.keys() - current.keys()),
+                   "modified": sorted(k for k in baseline.keys() & current.keys() if baseline[k] != current[k])}
+        if last:
+            details["diff"] = file_diff(baseline, current)
+        identity = (self.owner["id"], workspace["generation"], last,
+                    tuple(sorted((name, hashlib.sha256(data).digest()) for name, data in current.items())))
+        return details, identity
 
+    def candidate_status(self):
+        """查看来源、修改和最近发布版本的差异。再次修改会使已查看标记失效。"""
+        details, self._seen_candidate = self._candidate_status()
+        return RepairTools.text(details)
+
+    def replace_candidate(self, manifest_id: str, reason: str, *, tools, op):
+        """未看过的修改先返回给当前 Agent。看过后再次请求即确认，不弹本地对话框。"""
+        from .manifest_reference import ManifestReference
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("切换理由不能为空。")
         ManifestReference(self.host.manager).read(manifest_id)
-        source = self.check()["source_manifest_id"]
-        request = FeedbackRequest(
-            f"Agent 请求替换 MCP Candidate。\n\n理由：{reason.strip()}\n目标 Manifest ID：{manifest_id}"
-            "\n\n当前 Candidate 将被替换，未发布修改会丢失。",
-            op["operation_id"])
-        try:
-            self._request(request, self.on_manifest_switch, op)
-            while not request.done.wait(.05):
-                tools.checkpoint()
+        details, identity = self._candidate_status()
+        if details["has_unpublished_changes"] and identity != getattr(self, "_seen_candidate", None):
+            self._seen_candidate = identity
+            return RepairTools.text({**details, "replaced": False, "confirmation_required": True,
+                "message": "存在未发布修改，替换后将丢失。请检查以上状态，确认后再次请求替换。"})
+        def verify():
             tools.checkpoint()
-            if request.result is None:
-                raise RuntimeError("切换确认已取消。")
-            if request.result["status"] != "confirmed":
-                return RepairTools.text({"replaced": False, "manifest_id": manifest_id,
-                                         "approval": request.result["status"]})
-            self._replace_workspace(manifest_id, replace=True, checkpoint=tools.checkpoint)
-            return RepairTools.text({"replaced": True, "source_manifest_id": manifest_id,
-                                     "previous_source_manifest_id": source,
-                                     "last_published_manifest_id": None})
-        finally:
-            request.close()
+            if self._candidate_status()[1] != identity:
+                raise ValueError("准备替换时草稿已变化，请重新查看。")
+        self._replace_workspace(manifest_id, replace=True, checkpoint=verify)
+        self._seen_candidate = None
+        return RepairTools.text({"replaced": True, "source_manifest_id": manifest_id,
+                                 "previous_source_manifest_id": details["source_manifest_id"],
+                                 "last_published_manifest_id": None})
 
     def validate_and_publish(self, summary: str, *, tools, op):
         """用非空 summary 覆盖 Candidate 发布说明，再校验并发布；不改变 Default。"""
@@ -609,7 +630,7 @@ class RemoteWorkbench:
         return {**RepairTools.text(value), "isError": not result.ok}
 
     def _execute(self, name, arguments, tools, op):
-        if name in {"read", "edit", "list_skills"}:
+        if name in {"read", "edit", "list_skills", "candidate_status"}:
             return getattr(self, name)(**arguments)
         if name == "validate_and_publish":
             return self.validate_and_publish(arguments.get("summary"), tools=tools, op=op)

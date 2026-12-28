@@ -21,7 +21,7 @@ Tool input schemas follow the service method signatures: an annotated parameter 
 Use a fresh UUID operation_id for each new write/execution; reuse exactly the same UUID and parameters when retrying.
 Writes return operation IDs: query mcp_query(operation_id=...) until finished or waiting_local. Do not duplicate an operation because a response was lost.
 validate_and_publish precedes trial_run; query its returned run_id. Run polling returns status and at most five logs including Debug.
-Before replace_candidate, explain the reason and exact target Manifest ID. Every replacement requires fresh local approval and discards unpublished Candidate changes.
+Before replace_candidate, explain the reason and exact target Manifest ID. Review candidate_status first. Replacing discards unpublished changes. If confirmation_required, review changes before requesting again.
 Use restore_candidate to discard unpublished Candidate changes and return to the current workbench's opening snapshot without local confirmation.
 Local approval is completed in Windows LALC. Network loss does not stop tasks or release control. No remote pause/resume, Runtime Recheck, shell, or arbitrary filesystem access.
 Release only when idle. If control_token is lost, ask the local user to turn off MCP control. Workflow Python is trusted code, not sandboxed.
@@ -93,7 +93,7 @@ def service_catalog(*, local=False):
     from .page_drafts import PageDrafts
     special = {
         "read": RemoteWorkbench.read, "edit": RemoteWorkbench.edit, "list_skills": RemoteWorkbench.list_skills,
-        "replace_candidate": RemoteWorkbench.replace_candidate,
+        "candidate_status": RemoteWorkbench.candidate_status, "replace_candidate": RemoteWorkbench.replace_candidate,
         "validate_and_publish": RemoteWorkbench.validate_and_publish,
         "page_list": PageDrafts.list, "page_read": PageDrafts.read, "page_create": PageDrafts.create,
         "page_update": RepairTools.page_update,
