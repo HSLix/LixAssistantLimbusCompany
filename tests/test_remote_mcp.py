@@ -550,3 +550,18 @@ def test_audit_and_unknown_operation_survive_restart_without_replay(remote):
     restored = RemoteWorkbench(remote.service)
     assert restored.operation(identity)["status"] == "unknown"
     assert any(row["event"] == "released" for row in restored.snapshot()["recent"])
+
+
+def test_draft_trial_never_publishes(remote):
+    """省略 ID 时直接执行当前 Candidate，保持原正式列表。"""
+    token = acquired(remote)
+    original = remote.host.manager.list_manifests()
+    try:
+        result = perform(remote, token, "trial_run", {"logical_name": "steps.total", "inputs": {"values": [1, -2]}})
+        assert result["status"] == "finished", result.get("error")
+        remote.service.wait_for(lambda s: s["phase"] == "finished")
+        assert remote.service.status["result"]["status"] == "success"
+        assert remote.service.status["working_manifest_id"].startswith("draft-")
+        assert remote.host.manager.list_manifests() == original
+    finally:
+        remote.close()

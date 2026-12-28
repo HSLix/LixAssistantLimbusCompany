@@ -637,15 +637,14 @@ class RemoteWorkbench:
         if name == "replace_candidate":
             return self.replace_candidate(**arguments, tools=tools, op=op)
         if name == "trial_run":
-            if not isinstance(arguments.get("manifest_id"), str):
-                raise ValueError("必须指定已发布 Manifest。")
             config = arguments.get("run_state") or {}
             if type(config) is not dict or config.keys() - {"settings", "task_repetitions"}:
                 raise ValueError("run_state 只允许 settings 和 task_repetitions。")
             logical_name, inputs = arguments.get("logical_name"), arguments.get("inputs") or {}
             if logical_name is None and inputs:
                 raise ValueError("Plan 不接受业务入口参数。")
-            run_id = self.service.start(logical_name, inputs, manifest_id=arguments["manifest_id"],
+            run_id = self.service.start(logical_name, inputs, manifest_id=arguments.get("manifest_id"),
+                _draft=None if arguments.get("manifest_id") is not None else self.host.candidate / "manifest.json",
                 _developer_trial=True, use_saved_config=arguments.get("use_saved_config", True), **config)
             return RepairTools.text({"run_id": run_id})
         if name == "remove_asset":

@@ -464,11 +464,9 @@ class RepairTools:
         self.handoff = decision
         return self.text({"handoff": "resume", **decision})
 
-    def trial_run(self, manifest_id, *, logical_name=None, inputs=None, use_saved_config=True, run_state=None):
-        """串行执行已保存版本；取消整轮时先停止运行并等输入释放，再返回宿主。"""
+    def trial_run(self, manifest_id=None, *, logical_name=None, inputs=None, use_saved_config=True, run_state=None):
+        """省略 manifest_id 直接试跑当前草稿，传入 ID 可复测已发布版本。"""
         from .application import StartError
-        if not isinstance(manifest_id, str) or not manifest_id:
-            raise ValueError("必须指定已 Publish 的 Manifest ID；修改 Candidate 后须先 Publish。")
         service = self.host.service
         request = {"manifest_id": manifest_id, "logical_name": logical_name,
                    "inputs": inputs if inputs is not None else {}, "use_saved_config": use_saved_config,
@@ -477,19 +475,16 @@ class RepairTools:
         if type(configuration) is not dict or configuration.keys() - {"settings", "task_repetitions"}:
             raise ValueError("run_state 仅接受 task_repetitions 和 settings。")
         try:
-            if logical_name is None:
-                if request["inputs"]:
-                    raise ValueError("Plan 无业务入口参数，请通过 run_state 提供配置。")
-                run_id = service.start_plan(**configuration, use_saved_config=use_saved_config,
-                                            manifest_id=manifest_id, _developer_trial=True, _trial_session_id=self.log.identity)
-            else:
-                run_id = service.start(logical_name, request["inputs"], manifest_id=manifest_id,
-                                       _developer_trial=True, _trial_session_id=self.log.identity,
-                                       use_saved_config=use_saved_config, **configuration)
+            if logical_name is None and request["inputs"]:
+                raise ValueError("Plan 不接受业务入口参数。")
+            run_id = service.start(logical_name, request["inputs"], manifest_id=manifest_id,
+                                   _developer_trial=True, _trial_session_id=self.log.identity,
+                                   _draft=self.host.candidate / "manifest.json" if manifest_id is None else None,
+                                   use_saved_config=use_saved_config, **configuration)
         except StartError as error:
             return self.text({**request, "status": "rejected", "run_id": None,
                               "code": error.code, "message": str(error), "errors": error.errors,
-                              "feedback": "试运行启动失败，未创建 Run。请修正原因后再次调用 trial_run；Candidate 修改后须先 Publish。"})
+                              "feedback": "试运行启动失败，未创建 Run。请修正原因后再次调用 trial_run。"})
         try:
             self.log.record({"type": "trial_started", "run_id": run_id, **request})
             while True:

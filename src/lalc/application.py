@@ -220,7 +220,7 @@ class ApplicationService:
         self, logical_name: str | None, inputs: dict[str, Any], *, manifest_id: str | None = None,
         _developer_trial: bool = False, _trial_session_id: str | None = None,
         use_saved_config: bool = True, task_repetitions: dict[str, int] | None = None,
-        settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None,
+        settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None, _draft=None,
     ) -> int:
         """同步校验启动请求，再在单一后台线程执行已捕获的 Manifest。"""
 
@@ -234,7 +234,9 @@ class ApplicationService:
             if self._state["phase"] == "running" or (self._activity and not (
                     _developer_trial and (self._activity == "Agent" or remote_trial))):
                 raise StartError("run_already_active", "Another Run is already active.")
-            if _developer_trial and (not (self._activity == "Agent" or remote_trial) or manifest_id is None):
+            if _draft is not None and (not _developer_trial or manifest_id is not None):
+                raise StartError("trial_not_authorized", "草稿仅限独占开发试跑。")
+            if _developer_trial and (not (self._activity == "Agent" or remote_trial) or manifest_id is None and _draft is None):
                 raise StartError("trial_not_authorized", "Developer trial requires Agent activity and an explicit Manifest ID.")
             if _agent_policy is not None and (_developer_trial or manifest_id is None):
                 raise StartError("evaluation_not_authorized", "评测需要显式选择已发布版本。")
@@ -242,7 +244,7 @@ class ApplicationService:
                 locks.enter_context(self.manifest_manager.store_lock())
             except OSError as error:
                 raise StartError("activity_busy", "Manifest 存储正在使用，请稍后再启动。") from error
-            manifest = self._loaded_manifest(manifest_id)
+            manifest = self.manifest_manager.load_draft(_draft) if _draft else self._loaded_manifest(manifest_id)
             if logical_name is None:
                 plans = [name for name, item in manifest.components.items() if item.role == "automation_plan"]
                 if len(plans) != 1:

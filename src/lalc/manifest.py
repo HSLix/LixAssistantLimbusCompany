@@ -266,6 +266,17 @@ class ManifestManager:
             self.default = result.loaded
         return result
 
+    def load_draft(self, path: Path) -> LoadedManifest:
+        """校验并导入当前草稿，不发布、不缓存模块、不触碰 Default。"""
+        prepared = self._prepare(Path(path), saved=False)
+        if prepared.errors:
+            raise ValueError("; ".join(e.message for e in prepared.errors))
+        loaded, errors = self._load({**prepared.manifest, "manifest_id": "draft-" + uuid.uuid4().hex},
+                                    prepared, cache=False)
+        if errors or loaded is None:
+            raise ValueError("; ".join(e.message for e in errors))
+        return loaded
+
     def validate(self, path: Path, *, saved: bool = False) -> tuple[ValidationError, ...]:
         """完整校验并导入可信源码，但不写入发布物或改变 Default。"""
 
