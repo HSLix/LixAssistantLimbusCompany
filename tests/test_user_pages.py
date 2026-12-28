@@ -101,6 +101,8 @@ def owner(tmp_path, app, monkeypatch, request):
     coordinator.host = DeveloperHost(service, tmp_path / "candidate")
     coordinator.open_window()
     yield coordinator
+    # 共用 QApplication 时，夹具关闭最后一个窗口不应终止后续测试的模态事件循环。
+    monkeypatch.setattr(app, "exit", lambda *_: None)
     coordinator.bridge.close()
     coordinator.reloading = False
     for window in (coordinator.user, coordinator.developer):

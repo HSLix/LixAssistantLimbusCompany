@@ -33,6 +33,8 @@ def windows(tmp_path, monkeypatch):
     developer = coordinator.open_window(True)
     monkeypatch.setattr(QMessageBox, 'question', lambda *_: QMessageBox.StandardButton.Yes)
     yield app, coordinator, user, developer
+    # 共用 QApplication 时，夹具关闭最后一个窗口不应终止后续测试的模态事件循环。
+    monkeypatch.setattr(app, "exit", lambda *_: None)
     coordinator.bridge.close()
     host.service.shutdown()
     for window in (coordinator.user, coordinator.developer):
