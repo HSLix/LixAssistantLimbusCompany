@@ -27,3 +27,17 @@ def test_game_identity_omits_paths_and_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(game_version, "observe_game_version", lambda root, remember: {
         "game_version": "1.2.3", "steam_build_id": "123", "errors": [str(root)], "saved": remember})
     assert game_identity(tmp_path) == {"game_version": "1.2.3", "steam_build_id": "123"}
+
+
+def test_window_checks_do_not_disclose_process_or_title():
+    from lalc.focused import FocusedAutomationSession
+    from test_focused_observation import FakeWindowPlatform
+    platform = FakeWindowPlatform()
+    original = platform.window_info
+    platform.window_info = lambda hwnd: {**original(hwnd), "process_path": "private-path", "title": "private-title"}
+    events = []
+    session = FocusedAutomationSession(platform, lambda event, data: events.append(data))
+    assert session.connect()["process_path"] == "private-path"
+    session.check()
+    assert len(events) == 2 and all(item["width"] == 2 for item in events)
+    assert "private" not in json.dumps(events)

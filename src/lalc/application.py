@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from .process_lock import ProcessLock
 from .application_settings import load_application_settings
-from .focused import FocusedAutomationSession, MissingTargetWindow, WindowsWindowPlatform, WindowError
+from .focused import FocusedAutomationSession, MissingTargetWindow, WindowsWindowPlatform, WindowError, window_diagnostics
 from .assets import AssetLibrary, game_language as checked_game_language
 from .run_logs import ACTION_ENDS, COMPONENT_TIMING_SUMMARY, LIVE_LOG_LIMIT, component_timing_text, is_live_log
 from .control import InputSession
@@ -649,7 +649,7 @@ class ApplicationService:
             self._focused_session._require_window(after)
             if after["process_id"] != process_id or (after["width"], after["height"]) != (1280, 720):
                 raise WindowError("Target Window did not reach the required 1280 × 720 client area.")
-            self._emit("target_window_resized", {"before": before, "after": after})
+            self._emit("target_window_resized", {"before": window_diagnostics(before), "after": window_diagnostics(after)})
 
     def _new_input_session(self, **options) -> InputSession:
         """共用本次执行的输入监测、空闲设置和当前 Manifest 的恢复能力。"""

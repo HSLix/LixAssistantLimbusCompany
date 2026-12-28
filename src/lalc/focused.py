@@ -22,6 +22,12 @@ class MissingTargetWindow(WindowError):
 
 
 
+def window_diagnostics(info):
+    """窗口校验使用原始信息，日志只保留可见状态和客户区尺寸。"""
+    return {key: info[key] for key in ("valid", "visible", "minimized", "foreground", "width", "height")
+            if key in info}
+
+
 class FocusedAutomationSession:
     """只持有一个目标窗口及其最新有效截图。"""
 
@@ -58,7 +64,7 @@ class FocusedAutomationSession:
         self._require_window(info)
         self.hwnd = hwnd
         self.process_id = info["process_id"]
-        self.emit("target_window_connected", info)
+        self.emit("target_window_connected", window_diagnostics(info))
         return info
 
     def check(self, *, record: bool = True) -> dict[str, Any]:
@@ -81,7 +87,7 @@ class FocusedAutomationSession:
             self.emit("target_window_invalid", {"reason": str(error), "hwnd": self.hwnd})
             raise
         if record:
-            self.emit("target_window_checked", info)
+            self.emit("target_window_checked", window_diagnostics(info))
         return info
 
     @staticmethod
