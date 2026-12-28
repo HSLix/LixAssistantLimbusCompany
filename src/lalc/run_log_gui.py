@@ -887,6 +887,10 @@ class RunLogPage(QWidget):
         self.manifest_boundary = boundary
         self.copy_details.setEnabled(False)
         metadata = self.run_metadata_lines(self.entries[self.selected_key])
+        environment = self.entries[self.selected_key].get("environment")
+        if environment:
+            import json
+            metadata.append(json.dumps(environment, ensure_ascii=False, indent=2))
         root, identity = self.read_root, self.trace_run_id
 
         def shown(result):

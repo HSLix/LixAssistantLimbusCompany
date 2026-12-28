@@ -286,7 +286,9 @@ class ApplicationService:
                 entry["trial_session_id"] = _trial_session_id
             if remote_trial:
                 entry["remote_operation_id"] = remote.operation_id
-            run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config)
+            from .run_environment import collect
+            environment = collect(options, _developer_trial)
+            run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config, environment)
             self._agent_policy = _agent_policy
             self._run_idle_seconds = idle_seconds
             self._runtime_allowed = (options["user_enabled"] and not _developer_trial
@@ -695,7 +697,7 @@ class ApplicationService:
 
     def _begin_run(
         self, manifest: LoadedManifest, entry: dict[str, Any], inputs: dict[str, Any],
-        run_state: RunState, use_saved_config: bool,
+        run_state: RunState, use_saved_config: bool, environment=None,
     ) -> tuple[int, LoadedManifest, RunGate]:
         """为直接运行与 Plan 建立同一个持久 Run 边界。"""
 
@@ -711,7 +713,7 @@ class ApplicationService:
                 raise StartError("activity_busy", "另一进程正在使用游戏环境。") from error
             self._run_lock = lock
         try:
-            return self._establish_run(manifest, entry, inputs, run_state, use_saved_config)
+            return self._establish_run(manifest, entry, inputs, run_state, use_saved_config, environment)
         except BaseException:
             self._release_run_lock()
             raise
@@ -721,7 +723,7 @@ class ApplicationService:
             self._run_lock.release()
             self._run_lock = None
 
-    def _establish_run(self, manifest, entry, inputs, run_state, use_saved_config):
+    def _establish_run(self, manifest, entry, inputs, run_state, use_saved_config, environment=None):
         """已获得游戏排他后建立 Run；失败由调用方释放锁。"""
         run_id = self._allocate_run_id()
         snapshot = _manifest_snapshot(manifest)
@@ -748,7 +750,7 @@ class ApplicationService:
         )
         try:
             self._persist_working_locked()
-            self._record_locked("run_started", {**entry, "base_manifest_id": snapshot.manifest_id,
+            self._record_locked("run_started", {**entry, "environment": environment, "base_manifest_id": snapshot.manifest_id,
                                 "game_language": self.game_language, "inputs": deepcopy(inputs),
                                 "run_state": run_state.snapshot(), "use_saved_config": use_saved_config})
         except TraceWriteError as error:

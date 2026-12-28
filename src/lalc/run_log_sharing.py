@@ -100,7 +100,7 @@ def imported_logs(root, *, keys=None, assign_missing=True, check=lambda: None):
                  original_run_id=data['run_id'], imported=True) for folder, data in entries.items()]
 
 
-def _run_start(root, run_id):
+def _run_start(root, run_id, environment=None):
     """从开头读取启动版本与首个有效事件时间，兼容没有启动事件的片段。"""
     base_manifest_id = None
     first_record = True
@@ -113,6 +113,8 @@ def _run_start(root, run_id):
             try:
                 record = json.loads(raw)
                 if first_record and raw.endswith(b'\n') and record.get('event') == 'run_started':
+                    if environment is not None and isinstance(record.get("environment"), dict):
+                        environment.update(record["environment"])
                     identity = record.get('base_manifest_id')
                     if isinstance(identity, str) and identity:
                         base_manifest_id = identity
@@ -140,12 +142,13 @@ def list_logs(root, *, keys=None, read_start=True, assign_missing=True):
             if keys is not None and identity not in keys:
                 continue
             try:
-                started_at, base = _run_start(root, identity) if read_start else (None, None)
+                environment = {}
+                started_at, base = _run_start(root, identity, environment) if read_start else (None, None)
             except (FileNotFoundError, ValueError):
                 # 另一窗口可能刚提交清理，重新枚举时不保留已消失的行。
                 continue
             result.append(dict(key=identity, root=root, run_id=identity, imported=False,
-                               started_at=started_at, base_manifest_id=base))
+                               started_at=started_at, base_manifest_id=base, environment=environment))
     for entry in imported_logs(root, keys=keys, assign_missing=assign_missing):
         try:
             started_at, base = _run_start(entry['root'], entry['original_run_id']) if read_start else (None, None)
@@ -238,6 +241,19 @@ def _copy_trace_range(source, target, start, end, *, sizing=False):
     """流式复制固定区间，保留取消及截断检查。"""
     source.seek(start)
     remaining = end - start
+    # 分享不携带本机硬件组合。等长留白保留分卷边界，首条日志仍为有效 JSON。
+    if start == 0 and remaining:
+        first = source.readline(remaining)
+        remaining -= len(first)
+        if b'"environment"' in first:
+            record = json.loads(first)
+            if record.get("event") == "run_started" and "environment" in record:
+                record.pop("environment")
+                safe = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+                if len(safe) >= len(first):
+                    raise ValueError("无法保留首条日志边界。")
+                first = safe.ljust(len(first) - 1) + b"\n"
+        target.write(first)
     while remaining:
         if sizing:
             checkpoint()
