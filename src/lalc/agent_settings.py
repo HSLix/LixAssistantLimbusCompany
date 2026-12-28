@@ -156,8 +156,12 @@ def load_settings(data_root: Path, overrides: dict | None = None, *, side="devel
         provider = overrides.get("provider", document[side + "_provider"])
         if provider not in PROVIDERS:
             raise ValueError("不支持该 Agent provider")
-        return validate_settings({**document["profiles"][provider],
-                                  "provider_secrets": document["provider_secrets"], **overrides}, for_use=for_use)
+        profile = document["profiles"][provider]
+        if provider == "deepseek" and "base_url" not in overrides:
+            overrides["base_url"] = provider_defaults(provider)["base_url"]
+        if overrides.get("base_url", profile["base_url"]) != profile["base_url"] and "secret_name" not in overrides:
+            overrides["secret_name"] = None
+        return validate_settings({**profile, "provider_secrets": document["provider_secrets"], **overrides}, for_use=for_use)
 
 
 def configuration_complete(value: dict, *, temporary_keys=None) -> bool:
@@ -205,7 +209,9 @@ def settings_snapshot(args, data_root: Path, *, temporary_keys=None, key=None) -
     """与保存/删除凭据互斥，一次固定设置与实际认证，不在轮次中重读。"""
     with SETTINGS_LOCK:
         value = effective_settings(args, data_root)
-        actual = key if key is not None else (temporary_keys or {}).get(value["provider"])
+        saved = settings_document(data_root)["profiles"][value["provider"]]
+        same_endpoint = saved["base_url"] == value["base_url"]
+        actual = key if key is not None else (temporary_keys or {}).get(value["provider"]) if same_endpoint else None
         if actual is None:
             actual = resolve_key(args, value, data_root)
         return deepcopy(value), actual
@@ -289,6 +295,7 @@ def save_settings(data_root: Path, values: dict, *, secret: str = "", clear: boo
         document = settings_document(data_root, values)
         value = load_settings(data_root, values, side=side, for_use=False)
         previous = value["secret_name"]
+        document_address_changed = document["profiles"][value["provider"]]["base_url"] != value["base_url"]
         if value["provider"] == "codex" and secret:
             raise ValueError("本机 Codex 由客户端管理登录。")
         if clear:
@@ -306,7 +313,7 @@ def save_settings(data_root: Path, values: dict, *, secret: str = "", clear: boo
         document[side + "_provider"] = value["provider"]
         _save_document(data_root, document)
         if temporary_keys is not None:
-            if clear:
+            if clear or document_address_changed and not secret:
                 temporary_keys.pop(value["provider"], None)
             elif secret and sys.platform != "win32":
                 temporary_keys[value["provider"]] = secret

@@ -444,6 +444,9 @@ class RepairConversation:
                                         settings_snapshot(args, self.host.service.data_root,
                                                           temporary_keys=self.host.secrets, key=key))
                 provider = settings["provider"]
+                if provider == "codex" and not settings["model"]:
+                    from .codex_client import model_list
+                    settings["model"] = (await model_list())[0]["id"]
                 if request_limit is not None:
                     settings["max_requests"] = min(settings["max_requests"], request_limit)
                 context["settings"] = settings

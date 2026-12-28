@@ -216,6 +216,7 @@ def test_shared_windows_and_independent_idle_close(windows):
     assert user.pages.widget(0).objectName() == 'dashboard'
     pages = {developer.pages.widget(i).objectName() for i in range(developer.pages.count())}
     assert pages == {"developer-workbench", "developer-tests"}
+    assert user.runtime_settings.provider.count() == developer.repair_page.service_picker.count() == 3
     developer.case_page.refresh()
     assert developer.case_page.target.count() >= 1
     assert [user.debug_stack.widget(i).objectName() for i in range(3)] == [

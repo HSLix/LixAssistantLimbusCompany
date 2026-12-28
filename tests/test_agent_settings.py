@@ -314,3 +314,11 @@ def test_compatible_profiles_migrate_and_accept_standard_models(tmp_path, monkey
         with configured_pi(args, tmp_path, "lalc-no-key", "prompt",
                            models=[{"id": "example", "input_modalities": ["text"]}]):
             pytest.fail("accepted explicit text-only service")
+
+def test_new_endpoint_does_not_inherit_saved_or_memory_key(tmp_path):
+    settings.save_settings(tmp_path, dict(provider="openai-compatible", base_url="https://old.test/v1", secret_name="saved"))
+    keys = {"openai-compatible": "temporary"}
+    value, key = settings.settings_snapshot(arguments(base_url="https://new.test/v1"), tmp_path, temporary_keys=keys)
+    assert value["secret_name"] is None and key == "lalc-no-key"
+    settings.save_settings(tmp_path, {"base_url": value["base_url"]}, temporary_keys=keys)
+    assert not keys and settings.load_settings(tmp_path)["secret_name"] is None

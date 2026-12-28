@@ -865,6 +865,18 @@ class DiagnosticPanel(QWidget):
         open_directory(self.window, path)
 
 
+def compatible_profile(root, side):
+    """沿用旧版当前兼容服务，避免合并不同端点的凭据。"""
+    doc = settings_document(root)
+    for key in (doc[side + "_provider"], doc["user_provider"], doc["developer_provider"]):
+        if key in {"llama.cpp", "splash", "openai-compatible"}:
+            return key
+    for key in ("openai-compatible", "llama.cpp", "splash"):
+        if doc["profiles"][key]["model"] or doc["profiles"][key]["secret_name"]:
+            return key
+    return "openai-compatible"
+
+
 class SettingsPage(QWidget):
     """只显示凭据是否设置；明文输入仅用于覆盖，不回读旧密钥。"""
 
@@ -935,10 +947,13 @@ class SettingsPage(QWidget):
         from qfluentwidgets import EditableComboBox
         self.provider = QComboBox()
         self.provider.addItem(localized("Codex（本机客户端）", "Codex (local client)"), userData="codex")
-        self.provider.addItem("llama.cpp", userData="llama.cpp")
+        if window.coordinator is None:
+            self.provider.addItem("llama.cpp", userData="llama.cpp")
         self.provider.addItem("DeepSeek", userData="deepseek")
-        self.provider.addItem("Splash (Mac)", userData="splash")
-        self.provider.addItem(localized("OpenAI 兼容接口", "OpenAI compatible"), userData="openai-compatible")
+        if window.coordinator is None:
+            self.provider.addItem("Splash (Mac)", userData="splash")
+        compatible = compatible_profile(self.host.service.data_root, side) if window.coordinator else "openai-compatible"
+        self.provider.addItem(localized("OpenAI 兼容接口（含 llama.cpp、Splash）", "OpenAI compatible (incl. llama.cpp, Splash)"), userData=compatible)
         self.form_provider = "llama.cpp"
         layout.addWidget(QLabel(tr('Provider')))
         layout.addWidget(self.provider)
@@ -1193,7 +1208,7 @@ class SettingsPage(QWidget):
             self.model_button.setText(tr('Check model availability') if value["provider"] == "deepseek" else tr('Check model loading status'))
             self.thinking.setChecked(value["thinking"])
             self.effort.setCurrentIndex(self.effort.findData(value["reasoning_effort"]))
-            self.url.setText(value["base_url"])
+            self.url.setText("https://api.deepseek.com" if deepseek else value["base_url"])
             self.model.setText(value["model"] or "")
             self.limit.setValue(value["max_requests"])
             if self.key is not None:
@@ -1368,8 +1383,7 @@ class RepairPage(QWidget):
         self.mode.setCurrentItem('Construct' if window.coordinator else 'Repair')
         if window.coordinator:
             self.service_picker = QComboBox()
-            for name, key in (("Codex", "codex"), ("DeepSeek", "deepseek"), ("OpenAI compatible", "openai-compatible"),
-                              ("llama.cpp", "llama.cpp"), ("Splash", "splash")):
+            for name, key in (("Codex", "codex"), ("DeepSeek", "deepseek"), ("OpenAI compatible", compatible_profile(window.service.data_root, "developer"))):
                 self.service_picker.addItem(name, userData=key)
             selected = settings_document(window.service.data_root)["developer_provider"]
             self.service_picker.setCurrentIndex(self.service_picker.findData(selected))
