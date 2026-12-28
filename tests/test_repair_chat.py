@@ -5,6 +5,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_repair_chat.p
 """
 
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -151,7 +152,7 @@ def test_workspace_opens_actual_candidate_without_creating_missing_draft(gui, mo
     app, window = gui
     page = window.repair_page
     opened = []
-    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(str(Path(url.toLocalFile()))) or True)
     monkeypatch.setattr(window, "_interact", lambda operation: operation())
     page.open_workspace()
     assert opened == [str(window.repair_page.host.candidate)]
@@ -523,7 +524,7 @@ def test_skills_menu_opens_persistent_source_and_preserves_edits(gui, monkeypatc
     _, window = gui
     page = window.repair_page
     opened = []
-    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(url.toLocalFile()) or True)
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(str(Path(url.toLocalFile()))) or True)
     monkeypatch.setattr(window, '_interact', lambda operation: operation())
     root = window.service.data_root / 'skills'
     page.skills_action.trigger()
