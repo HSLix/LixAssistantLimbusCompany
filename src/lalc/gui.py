@@ -337,6 +337,9 @@ class MainWindow(FluentWindow):
                     self.remote_mcp_nav = item
             self.init_mcp_indicator()
         self.addSubInterface(self.repair_page, FluentIcon.CHAT, tr("Agent Workbench"))
+        from .case_gui import CasePage
+        self.case_page = CasePage(self)
+        self.addSubInterface(self.case_page, FluentIcon.FOLDER, label("测试用例库", "Test library"))
         if coordinator is None:
             self.addSubInterface(self.runtime_view, FluentIcon.PLAY, label("AI 自动修复", "AI auto-repair"))
             self.addSubInterface(self.settings_view, FluentIcon.SETTING, label("开发与对话设置", "Development settings"))

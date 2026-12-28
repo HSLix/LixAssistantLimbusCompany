@@ -215,7 +215,9 @@ def test_shared_windows_and_independent_idle_close(windows):
     assert owner.open_window(True) is developer
     assert user.pages.widget(0).objectName() == 'dashboard'
     pages = {developer.pages.widget(i).objectName() for i in range(developer.pages.count())}
-    assert pages == {"developer-workbench"}
+    assert pages == {"developer-workbench", "developer-tests"}
+    developer.case_page.refresh()
+    assert developer.case_page.target.count() >= 1
     assert [user.debug_stack.widget(i).objectName() for i in range(3)] == [
         "developer-capture", "developer-recognition", "developer-remote-mcp"]
     assert developer.close()
@@ -1115,3 +1117,21 @@ def test_release_notices_and_combined_install(windows, monkeypatch, tmp_path):
     assert user.resource_update_badge.isHidden() and user.update_workspace == workspace
     user.update_button.click()
     assert seen[-1] == "reload" and seen.count("reload") == 1
+
+def test_case_view_shows_historical_scenes_and_actions(windows, monkeypatch):
+    from lalc import case_library
+    from lalc.repair_tools import RepairTools
+    from lalc.workbench_probe import Frame, Probe
+    _, _, _, developer = windows
+    page = developer.case_page
+    tools = RepairTools(developer.service.data_root, None, host=developer.host)
+    monkeypatch.setattr(case_library, "observe_game_version", lambda _: {"game_version": "1.2"})
+    frame = Probe(tools).remember(Frame(tools, bytes(20*16*4), (20, 16)))
+    page.lib.save(tools, "one", {"logical_name": "steps.total", "inputs": {"values": [1]},
+        "start": "init", "scenes": {"init": {"frame_id": frame.id, "goal": True}}})
+    page.lib.run(tools, "one", developer.host.manager.default_manifest_id())
+    page.refresh()
+    assert page.history.count() == 2 and page.steps.count() >= 3
+    assert not page.preview.pixmap().isNull()
+    page.steps.setCurrentIndex(1)
+    assert "component_started" in page.detail.toPlainText() and "1.2" in page.detail.toPlainText()
