@@ -112,7 +112,8 @@ class RunContext:
         if (not all(type(v) in (int, float) and math.isfinite(v) for v in (timeout, interval, settle))
                 or timeout < 0 or not 0 < interval <= 60 or not 0 <= settle <= 60):
             raise ValueError("Expected timeout >= 0, 0 < interval <= 60 and 0 <= settle <= 60")
-        deadline = time.monotonic() + timeout
+        now = getattr(self._executor, "virtual_time", time.monotonic)
+        deadline = now() + timeout
         while True:
             self.capture()
             result = self.match(condition) if isinstance(condition, str) else condition()
@@ -120,11 +121,11 @@ class RunContext:
                 if settle:
                     self.action("observe.wait", seconds=settle)
                 return True
-            remaining = deadline - time.monotonic()
+            remaining = deadline - now()
             if remaining <= 0:
                 return False
             self.action("observe.wait", seconds=min(remaining, interval))
-            if time.monotonic() >= deadline:
+            if now() >= deadline:
                 return False
 
     def _page_json_resources(self):

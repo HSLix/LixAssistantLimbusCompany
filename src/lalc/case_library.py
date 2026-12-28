@@ -104,7 +104,9 @@ class Library:
             else:
                 value = replay.execute(manifest)
                 status = "passed"
-                if not replay.scene.get("goal"):
+                if replay.unexpected:
+                    status = "unexpected_action"
+                elif not replay.scene.get("goal"):
                     status = "goal_not_reached"
                 elif "expected_return" in case and case["expected_return"] != value:
                     status = "wrong_return"
@@ -136,7 +138,7 @@ class Replay:
         self.events, self.components = [], {case["logical_name"]}
         self.clock = self.entered = self.observation = 0
         self.unexpected = False
-        self.frame = None
+        self.frame = self.captured_scene = None
 
     @property
     def scene(self):
@@ -156,7 +158,13 @@ class Replay:
         height, width = image.shape[:2]
         self.frame = Frame(self.tools, cv2.cvtColor(image, cv2.COLOR_BGR2BGRA).tobytes(), (width, height))
         self.observation += 1
+        self.captured_scene = self.current
         return dict(width=width, height=height, observation=self.observation, captured_at=str(self.clock))
+
+    def evidence(self):
+        if self.captured_scene is None:
+            raise ValueError("尚未截图。")
+        return {"observation": self.observation, "scene": self.captured_scene}
 
     def control(self, op, args):
         def inside(rect, prefix=""):
@@ -182,6 +190,9 @@ class Replay:
         executor = OfflineExecutor(manifest, gate, self.emit, manifest_manager=self.tools.host.manager, capture_screen=self.capture, control_input=self.control,
             match_asset=lambda *a, **kw: self.frame.match(*a, **kw),
             color_ratio=lambda *a: self.frame.color(*a), ocr=lambda **kw: self.frame.ocr(**kw),
-            run_state=RunState(**self.case.get("run_state", {})), recovery_limit=0)
+            run_state=RunState(**self.case.get("run_state", {})), recovery_limit=0,
+            game_language=self.tools.host.service.game_language, save_screenshot=self.evidence,
+            observation_evidence=lambda: self.evidence() if self.frame else {"image_unavailable": True})
+        executor.virtual_time = lambda: self.clock
         name = self.case["logical_name"]
         return executor._invoke_entry(name, manifest.components[name], self.case.get("inputs", {}), None)

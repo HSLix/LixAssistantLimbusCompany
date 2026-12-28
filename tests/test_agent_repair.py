@@ -197,3 +197,28 @@ def test_rpc_wait_timeout_identifies_stage_and_preserves_cause(stage):
 def test_final_json_message_allows_markdown_inside_the_string():
     value = {"revise_success": False, "message": "说明：\n```python\nprint(1)\n```"}
     assert final_answer({"content": [{"type": "text", "text": json.dumps(value)}]}) == value
+
+def test_replay_wait_uses_virtual_clock_and_keeps_captured_evidence(tmp_path, monkeypatch):
+    from lalc import case_library
+    from lalc.workbench_probe import Frame, Probe
+    host, _ = host_for(tmp_path)
+    tools = host.conversation.tools
+    lib = case_library.Library(host.service.data_root)
+    version = {"game_version": "1.0"}
+    monkeypatch.setattr(case_library, "observe_game_version", lambda _: version)
+    image = Probe(tools).remember(Frame(tools, bytes(8*6*4), (8, 6)))
+    case = dict(logical_name="steps.total", inputs={"values": [1]}, expected_return=1, start="a",
+                scenes={"a": {"frame_id": image.id, "transitions": [{"after": 2, "to": "b"}]},
+                        "b": {"frame_id": image.id, "goal": True}})
+    lib.save(tools, "wait", case)
+    version["game_version"] = "1.2"
+    saved = lib.save(tools, "wait", case)
+    assert saved["created_game_version"] == "1.0" and saved["updated_game_version"] == "1.2"
+    path = host.candidate/"steps.total.py"
+    path.write_text(path.read_text(encoding="utf8").replace("    return sum",
+        '    ctx.wait_for_appear(lambda: False, timeout=3, interval=1)\n'
+        '    ctx.log("done", screenshot=True)\n    return sum'), encoding="utf8")
+    result = lib.run(tools, "wait")
+    assert result["status"] == "passed", result.get("error")
+    assert result["virtual_seconds"] == 3 and result["final_scene"] == "b"
+    assert [e["scene"] for e in result["events"] if e["event"] == "component_log"] == ["b"]
