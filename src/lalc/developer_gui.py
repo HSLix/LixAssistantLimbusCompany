@@ -917,6 +917,13 @@ class SettingsPage(QWidget):
             control.valueChanged.connect(lambda value: self.change_option("recovery_limit", value))
         if side in {"user", "developer"}:
             layout.addWidget(QLabel(tr('Context compaction')))
+            self.context_labels = {}
+            self.auto_context_hint = QLabel(
+                "按服务端报告的上下文窗口自动调整，未报告时按 64K 估算。用到 80% 时压缩，目标比例只用于扣除系统提示和工具后的历史空间。"
+                if current_language() == "zh_CN" else
+                "Compaction starts at 80% of the reported window (64K fallback). The target percentage applies to history space after system and tool costs.")
+            self.auto_context_hint.setWordWrap(True)
+            layout.addWidget(self.auto_context_hint)
             mode = QComboBox()
             mode.addItem(tr('Ratio of used context'), userData="ratio")
             mode.addItem(tr('Fixed total tokens'), userData="fixed")
@@ -928,10 +935,11 @@ class SettingsPage(QWidget):
                 ("context_compaction_tokens", tr('Target total tokens'), 1, 2147483647),
                 ("context_summary_min_tokens", tr('Minimum summary space (tokens)'), 1, 2147483647),
                 ("context_deepseek_limit", tr('DeepSeek compaction threshold (tokens)'), 1, 2147483647),
-                ("context_llama_limit", ("兼容接口压缩触发值（token）" if current_language() == "zh_CN" else "Compatible API compaction threshold (tokens)"), 1, 2147483647),
+                ("context_llama_limit", ("llama.cpp 压缩触发值（token）" if current_language() == "zh_CN" else "llama.cpp compaction threshold (tokens)"), 1, 2147483647),
                 ("context_image_limit", tr('Recent images per message'), 1, 2147483647),
             ):
-                layout.addWidget(QLabel(label))
+                self.context_labels[name] = QLabel(label)
+                layout.addWidget(self.context_labels[name])
                 control = QSpinBox()
                 control.setRange(minimum, maximum)
                 self.global_controls[name] = control
@@ -1222,7 +1230,15 @@ class SettingsPage(QWidget):
     def update_context_mode(self, *_):
         """保留另一模式的值，只启用当前模式适用的输入框。"""
         if "context_compaction_mode" in self.global_controls:
-            ratio = self.global_controls["context_compaction_mode"].currentData() == "ratio"
+            automatic = self.form_provider in {"splash", "openai-compatible"}
+            self.auto_context_hint.setVisible(automatic)
+            mode = self.global_controls["context_compaction_mode"]
+            mode.setVisible(not automatic)
+            for name in ("context_compaction_tokens", "context_summary_min_tokens",
+                         "context_deepseek_limit", "context_llama_limit"):
+                self.context_labels[name].setVisible(not automatic)
+                self.global_controls[name].setVisible(not automatic)
+            ratio = automatic or mode.currentData() == "ratio"
             self.global_controls["context_compaction_ratio"].setEnabled(ratio)
             self.global_controls["context_compaction_tokens"].setEnabled(not ratio)
 

@@ -25,6 +25,9 @@ export function contextTokens(message): number {
     (Array.isArray(message.content) ? message.content.filter(part => part.type === "image").length * 1024 : 0);
 }
 
+const automaticWindow = (provider = process.env.LALC_PI_PROVIDER) =>
+  provider === "splash" || provider === "openai-compatible";
+
 export function compactionTarget(used, policy) {
   return policy.context_compaction_mode === "fixed" ? policy.context_compaction_tokens
     : Math.floor(used * policy.context_compaction_ratio / 100);
@@ -32,6 +35,7 @@ export function compactionTarget(used, policy) {
 
 /** 用户触发值不能越过模型为输出保留余量后的安全窗口。 */
 export function contextLimit(model, policy, provider = process.env.LALC_PI_PROVIDER) {
+  if (automaticWindow(provider)) return Math.max(1, Math.floor(model.contextWindow * 0.8));
   const product = provider === "deepseek" ? policy.context_deepseek_limit ?? 400000 : policy.context_llama_limit ?? 50000;
   return Math.min(product, Math.max(1, (model?.contextWindow ?? product + 8192) - 8192));
 }
@@ -72,6 +76,7 @@ export async function installContext(pi, emit, accounting) {
   const policy = bootstrap.policy;
   accounting.compactionRequests = bootstrap.compaction_requests ?? 0;
   const sessionPath = process.env.LALC_PI_SESSION_FILE!;
+  const automatic = automaticWindow();
   const productLimit = process.env.LALC_PI_PROVIDER === "deepseek" ? policy.context_deepseek_limit ?? 400000 : policy.context_llama_limit ?? 50000;
   accounting.contextLimit = model => contextLimit(model, policy);
   let blocked = "";
@@ -101,7 +106,8 @@ export async function installContext(pi, emit, accounting) {
   const count = entries => entries.reduce((sum, entry) => sum + entry.messages.filter(m => m.role !== "system")
     .reduce((n, m) => n + contextTokens(m), 0), 0);
   const usage = (tokens, ctx) => emit("lalc_context_usage", { tokens, limit: threshold(ctx),
-    product_limit: productLimit, estimated: true, provider: process.env.LALC_PI_PROVIDER });
+    product_limit: automatic ? threshold(ctx) : productLimit, context_window: ctx.model.contextWindow,
+    window_source: process.env.LALC_PI_WINDOW_SOURCE, estimated: true, provider: process.env.LALC_PI_PROVIDER });
   const fail = error => {
     pendingCompletion = undefined;
     blocked = String(error?.message ?? error);
@@ -117,12 +123,13 @@ export async function installContext(pi, emit, accounting) {
   async function summarize(messages, previous, ctx, budget, signal) {
     const source = Array.from(JSON.stringify(messages));
     // 文本分片不含图片；每片都给模型输出和摘要提示留出余量。
-    const chunkSize = Math.max(1000, Math.floor((ctx.model.contextWindow - 8192) * 0.75));
+    const inputLimit = automatic ? threshold(ctx) : ctx.model.contextWindow - 8192;
+    const chunkSize = Math.max(1000, Math.floor(inputLimit * 0.75));
     let summary = previous;
     const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
     for (let start = 0; start < source.length; start += chunkSize) {
       const chunk = source.slice(start, start + chunkSize).join("");
-      if (contextTokens({ role: "user", content: summary + chunk }) > ctx.model.contextWindow - 8192) {
+      if (contextTokens({ role: "user", content: summary + chunk }) > inputLimit) {
         throw new Error("总结输入超过模型安全窗口，未提交压缩状态。");
       }
       accounting.summarizing = true;
@@ -158,13 +165,17 @@ export async function installContext(pi, emit, accounting) {
     const before = Math.max(fixed + count(entries) + 512, measured);
     usage(before, ctx);
     if (before < threshold(ctx)) return [];
-    const target = compactionTarget(before, policy);
+    // 兼容服务按设备窗口分配历史空间，超长单次工具结果不能抬高压缩目标。
+    const overhead = fixed + (automatic ? 512 : 0);
+    const target = automatic
+      ? overhead + Math.floor(Math.max(0, threshold(ctx) - overhead) * policy.context_compaction_ratio / 100)
+      : compactionTarget(before, policy);
     compactionStarted = Date.now();
-    emit("lalc_compaction", { phase: "started", before, target, policy });
-    if (fixed >= threshold(ctx)) throw new Error("系统提示与工具声明已达到上下文触发线，无法压缩必要内容。");
-    const available = Math.max(0, target - fixed);
+    emit("lalc_compaction", { phase: "started", before, target, fixed, automatic, policy });
+    if (overhead >= threshold(ctx)) throw new Error("系统提示与工具声明已达到上下文触发线，无法压缩必要内容。");
+    const available = Math.max(0, target - overhead);
     const summaryBudget = Math.floor(available * 0.4);
-    const minimum = policy.context_summary_min_tokens ?? 2000;
+    const minimum = automatic ? 1 : policy.context_summary_min_tokens ?? 2000;
     if (summaryBudget < minimum) {
       throw new Error(`剩余摘要空间不足：${summaryBudget} token，至少需要 ${minimum} token；已停止本轮并保留历史。`);
     }

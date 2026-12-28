@@ -302,6 +302,33 @@ def test_saved_threshold_applies_to_preparation_and_payload(conversation, provid
     assert gauges and all(e['limit'] == (120000 if provider == 'deepseek' else 65536 - 8192) for e in gauges)
 
 
+@pytest.mark.parametrize("provider", ["splash", "openai-compatible"])
+def test_compatible_window_tracks_device_and_ignores_fixed_settings(conversation, provider):
+    chat, options, state = conversation
+    options.provider = provider
+    save_options(chat.host.service.data_root, context_llama_limit=1, context_compaction_mode="fixed",
+                 context_compaction_tokens=1, context_summary_min_tokens=2147483647)
+    start = 0
+    for metadata, source, window in [
+        ({"context_length": 32768, "max_context_length": 65536}, "context_length", 32768),
+        ({"max_context_length": "65536"}, "max_context_length", 65536),
+        ({}, "fallback", 65536),
+    ]:
+        state["models"] = [{"id": options.model, **metadata}]
+        result = asyncio.run(chat.run("检查历史" + " material" * 14000, options))
+        assert result["status"] == "completed", result
+        events = records(chat)[start:]
+        start += len(events)
+        gauges = [e for e in events if e["type"] == "lalc_context_usage"]
+        assert gauges and all(e["limit"] == int(window * .8) for e in gauges)
+        assert any(e.get("window_source") == source for e in gauges)
+        if window == 32768:
+            event = next(e for e in events if e["type"] == "lalc_compaction" and e["phase"] == "started")
+            overhead = event["fixed"] + 512
+            assert event["target"] == overhead + int((int(window * .8) - overhead) * .3)
+            assert result["compaction_requests"] > 0
+
+
 def test_tool_loop_summary_failure_keeps_evidence_and_does_not_replay(conversation):
     chat, options, state = conversation
     chat.tools.asset_tree = lambda **_: chat.tools.text({'large': 'tool-result ' * 30000})

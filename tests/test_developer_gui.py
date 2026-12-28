@@ -981,6 +981,20 @@ def test_agent_access_checkbox_saves_and_reloads(gui, option):
     assert settings_document(window.service.data_root)[option] is True
 
 
+def test_compatible_context_only_shows_ratio(gui):
+    _, window = gui
+    page = window.settings_page
+    controls = page.global_controls
+    controls["context_compaction_mode"].setCurrentIndex(1)
+    for provider in ("splash", "openai-compatible", "llama.cpp"):
+        page.provider.setCurrentIndex(page.provider.findData(provider))
+        automatic = provider != "llama.cpp"
+        assert controls["context_compaction_ratio"].isEnabled() == automatic
+        for name in ("context_compaction_mode", "context_compaction_tokens", "context_summary_min_tokens",
+                     "context_llama_limit", "context_deepseek_limit"):
+            assert controls[name].isHidden() == automatic
+
+
 def test_context_limits_save_and_reload(gui):
     from lalc.agent_settings import settings_document
     app, window = gui

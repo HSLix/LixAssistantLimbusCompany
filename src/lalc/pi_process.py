@@ -110,7 +110,7 @@ class PiProcess:
         for flag in ("--system-prompt",):
             signature_command[signature_command.index(flag) + 1] = "<round>"
         signature = (tuple(signature_command), *(env.get(key) for key in
-                     ("LALC_PI_BASE_URL", "LALC_PI_API_KEY", "LALC_PI_PROVIDER", "LALC_PI_CONTEXT_WINDOW")))
+                     ("LALC_PI_BASE_URL", "LALC_PI_API_KEY", "LALC_PI_PROVIDER", "LALC_PI_CONTEXT_WINDOW", "LALC_PI_WINDOW_SOURCE")))
         reuse = self.process is not None and self.process.poll() is None and self.signature == signature
         if not reuse:
             self.close()
