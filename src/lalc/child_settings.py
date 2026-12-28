@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QSettings, Qt, QUrl, QObject, Signal, QThreadPool, Slot
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox, QLabel, QLineEdit, QPushButton, QVBoxLayout)
 from .child_login import startup_apps, vault, current_account
 
@@ -19,6 +19,11 @@ class TaskScan(QObject):
             self.done.emit({}, f"计划任务读取失败，请刷新重试。{exc}")
         else:
             self.done.emit(entries, "")
+
+
+def auto_mute_enabled():
+    """旧配置未指定时，默认静音子会话。"""
+    return QSettings("LALC", "ChildDesktop").value("autoMute", True, type=bool)
 
 
 def selection():
@@ -141,6 +146,10 @@ class LoginSettings(QDialog):
         password.addWidget(self.forget)
         form.addRow("密码", password)
         layout.addLayout(form)
+        self.auto_mute = QCheckBox("自动静音")
+        self.auto_mute.setChecked(auto_mute_enabled())
+        self.auto_mute.setToolTip("下次连接时静音子会话，不影响主桌面声音。")
+        layout.addWidget(self.auto_mute)
         layout.addSpacing(6)
         label("登录时跳过启动", True)
         label("勾选后，新建子会话时临时停用 45 秒。计划任务和所有用户项可能影响同期其他登录，不关闭已运行的程序。")
@@ -281,9 +290,10 @@ class LoginSettings(QDialog):
             else:
                 prefs.setValue("account", user)
             prefs.setValue("skip", sorted(self.selected))
+            prefs.setValue("autoMute", self.auto_mute.isChecked())
             prefs.sync()
             if prefs.status() != QSettings.Status.NoError:
-                raise OSError("启动项偏好保存失败。")
+                raise OSError("子会话设置保存失败。")
             self.accept()
         except (ValueError, OSError) as exc:
             self.error.setText(str(exc))

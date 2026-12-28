@@ -524,6 +524,9 @@ class ChildDesktop(QWidget):
         advanced.EnableAutoReconnect = False
         # 嵌入式桌面不会全屏，Win+R 等组合键也应交给有焦点的子桌面。
         rdp.SecuredSettings3.KeyboardHookMode = 1
+        from .child_settings import auto_mute_enabled
+        # RDP 音频模式：2 禁止两端播放，0 在本机播放。
+        rdp.SecuredSettings3.AudioRedirectionMode = 2 if auto_mute_enabled() else 0
         ext = rdp.QueryInterface(api.IMsRdpExtendedSettings)
         ext.Property["ConnectToChildSession"] = True
         self.rdp = rdp

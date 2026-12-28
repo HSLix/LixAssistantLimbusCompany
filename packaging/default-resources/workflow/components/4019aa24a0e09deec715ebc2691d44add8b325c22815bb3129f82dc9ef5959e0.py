@@ -10,7 +10,7 @@ control.restart_game 重启游戏重建连接；重启后以标题界面特征�
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr, ocr_items_in_region
 
 POPUP_NAME = "网络连接不稳定"
 # 弹窗文案（Run 803 现场 1280x720 实测：标题「网络连接不稳定。」文字中心 (631,333)、
@@ -52,12 +52,6 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _ocr_items(ctx: RunContext) -> list[dict]:
-    """识别当前已捕获帧，返回整屏 OCR 条目；不重新截图。"""
-    result = ctx.action("observe.ocr") or {}
-    return list(result.get("items") or [])
-
-
 def _screen_text(items: list[dict]) -> str:
     """把整屏 OCR 条目合并成一个规范化文本，供弹窗文案匹配。"""
     return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
@@ -82,28 +76,11 @@ def _optimize_network(ctx: RunContext) -> None:
     )
 
 
-def _region(meta: dict, box: tuple[int, int, int, int]) -> dict[str, int]:
-    """把 1280x720 基准框换算成当前客户区像素矩形。"""
-    width, height = int(meta["width"]), int(meta["height"])
-    x, y, w, h = box
-    return {
-        "x": x * width // 1280,
-        "y": y * height // 720,
-        "width": max(1, w * width // 1280),
-        "height": max(1, h * height // 720),
-    }
-
-
-def _title_visible(ctx: RunContext, meta: dict) -> bool:
-    """
-    当前帧是否已回到标题界面：英文模板 restart/clear_all_caches 优先，
-    不命中时对左下角按钮区域 OCR，「清除所有缓存」文案命中即算标题界面。
-    只读当前帧，不重新截图。
-    """
+def _title_visible(ctx: RunContext, result: dict) -> bool:
+    """优先匹配标题模板，未命中时检查同帧左下角的按钮文字。"""
     if ctx.action("observe.match_asset", asset=TITLE_ASSET):
         return True
-    result = ctx.action("observe.ocr", region=_region(meta, TITLE_TEXT_BOX)) or {}
-    text = _screen_text(list(result.get("items") or []))
+    text = _screen_text(ocr_items_in_region(result, TITLE_TEXT_BOX))
     return any(_norm(keyword) in text for keyword in TITLE_TEXT_KEYWORDS)
 
 
@@ -116,11 +93,11 @@ def _wait_ready(ctx: RunContext) -> bool:
     while waited < STARTUP_WAIT_SECONDS:
         ctx.action("observe.wait", seconds=POLL_SECONDS)
         waited += POLL_SECONDS
-        meta = ctx.action("observe.capture_screen")
-        if _popup_visible(_ocr_items(ctx)):
+        result = recovery_ocr(ctx)
+        if _popup_visible(result["items"]):
             ctx.log(f"重启后约{waited}秒又出现{POPUP_NAME}弹窗")
             return False
-        if _title_visible(ctx, meta):
+        if _title_visible(ctx, result):
             ctx.log(f"重启后约{waited}秒已回到标题界面且{POPUP_NAME}弹窗消失")
             return True
     ctx.log(
@@ -131,10 +108,9 @@ def _wait_ready(ctx: RunContext) -> bool:
     return False
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文案，不在检测阶段点击。"""
-    ctx.action("observe.capture_screen")
-    found = _popup_visible(_ocr_items(ctx))
+    found = _popup_visible(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found
 
@@ -148,8 +124,7 @@ def recover(ctx: RunContext) -> None:
     _optimize_network(ctx)
     for attempt in range(1, MAX_RETRIES + 1):
         if attempt == 1:
-            ctx.action("observe.capture_screen")
-            if not _popup_visible(_ocr_items(ctx)):
+            if not _popup_visible(recovery_ocr(ctx)["items"]):
                 ctx.log(f"{POPUP_NAME}弹窗已消失，本次不重启（网络优化已前置执行）")
                 return
         ctx.log(f"第{attempt}/{MAX_RETRIES}次处理{POPUP_NAME}弹窗，重启游戏重新建立网络连接")

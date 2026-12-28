@@ -9,7 +9,7 @@ control.restart_game，重启后在预算内等待标题界面（Clear all cache
 命中即交还主流程，标题界面推进仍由 recovery.title_to_main 负责。次数或预算耗尽只记录后交还。
 中文界面文案本轮没有现场证据，暂只按英文文案识别（待补中文关键字）。
 """
-from lalc import RunContext, normalize_match_text
+from lalc import RunContext, recovery_ocr, normalize_match_text
 
 POPUP_NAME = "This request has already been processed"
 # 弹窗文案：This request has already been processed. / Please restart the game to synchronize.
@@ -36,16 +36,8 @@ def _norm(text: str) -> str:
     return normalize_match_text(text)
 
 
-def _frame_text(ctx: RunContext, *, save: bool = True) -> str:
-    """
-    刷新截图并对整个客户区做一次 OCR，返回规范化文本。
-
-    save=False 时只更新内存帧、不落盘，供有界等待期间轮询以减少证据占用；
-    同一帧的文字只识别一次，弹窗与标题界面都用这份结果判定。
-    """
-    ctx.action("observe.capture_screen", save=save)
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
+def _frame_text(items: list[dict]) -> str:
+    """合并整屏 OCR 条目并按弹窗判据规范化。"""
     return _norm(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
 
 
@@ -74,7 +66,7 @@ def _wait_title_ready(ctx: RunContext) -> bool:
     while waited < STARTUP_WAIT_SECONDS:
         ctx.action("observe.wait", seconds=POLL_SECONDS)
         waited += POLL_SECONDS
-        text = _frame_text(ctx, save=False)
+        text = _frame_text(recovery_ocr(ctx, save=False)["items"])
         if _popup_visible(text):
             ctx.log(f"重启后约{waited}秒又出现同一弹窗提示，客户端仍未同步")
             return False
@@ -89,9 +81,9 @@ def _wait_title_ready(ctx: RunContext) -> bool:
     return False
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文案，不在检测阶段点击或重启。"""
-    text = _frame_text(ctx)
+    text = _frame_text(recovery_ocr(ctx, global_ocr)["items"])
     found = _popup_visible(text)
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found
@@ -103,7 +95,7 @@ def recover(ctx: RunContext) -> None:
     命中即交还主流程（标题界面推进由 recovery.title_to_main 负责），
     次数或预算耗尽只记录当前情况后交还，不在旧帧上循环点击。
     """
-    if not _popup_visible(_frame_text(ctx)):
+    if not _popup_visible(_frame_text(recovery_ocr(ctx)["items"])):
         ctx.log(f"{POPUP_NAME} 弹窗已消失，无需重启")
         return
 

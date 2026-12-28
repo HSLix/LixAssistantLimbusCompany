@@ -441,6 +441,27 @@ class WorkflowExecutor:
             raise EnvironmentFailure("game_restart_failed", str(error), cause=error) from error
         self.emit("step_reinvocation_started", {"logical_name": step_name, "reason": "game_restart"})
 
+    def recover_sequence_start(self, logical_name: str, component: LoadedComponent) -> None:
+        """整条序列只预检一轮普通恢复规则，人工中断后重新观察现场。"""
+        if self.run_state.recovery_count >= self.recovery_limit:
+            return
+        while True:
+            self.gate.checkpoint()
+            try:
+                recovered, problem = self._recover_rules()
+                break
+            except UserInterruption as error:
+                if error.reason == "cancel":
+                    raise
+                if error.reason != "focus":
+                    self._wait_input_resume(logical_name, component, error, recovering=True)
+        if problem is not None:
+            code = getattr(problem, "code", "sequence_recovery_failed")
+            raise EnvironmentFailure(code, str(problem), cause=problem) from problem
+        if recovered:
+            self.run_state._recovery_count += 1
+        self.emit("sequence_recovery_checked", {"logical_name": logical_name, "recovered": recovered})
+
     def has_game_window_recovery(self) -> bool:
         """当前 Working Manifest 是否登记了游戏窗口恢复。"""
         return any(rule.game_window_recovery for rule in self.manifest.recovery_rules.values())

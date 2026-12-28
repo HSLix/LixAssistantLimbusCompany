@@ -92,7 +92,10 @@ def test_startup_recovery(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows RDP")
-def test_rdp_control_without_connecting(monkeypatch):
+@pytest.mark.parametrize("mute, mode", [(True, 2), (False, 0)])
+def test_rdp_control_without_connecting(monkeypatch, mute, mode):
+    from lalc import child_settings
+    monkeypatch.setattr(child_settings, "auto_mute_enabled", lambda: mute)
     from PySide6.QtWidgets import QApplication
     from lalc.child_desktop import ChildDesktop
     app = QApplication.instance() or QApplication([])
@@ -103,6 +106,7 @@ def test_rdp_control_without_connecting(monkeypatch):
     try:
         window.create_control()
         assert window.rdp.Connected == 0
+        assert window.rdp.SecuredSettings3.AudioRedirectionMode == mode
         assert window.rdp.SecuredSettings3.KeyboardHookMode == 1
         monkeypatch.setattr(login, "vault", lambda cmd: ("test", "synthetic"))
         login.apply_login(window.rdp)
@@ -151,6 +155,9 @@ def test_default_account_and_refresh(monkeypatch):
     dialog = ui.LoginSettings()
     ui.QThreadPool.globalInstance().waitForDone(3000)
     app.processEvents()
+    assert dialog.auto_mute.isChecked()
+    dialog.auto_mute.click()
+    assert ui.auto_mute_enabled()
     assert "登录计划任务" in dialog.apps[task.uid].text()
     dialog.apps[task.uid].setCheckState(ui.Qt.CheckState.Checked)
     assert dialog.user.text() == "PC\\test"
@@ -174,8 +181,11 @@ def test_default_account_and_refresh(monkeypatch):
     assert "account" not in data
     monkeypatch.setattr(ui, "vault", lambda action: "saved_user")
     dialog = ui.LoginSettings()
+    assert not dialog.auto_mute.isChecked()
+    dialog.auto_mute.click()
     assert dialog.user.text() == "saved_user"
     dialog.reject()
+    assert not ui.auto_mute_enabled()
     app.processEvents()
 
 
@@ -212,7 +222,7 @@ def test_setup_guide_and_forget(monkeypatch):
     assert dialog.forget.isVisible() and dialog.forget.text() == "忘记登录凭证"
     data = {}
     monkeypatch.setattr(ui.QSettings, "setValue", lambda self, key, value: data.update({key: value}))
-    monkeypatch.setattr(ui.QSettings, "value", lambda self, key, default: data.get(key, default))
+    monkeypatch.setattr(ui.QSettings, "value", lambda self, key, default, **kwargs: data.get(key, default))
     dialog.user.setText("unsaved")
     dialog.forget.click()
     assert dialog.secret.isEnabled() and dialog.user.text() == "unsaved"

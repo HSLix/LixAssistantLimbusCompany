@@ -5,7 +5,7 @@
 step.check_game_ready 的弹窗判定统一改成同一组正文文案关键字。
 处理顺序与重启类规则一致：先尝试一次网络优化（control.optimize_limbus_network），再点 Confirm。
 """
-from lalc import RunContext, normalize_match_text
+from lalc import RunContext, recovery_ocr, normalize_match_text
 
 POPUP_NAME = "Download data notice"
 # 弹窗正文文案标识（已按 normalize_match_text 规则规范化：小写、去空格与标点，保留汉字），
@@ -33,18 +33,9 @@ POLL_SECONDS = 2
 START_POLLS = 10
 
 
-def _popup_text(ctx: RunContext) -> str:
-    """对当前帧整屏 OCR 一次，返回全部条目合并后的规范化文本；不刷新截图。"""
-    result = ctx.action("observe.ocr") or {}
-    items = result.get("items") or []
-    return normalize_match_text(
-        " ".join(str(item.get("text", "")) for item in items if item.get("text"))
-    )
-
-
-def _hits(ctx: RunContext) -> list[str]:
-    """对当前帧判定下载询问弹窗，返回命中的正文关键字；不刷新截图。"""
-    text = _popup_text(ctx)
+def _hits(items: list[dict]) -> list[str]:
+    """从整屏 OCR 条目中找出下载询问弹窗的正文关键字。"""
+    text = normalize_match_text(" ".join(str(item.get("text", "")) for item in items if item.get("text")))
     return [keyword for keyword in POPUP_TEXT_KEYWORDS if keyword in text]
 
 
@@ -63,8 +54,7 @@ def _optimize_network(ctx: RunContext) -> None:
 
 def _download_started(ctx: RunContext) -> bool:
     """OCR 找下载中特征：Download／下载字样或独立百分比，用于确认点击 Confirm 后真的开始下载。"""
-    ctx.action("observe.capture_screen")
-    ocr = ctx.action("observe.ocr") or {}
+    ocr = recovery_ocr(ctx)
     for item in ocr.get("items", []):
         text = str(item.get("text", "")).strip()
         if not text:
@@ -76,10 +66,9 @@ def _download_started(ctx: RunContext) -> bool:
     return False
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗正文文案，不在检测阶段点击。"""
-    ctx.action("observe.capture_screen")
-    hits = _hits(ctx)
+    hits = _hits(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME} 弹窗：命中正文文案 {hits}，判定 {bool(hits)}")
     return bool(hits)
 
@@ -88,8 +77,7 @@ def recover(ctx: RunContext) -> None:
     """先做一次网络优化，再点 Confirm 让游戏开始下载；确认下载中状态出现后交给下载中的恢复规则。"""
     _optimize_network(ctx)
     for attempt in range(1, MAX_RETRIES + 1):
-        ctx.action("observe.capture_screen")
-        hits = _hits(ctx)
+        hits = _hits(recovery_ocr(ctx)["items"])
 
         if not hits:
             ctx.log(f"{POPUP_NAME} 弹窗已消失，开始确认下载中状态")

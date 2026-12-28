@@ -6,7 +6,7 @@
 """
 import re
 
-from lalc import RunContext
+from lalc import RunContext, recovery_ocr, ocr_items_in_region
 
 POPUP_NAME = "Server Error"
 # 弹窗文案随游戏语言变化，先规范化再包含匹配：
@@ -18,7 +18,7 @@ RETRY_LABELS = ("retry", "重试")
 # 重试按钮在 1280x720 客户区中的回退坐标（中文弹窗实测中心 (737,467)）
 RETRY_FALLBACK = (740, 465)
 # 右上角的 Connecting 提示：仍在重连时不能认为恢复完成
-CONNECTING_REGION = {"x": 1000, "y": 0, "width": 250, "height": 120}
+CONNECTING_BOX = (1000, 0, 250, 120)
 CONNECTING_KEYWORDS = ("connecting", "正在连接", "连接中")
 # 重试按钮有五秒冷却，点击前至少等够冷却
 RETRY_COOLDOWN_SECONDS = 5
@@ -38,13 +38,6 @@ def _norm(text: str) -> str:
     整段文案会被清空，导致中文弹窗永远识别不到。
     """
     return normalize_match_text(text)
-
-
-def _ocr_items(ctx: RunContext) -> list[dict]:
-    """刷新截图并返回整屏 OCR 条目。"""
-    ctx.action("observe.capture_screen")
-    result = ctx.action("observe.ocr") or {}
-    return list(result.get("items") or [])
 
 
 def _items_text(items: list[dict]) -> str:
@@ -79,10 +72,9 @@ def _retry_center(items: list[dict]) -> tuple[int, int] | None:
     return None
 
 
-def _connecting(ctx: RunContext) -> bool:
-    """OCR 检查右上角是否仍在显示 Connecting／正在连接（中英文都识别）。"""
-    ocr = ctx.action("observe.ocr", region=CONNECTING_REGION) or {}
-    text = _norm(" ".join(str(item.get("text", "")) for item in ocr.get("items", [])))
+def _connecting(result: dict) -> bool:
+    """从同一帧右上角的文字判断是否仍在重连。"""
+    text = _items_text(ocr_items_in_region(result, CONNECTING_BOX))
     return any(_norm(keyword) in text for keyword in CONNECTING_KEYWORDS)
 
 
@@ -98,9 +90,9 @@ def _optimize_network(ctx: RunContext) -> None:
     )
 
 
-def detect(ctx: RunContext) -> bool:
+def detect(ctx: RunContext, *, global_ocr: dict | None = None) -> bool:
     """只观察弹窗文字，不在检测阶段点击。"""
-    found = _popup_visible(_ocr_items(ctx))
+    found = _popup_visible(recovery_ocr(ctx, global_ocr)["items"])
     ctx.log(f"检测 {POPUP_NAME} 弹窗：{found}")
     return found
 
@@ -113,9 +105,9 @@ def recover(ctx: RunContext) -> None:
     """
     _optimize_network(ctx)
     for attempt in range(1, MAX_RETRIES + 1):
-        items = _ocr_items(ctx)
-        if not _popup_visible(items):
-            if _connecting(ctx):
+        result = recovery_ocr(ctx)
+        if not _popup_visible(result["items"]):
+            if _connecting(result):
                 ctx.log(f"{POPUP_NAME} 弹窗已消失但仍在 Connecting，继续等待重连结果")
                 ctx.action("observe.wait", seconds=POLL_SECONDS)
                 continue
@@ -128,7 +120,7 @@ def recover(ctx: RunContext) -> None:
         )
         ctx.action("observe.wait", seconds=RETRY_COOLDOWN_SECONDS)
 
-        items = _ocr_items(ctx)
+        items = recovery_ocr(ctx)["items"]
         if not _popup_visible(items):
             ctx.log("等待冷却期间弹窗已消失，交回主流程")
             return
@@ -146,7 +138,7 @@ def recover(ctx: RunContext) -> None:
             ctx.action("control.click", x=RETRY_FALLBACK[0], y=RETRY_FALLBACK[1])
         ctx.action("observe.wait", seconds=POLL_SECONDS)
 
-    if _popup_visible(_ocr_items(ctx)):
+    if _popup_visible(recovery_ocr(ctx)["items"]):
         ctx.log(
             f"{POPUP_NAME} 弹窗 {MAX_RETRIES} 次重试后仍未消失，交还主流程继续观察",
             level="error",

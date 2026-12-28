@@ -107,6 +107,8 @@ def _publish(
     path.write_text(json.dumps(manifest), encoding="utf-8")
     from runtime_support import add_plan
     add_plan(path, '    ctx.call("tasks.run", value=1)\n')
+    with (folder / "plan.py").open("a", encoding="utf-8") as plan:
+        plan.write('\nSUPPORTED_TASK_IDS = ["sample"]\n')
     result = manager.publish(path)
     assert result.ok, result.errors
     return result.loaded.manifest_id
@@ -619,3 +621,26 @@ def test_working_manifest_write_failure_prevents_replacement_execution(
     assert state["working_manifest_id"] == base
     assert json.loads((tmp_path / "runs" / "1.json").read_text(encoding="utf-8"))["working_manifest_id"] == base
     assert not any(event["event"] == "component_started" and event["component_id"] == replacement_step_id for event in state["trace"])
+
+@pytest.mark.parametrize("single,first,second,expected,steps", [
+    (False, "return True", "return False", ["detect", "detect", "recover"], 2),
+    (False, "return False", "return False", ["detect", "detect"], 2),
+    (False, "return True", "return True", ["detect", "detect"], 0),
+    (False, "raise RuntimeError('boom')", "return False", ["detect"], 0),
+    (True, "return True", "return False", [], 1),
+])
+def test_sequence_start_recovery(tmp_path, single, first, second, expected, steps):
+    """普通序列仅在首步前检测一次，歧义或异常停止，单任务跳过。"""
+    manager = ManifestManager(tmp_path)
+    base = _publish(tmp_path, manager, step_source=NEW_STEP,
+                    rules={"first": _rule(first), "second": _rule(second)})
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    step = dict(id="sample", count=1, difficulty="normal", teams=[1])
+    state = _finish(service, service.start_plan(
+        manifest_id=base, use_saved_config=False, task_repetitions={"sample": 1},
+        _sequence=([step] * (1 if single else 2), {"sample": ("sample", True)}), _single_task=single,
+    ))
+    events = [e["phase"] if e["event"] == "recovery_rule_started" else "step"
+              for e in state["trace"] if e["event"] in ("recovery_rule_started", "sequence_step")]
+    assert events == expected + ["step"] * steps
+    assert state["result"]["status"] == ("completed" if steps else "interrupted")

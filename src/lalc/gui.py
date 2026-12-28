@@ -2264,6 +2264,7 @@ class UserWindow(MainWindow):
             first = freeze_steps(steps[:1], repetitions, settings, pages)[0][0]
             repetitions = first.task_repetitions
             kwargs["_sequence"] = (steps, pages)
+            kwargs["_single_task"] = self.editor.single
         return dict(manifest_id=self.current_manifest_id, task_repetitions=repetitions, settings=settings,
                     use_saved_config=False, **kwargs)
 

@@ -241,7 +241,8 @@ def start_child_plan(service, platform, packet):
         raise WindowError("需要当前默认工作流的有效执行序列")
     service.game_language = packet["language"]
     return service.start_plan(manifest_id=plan["manifest_id"], task_repetitions=plan["task_repetitions"],
-                              settings=plan["settings"], use_saved_config=False, _sequence=plan["_sequence"])
+                              settings=plan["settings"], use_saved_config=False, _sequence=plan["_sequence"],
+                              _single_task=plan.get("_single_task", False))
 
 
 def run_agent(expected_sid=None):

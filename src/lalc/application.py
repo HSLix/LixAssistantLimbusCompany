@@ -221,7 +221,7 @@ class ApplicationService:
         self, logical_name: str | None, inputs: dict[str, Any], *, manifest_id: str | None = None,
         _developer_trial: bool = False, _trial_session_id: str | None = None,
         use_saved_config: bool = True, task_repetitions: dict[str, int] | None = None,
-        settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None, _draft=None,
+        settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None, _draft=None, _single_task=False,
     ) -> int:
         """同步校验启动请求，再在单一后台线程执行已捕获的 Manifest。"""
 
@@ -302,6 +302,7 @@ class ApplicationService:
             self._runtime_remaining = None if _agent_policy is None else _agent_policy.settings["max_requests"]
             self._evaluation_publications = None if _agent_policy is None or not _agent_policy.isolated else set()
 
+            options["_single_task"] = _single_task
             self._thread = threading.Thread(
                 target=self._worker,
                 args=(self._run, snapshot, logical_name, component.component_id, normalized_inputs, gate,
@@ -318,9 +319,11 @@ class ApplicationService:
         task_repetitions: dict[str, int] | None = None,
         settings: dict[str, Any] | None = None, _developer_trial: bool = False,
         use_saved_config: bool = True, _trial_session_id: str | None = None, _agent_policy=None, _sequence=None,
+        _single_task=False,
     ) -> int:
         """只启动已发布 Manifest 的唯一 Python Plan，冻结两份输入快照。"""
         return self.start(None, {}, task_repetitions=task_repetitions, settings=settings, _sequence=_sequence,
+                          _single_task=_single_task,
                           use_saved_config=use_saved_config,
                           manifest_id=manifest_id, _developer_trial=_developer_trial,
                           _trial_session_id=_trial_session_id, _agent_policy=_agent_policy)
@@ -940,6 +943,8 @@ class ApplicationService:
                 )
             if sequence:
                 from .sequences import StepResources
+                if not options.get("_single_task"):
+                    executor.recover_sequence_start(logical_name, component)
                 for index, (state, order) in enumerate(sequence):
                     gate.checkpoint()
                     executor.run_state = state
