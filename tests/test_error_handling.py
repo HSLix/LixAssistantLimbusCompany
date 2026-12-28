@@ -21,6 +21,14 @@ from test_workflow import _publish, _finished, STEP_SOURCE, CONTROL_SOURCE, TASK
 from test_recovery import _rule
 
 
+@pytest.fixture(autouse=True)
+def isolate_lifecycle(monkeypatch):
+    """错误处理测试不发起系统提权和资源安装，权限分支由 test_gui_privileges 覆盖。"""
+    monkeypatch.setattr("lalc.gui_privileges.ensure_gui_privileges", lambda: None)
+    monkeypatch.setattr("lalc.gui.UserWindow.prompt_default_resources", lambda self: None)
+    monkeypatch.setattr("lalc.gui.UserWindow.check_framework_releases", lambda self: None)
+
+
 @pytest.mark.parametrize("callback", ["condition", "verify"])
 def test_task_callbacks_are_rejected_with_step_migration_message(tmp_path: Path, callback: str) -> None:
     from test_manifest import _write_candidate, SOURCES

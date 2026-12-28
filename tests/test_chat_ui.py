@@ -5,6 +5,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_chat_ui.py
 """
 
 import asyncio
+from pathlib import Path
 import threading
 
 import pytest
@@ -377,7 +378,7 @@ def test_more_menu_retains_actions_diagnostics_and_busy_gates(gui, monkeypatch):
     opened = []
     assert page.logs_action.text() == tr('Open Agent log directory')
     assert page.app_logs_action.text() == tr('Open LALC log directory')
-    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(url.toLocalFile()) or True)
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(str(Path(url.toLocalFile()))) or True)
     page.workspace_action.trigger()
     page.pages_action.trigger()
     page.logs_action.trigger()
@@ -429,7 +430,7 @@ def test_collapsed_history_and_narrow_window_keep_composer_visible(gui):
     before = page.chat.width()
     page.history_button.click()
     app.processEvents()
-    assert page.sidebar.isHidden() and page.chat.width() > before
+    assert page.sidebar.isHidden() and (page.chat.width() > before or page.chat.width() == before == page.column.maximumWidth())
     bottom = page.composer.mapTo(page, page.composer.rect().bottomLeft()).y()
     for index in range(30):
         page.chat.add_message('Agent', f'message {index}\n' + 'content ' * 20, 1)
