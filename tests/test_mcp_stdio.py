@@ -32,6 +32,8 @@ def test_stdio_reuses_gui_and_restores_only_the_selected_transport(gui):
     remote = page.remote
     instance = GuiInstance()
     instance.name = "lalc-stdio-test-" + uuid4().hex
+    from lalc.process_lock import ProcessLock
+    instance.lock = ProcessLock(instance.name)
     instance.lock.acquire()
     instance.listen(lambda _: None, remote.stdio_endpoint)
     runner = (

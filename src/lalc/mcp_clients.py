@@ -41,6 +41,22 @@ def default_stdio_command():
     return [sys.executable, "-m", "lalc.mcp_stdio"]
 
 
+def local_agent_prompt(english=False):
+    """生成适用于当前安装方式的本地连接提示，不包含会话凭据。"""
+    from pathlib import Path
+    command = default_stdio_command()
+    launch = json.dumps(command, ensure_ascii=False)
+    if "-m" in command:
+        launch += f" (cwd={Path(__file__).resolve().parents[1]})"
+    if english:
+        return (f"Connect to LALC via local MCP. If its tools are missing, launch a stdio MCP client with argv {launch}. "
+                "Initialize, list tools, check mcp_status and call mcp_acquire. Use the same session for all calls, "
+                "then mcp_release. Publish workflows via validate_and_publish and leave Default unchanged.")
+    return (f"请使用 LALC 本地 MCP。若未挂载工具，用 MCP 客户端通过 stdio 启动服务，参数为 {launch}。"
+            "初始化并列出工具，检查 mcp_status，调用 mcp_acquire，在同一会话操作，结束时 mcp_release。"
+            "更新工作流请用 validate_and_publish，保留 Default，不修改打包资源。")
+
+
 def codex_configuration(url, *, token_env=TOKEN_ENV):
     """Codex TOML 片段；与旧版 GUI 硬编码输出逐字节一致，改格式即破坏向后兼容。"""
     return ('[mcp_servers.lalc]\nurl = ' + json.dumps(url) +

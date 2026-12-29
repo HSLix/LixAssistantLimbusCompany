@@ -1094,10 +1094,33 @@ class UserWindow(MainWindow):
         application_layout.addWidget(ApplicationSettingRow(language_label, self.language_choice))
         application_layout.addWidget(HorizontalSeparator())
         debug_tools = self.debug_tools(local_in_settings=True)
+        from .i18n import current_language
+        from .mcp_clients import local_agent_prompt
         local_switch = self.remote_mcp_page.stdio_toggle
+        local_controls = QWidget()
+        controls = QHBoxLayout(local_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.addWidget(local_switch)
+        controls.addStretch()
+        button = self.copy_local_mcp_prompt = TransparentToolButton(FluentIcon.COPY)
+        hint = run_label("复制本地 MCP 使用提示词", "Copy local MCP prompt")
+        button.setToolTip(hint)
+        button.setAccessibleName(hint)
+        controls.addWidget(button)
+        reset_icon = QTimer(button)
+        reset_icon.setSingleShot(True)
+        reset_icon.timeout.connect(lambda: button.setIcon(FluentIcon.COPY))
+
+        def copy_prompt():
+            """只复制本机连接说明，不改变服务开关。"""
+            QApplication.clipboard().setText(local_agent_prompt(english=current_language() != "zh_CN"))
+            button.setIcon(FluentIcon.ACCEPT)
+            reset_icon.start(1500)
+
+        button.clicked.connect(copy_prompt)
         local_switch.setAccessibleName(run_label("启用本地 MCP", "Enable local MCP"))
         application_layout.addWidget(ApplicationSettingRow(
-            local_switch.accessibleName(), local_switch, self.remote_mcp_page.local_status))
+            local_switch.accessibleName(), local_controls, self.remote_mcp_page.local_status))
         application_layout.addWidget(HorizontalSeparator())
         self.ocr_backend_choice = QComboBox()
         self.ocr_backend_choice.setAccessibleName("ONNX Runtime")

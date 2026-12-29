@@ -674,7 +674,7 @@ class RunEditor(QWidget):
         self.settings.setText(label("镜牢通用设置", "Mirror settings") if key == "mirror" else label("任务设置", "Settings"))
         has_team = key in ("mirror", "exp", "thread")
         self.team_jump.setVisible(has_team and not (key == "mirror" and self.mirror) and any(p.page_id == "sinners.team_presets" for p in self.owner.business_pages))
-        self.settings.setVisible(key in self.keys and key not in ("exp", "thread"))
+        self.settings.setVisible(key in self.keys and key not in ("stamina", "exp", "thread"))
         for widget in (self.count_label, self.count):
             widget.setVisible(key in self.keys and self.owner.run_tasks[key]["show_task_count"])
         for widget in (self.diff_label, self.difficulty):

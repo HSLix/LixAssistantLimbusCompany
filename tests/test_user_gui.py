@@ -547,6 +547,22 @@ def test_application_and_both_windows_use_shipped_icon(tmp_path, monkeypatch, fr
         app.setWindowIcon(previous)
 
 
+def test_local_mcp_prompt(windows, monkeypatch):
+    """复制提示词时保留开关状态，并覆盖源码与打包版启动方式。"""
+    from PySide6.QtWidgets import QApplication
+    from lalc.mcp_clients import local_agent_prompt
+    user = windows[2]
+    switch = user.remote_mcp_page.stdio_toggle
+    before = switch.isChecked()
+    user.copy_local_mcp_prompt.click()
+    text = QApplication.clipboard().text()
+    assert all(word in text for word in ("lalc.mcp_stdio", "mcp_acquire", "mcp_release", "validate_and_publish"))
+    assert switch.isChecked() == before
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert "LALC-console.exe" in local_agent_prompt(True)
+    assert "--mcp-stdio" in local_agent_prompt()
+
+
 def test_fluent_navigation_keeps_fixed_routes_and_always_visible_task_scrollbar(windows):
     from PySide6.QtCore import Qt
     _, _, user, developer = windows
