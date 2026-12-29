@@ -22,6 +22,12 @@ TASKS = [
         "show_task_count": True,
         "names": {"zh_CN": "纺锤采光", "en_US": "Thread"},
     },
+    {
+        "id": "stamina",
+        "name": "Convert stamina",
+        "show_task_count": False,
+        "names": {"zh_CN": "体力转换", "en_US": "Convert stamina"},
+    },
 ]
 
 # 队伍数量与队伍配置页一致，选择框里放 1..MAX_TEAMS

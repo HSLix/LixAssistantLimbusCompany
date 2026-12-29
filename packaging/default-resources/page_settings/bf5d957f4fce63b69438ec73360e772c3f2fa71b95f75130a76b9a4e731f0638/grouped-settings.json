@@ -40,15 +40,34 @@
   "settings": {
     "shop_gifts": {
       "preferences": {
+        "mirror/gift/bleed/contaminated_needle_thread": "default",
+        "mirror/gift/burn/dust_to_dust": "default",
+        "mirror/gift/charge/t-1b_octagonal_bole": "default",
+        "mirror/gift/keywordless/coffee_and_cranes": "default",
+        "mirror/gift/keywordless/voodoo_d_doll": "prefer",
+        "mirror/gift/rupture/gift_02cfef4bd5666f529699": "default",
+        "mirror/gift/rupture/gift_eef4c5231637be73a796": "default",
+        "mirror/gift/rupture/ragged_umbrellar": "default",
+        "mirror/gift/tremor/gift_17b8f84e254c27e5da3d": "default",
+        "mirror/gift/tremor/gift_3d026d1786c16a919e92": "default",
+        "mirror/gift/keywordless/for_r_you_who_love_the_city": "default",
         "mirror/gift/g9106": "prefer",
         "mirror/gift/g9108": "default",
         "mirror/gift/g9234": "default",
         "mirror/gift/g9090": "default",
         "mirror/gift/g9404": "default",
-        "mirror/gift/bleed/contaminated_needle_thread": "default",
+        "mirror/gift/g9798": "default",
         "mirror/gift/g9161": "default",
+        "mirror/gift/g9744": "default",
         "mirror/gift/g9714": "default",
         "mirror/gift/g9110": "default",
+        "mirror/gift/g9704": "default",
+        "mirror/gift/g9440": "default",
+        "mirror/gift/g9222": "default",
+        "mirror/gift/g9275": "default",
+        "mirror/gift/g9221": "default",
+        "mirror/gift/g9162": "default",
+        "mirror/gift/g9050": "default",
         "mirror/gift/g9008": "default",
         "mirror/gift/g9236": "default",
         "mirror/gift/g9192": "default",
@@ -56,6 +75,7 @@
         "mirror/gift/g9159": "default",
         "mirror/gift/g9413": "default",
         "mirror/gift/g9109": "default",
+        "mirror/gift/g9160": "default",
         "mirror/gift/g9048": "default",
         "mirror/gift/g9089": "prefer",
         "mirror/gift/g9206": "default",
@@ -73,20 +93,26 @@
         "mirror/gift/g9203": "default",
         "mirror/gift/g9201": "default",
         "mirror/gift/g9786": "default",
+        "mirror/gift/g9269": "default",
+        "mirror/gift/g9220": "default",
         "mirror/gift/g9027": "default",
         "mirror/gift/g9210": "default",
         "mirror/gift/g9202": "default",
         "mirror/gift/g9150": "default",
+        "mirror/gift/g9204": "default",
         "mirror/gift/g9012": "default",
         "mirror/gift/g9104": "default",
         "mirror/gift/g9003": "prefer",
         "mirror/gift/g9819": "default",
         "mirror/gift/g9087": "default",
         "mirror/gift/g9071": "default",
+        "mirror/gift/g9156": "default",
         "mirror/gift/g9155": "default",
-        "mirror/gift/burn/dust_to_dust": "default",
         "mirror/gift/g9009": "default",
         "mirror/gift/g9105": "default",
+        "mirror/gift/g9215": "default",
+        "mirror/gift/g9282": "default",
+        "mirror/gift/g9053": "default",
         "mirror/gift/g9045": "default",
         "mirror/gift/g9001": "default",
         "mirror/gift/g9701": "default",
@@ -94,15 +120,26 @@
         "mirror/gift/g9103": "default",
         "mirror/gift/g9034": "default",
         "mirror/gift/g9102": "default",
+        "mirror/gift/g9158": "default",
+        "mirror/gift/g9240": "default",
+        "mirror/gift/g9267": "default",
         "mirror/gift/g9157": "default",
         "mirror/gift/g9088": "default",
         "mirror/gift/g9075": "prefer",
         "mirror/gift/g9062": "prefer",
         "mirror/gift/g9043": "default",
         "mirror/gift/g9136": "default",
+        "mirror/gift/g9288": "default",
+        "mirror/gift/g9289": "default",
+        "mirror/gift/g9287": "default",
+        "mirror/gift/g9183": "default",
+        "mirror/gift/g9260": "default",
+        "mirror/gift/g9184": "default",
         "mirror/gift/g9135": "default",
+        "mirror/gift/g9802": "default",
         "mirror/gift/g9072": "prefer",
         "mirror/gift/g9808": "default",
+        "mirror/gift/g9181": "default",
         "mirror/gift/g9745": "default",
         "mirror/gift/g9099": "default",
         "mirror/gift/g9057": "default",
@@ -110,10 +147,11 @@
         "mirror/gift/g9052": "default",
         "mirror/gift/g9809": "default",
         "mirror/gift/g9100": "default",
-        "mirror/gift/charge/t-1b_octagonal_bole": "default",
+        "mirror/gift/g9182": "default",
         "mirror/gift/g9133": "default",
         "mirror/gift/g9132": "default",
         "mirror/gift/g9069": "default",
+        "mirror/gift/g9799": "default",
         "mirror/gift/g9084": "default",
         "mirror/gift/g9805": "default",
         "mirror/gift/g9712": "default",
@@ -122,15 +160,36 @@
         "mirror/gift/g9021": "default",
         "mirror/gift/g9293": "default",
         "mirror/gift/g9036": "prefer",
+        "mirror/gift/g9207": "default",
+        "mirror/gift/g9433": "default",
         "mirror/gift/g9037": "default",
-        "mirror/gift/keywordless/coffee_and_cranes": "default",
         "mirror/gift/g9771": "default",
+        "mirror/gift/g9749": "default",
         "mirror/gift/g9991": "default",
         "mirror/gift/g9058": "default",
         "mirror/gift/g9007": "prefer",
+        "mirror/gift/g9813": "default",
         "mirror/gift/g9992": "default",
         "mirror/gift/g9081": "prefer",
         "mirror/gift/g9076": "prefer",
+        "mirror/gift/g9209": "default",
+        "mirror/gift/g9754": "default",
+        "mirror/gift/g9439": "default",
+        "mirror/gift/g9284": "default",
+        "mirror/gift/g9757": "default",
+        "mirror/gift/g9273": "default",
+        "mirror/gift/g9423": "default",
+        "mirror/gift/g9753": "default",
+        "mirror/gift/g9427": "default",
+        "mirror/gift/g9006": "default",
+        "mirror/gift/g9781": "default",
+        "mirror/gift/g9083": "default",
+        "mirror/gift/g9762": "default",
+        "mirror/gift/g9711": "default",
+        "mirror/gift/g9285": "default",
+        "mirror/gift/g9994": "default",
+        "mirror/gift/g9760": "default",
+        "mirror/gift/g9826": "default",
         "mirror/gift/g9079": "prefer",
         "mirror/gift/g9068": "default",
         "mirror/gift/g9025": "prefer",
@@ -144,7 +203,10 @@
         "mirror/gift/g9017": "prefer",
         "mirror/gift/g9080": "prefer",
         "mirror/gift/g9186": "default",
+        "mirror/gift/g9085": "default",
+        "mirror/gift/g9219": "default",
         "mirror/gift/g9153": "default",
+        "mirror/gift/g9763": "default",
         "mirror/gift/g9077": "prefer",
         "mirror/gift/g9002": "default",
         "mirror/gift/g9022": "default",
@@ -157,6 +219,7 @@
         "mirror/gift/g9189": "default",
         "mirror/gift/g9292": "default",
         "mirror/gift/g9014": "default",
+        "mirror/gift/g9705": "default",
         "mirror/gift/g9187": "default",
         "mirror/gift/g9067": "prefer",
         "mirror/gift/g9419": "default",
@@ -165,13 +228,15 @@
         "mirror/gift/g9794": "default",
         "mirror/gift/g9703": "default",
         "mirror/gift/g9040": "default",
+        "mirror/gift/g9810": "default",
         "mirror/gift/g9190": "default",
         "mirror/gift/g9993": "default",
         "mirror/gift/g9811": "default",
-        "mirror/gift/keywordless/voodoo_d_doll": "prefer",
+        "mirror/gift/g9035": "default",
         "mirror/gift/g9078": "default",
         "mirror/gift/g9300": "default",
         "mirror/gift/g9143": "default",
+        "mirror/gift/g9767": "default",
         "mirror/gift/g9200": "default",
         "mirror/gift/g9768": "default",
         "mirror/gift/g9030": "default",
@@ -183,7 +248,9 @@
         "mirror/gift/g9019": "default",
         "mirror/gift/g9145": "default",
         "mirror/gift/g9199": "default",
+        "mirror/gift/g9178": "prefer",
         "mirror/gift/g9715": "default",
+        "mirror/gift/g9180": "default",
         "mirror/gift/g9046": "default",
         "mirror/gift/g9070": "prefer",
         "mirror/gift/g9127": "prefer",
@@ -193,6 +260,11 @@
         "mirror/gift/g9056": "prefer",
         "mirror/gift/g9131": "default",
         "mirror/gift/g9770": "default",
+        "mirror/gift/g9226": "default",
+        "mirror/gift/g9429": "default",
+        "mirror/gift/g9804": "default",
+        "mirror/gift/g9710": "default",
+        "mirror/gift/g9428": "default",
         "mirror/gift/g9098": "default",
         "mirror/gift/g9066": "prefer",
         "mirror/gift/g9129": "prefer",
@@ -202,6 +274,7 @@
         "mirror/gift/g9719": "default",
         "mirror/gift/g9177": "default",
         "mirror/gift/g9179": "prefer",
+        "mirror/gift/g9796": "default",
         "mirror/gift/g9051": "default",
         "mirror/gift/g9047": "prefer",
         "mirror/gift/g9118": "default",
@@ -210,13 +283,18 @@
         "mirror/gift/g9120": "default",
         "mirror/gift/g9702": "default",
         "mirror/gift/g9403": "default",
+        "mirror/gift/g9170": "default",
         "mirror/gift/g9094": "default",
         "mirror/gift/g9093": "prefer",
         "mirror/gift/g9121": "default",
-        "mirror/gift/rupture/gift_02cfef4bd5666f529699": "default",
-        "mirror/gift/rupture/gift_eef4c5231637be73a796": "default",
+        "mirror/gift/g9773": "default",
+        "mirror/gift/g9777": "default",
+        "mirror/gift/g9823": "default",
+        "mirror/gift/g9822": "default",
         "mirror/gift/g9788": "default",
-        "mirror/gift/rupture/ragged_umbrellar": "default",
+        "mirror/gift/g9119": "default",
+        "mirror/gift/g9171": "default",
+        "mirror/gift/g9168": "default",
         "mirror/gift/g9117": "default",
         "mirror/gift/g9033": "prefer",
         "mirror/gift/g9013": "prefer",
@@ -227,10 +305,14 @@
         "mirror/gift/g9096": "default",
         "mirror/gift/g9817": "prefer",
         "mirror/gift/g9095": "prefer",
+        "mirror/gift/g9172": "default",
         "mirror/gift/g9125": "default",
         "mirror/gift/g9122": "default",
         "mirror/gift/g9126": "default",
         "mirror/gift/g9409": "default",
+        "mirror/gift/g9173": "default",
+        "mirror/gift/g9408": "default",
+        "mirror/gift/g9176": "default",
         "mirror/gift/g9124": "default",
         "mirror/gift/g9074": "default",
         "mirror/gift/g9747": "default",
@@ -242,17 +324,27 @@
         "mirror/gift/g9750": "default",
         "mirror/gift/g9061": "default",
         "mirror/gift/g9233": "default",
+        "mirror/gift/g9175": "default",
         "mirror/gift/g9807": "default",
         "mirror/gift/g9174": "default",
+        "mirror/gift/g9806": "default",
         "mirror/gift/g9049": "default",
+        "mirror/gift/g9196": "default",
         "mirror/gift/g9195": "default",
         "mirror/gift/g9138": "default",
         "mirror/gift/g9032": "default",
+        "mirror/gift/g9782": "default",
+        "mirror/gift/g9821": "default",
         "mirror/gift/g9141": "default",
+        "mirror/gift/g9720": "default",
         "mirror/gift/g9193": "default",
+        "mirror/gift/g9716": "default",
         "mirror/gift/g9140": "default",
+        "mirror/gift/g9713": "default",
         "mirror/gift/g9137": "default",
         "mirror/gift/g9194": "default",
+        "mirror/gift/g9717": "default",
+        "mirror/gift/g9142": "default",
         "mirror/gift/g9139": "default",
         "mirror/gift/g9091": "prefer",
         "mirror/gift/g9298": "default",
@@ -262,9 +354,16 @@
         "mirror/gift/g9115": "default",
         "mirror/gift/g9055": "prefer",
         "mirror/gift/g9724": "default",
-        "mirror/gift/tremor/gift_17b8f84e254c27e5da3d": "default",
-        "mirror/gift/tremor/gift_3d026d1786c16a919e92": "default",
+        "mirror/gift/g9163": "default",
+        "mirror/gift/g9299": "default",
+        "mirror/gift/g9759": "default",
+        "mirror/gift/g9111": "default",
+        "mirror/gift/g9286": "default",
+        "mirror/gift/g9116": "default",
+        "mirror/gift/g9706": "default",
+        "mirror/gift/g9092": "default",
         "mirror/gift/g9016": "default",
+        "mirror/gift/g9812": "default",
         "mirror/gift/g9165": "default",
         "mirror/gift/g9024": "prefer",
         "mirror/gift/g9114": "default",
@@ -273,107 +372,3232 @@
         "mirror/gift/g9086": "prefer",
         "mirror/gift/g9113": "default",
         "mirror/gift/g9112": "default",
-        "mirror/gift/g9744": "default",
-        "mirror/gift/g9433": "default",
-        "mirror/gift/g9085": "default",
-        "mirror/gift/g9810": "default",
-        "mirror/gift/g9767": "default",
-        "mirror/gift/g9806": "default",
-        "mirror/gift/g9716": "default",
-        "mirror/gift/g9720": "default",
-        "mirror/gift/g9717": "default",
-        "mirror/gift/g9204": "default",
-        "mirror/gift/g9240": "default",
-        "mirror/gift/g9713": "default",
-        "mirror/gift/g9142": "default",
-        "mirror/gift/keywordless/for_r_you_who_love_the_city": "default",
-        "mirror/gift/g9178": "prefer",
-        "mirror/gift/g9172": "default",
-        "mirror/gift/g9163": "default",
-        "mirror/gift/g9160": "default",
-        "mirror/gift/g9156": "default",
-        "mirror/gift/g9158": "default",
-        "mirror/gift/g9207": "default",
-        "mirror/gift/g9749": "default",
-        "mirror/gift/g9219": "default",
-        "mirror/gift/g9705": "default",
-        "mirror/gift/g9170": "default",
-        "mirror/gift/g9164": "default",
-        "mirror/gift/g9798": "default",
-        "mirror/gift/g9267": "default",
-        "mirror/gift/g9802": "default",
-        "mirror/gift/g9181": "default",
-        "mirror/gift/g9799": "default",
-        "mirror/gift/g9813": "default",
-        "mirror/gift/g9763": "default",
-        "mirror/gift/g9180": "default",
-        "mirror/gift/g9796": "default",
-        "mirror/gift/g9171": "default",
-        "mirror/gift/g9168": "default",
-        "mirror/gift/g9175": "default",
-        "mirror/gift/g9196": "default",
-        "mirror/gift/g9812": "default",
-        "mirror/gift/g9050": "default",
-        "mirror/gift/g9215": "default",
-        "mirror/gift/g9273": "default",
-        "mirror/gift/g9053": "default",
-        "mirror/gift/g9821": "default",
-        "mirror/gift/g9220": "default",
-        "mirror/gift/g9006": "default",
-        "mirror/gift/g9275": "default",
-        "mirror/gift/g9116": "default",
-        "mirror/gift/g9221": "default",
-        "mirror/gift/g9269": "default",
-        "mirror/gift/g9092": "default",
-        "mirror/gift/g9408": "default",
-        "mirror/gift/g9704": "default",
-        "mirror/gift/g9173": "default",
-        "mirror/gift/g9226": "default",
-        "mirror/gift/g9760": "default",
-        "mirror/gift/g9222": "default",
-        "mirror/gift/g9183": "default",
-        "mirror/gift/g9111": "default",
-        "mirror/gift/g9176": "default",
-        "mirror/gift/g9287": "default",
-        "mirror/gift/g9286": "default",
-        "mirror/gift/g9284": "default",
-        "mirror/gift/g9285": "default",
-        "mirror/gift/g9288": "default",
-        "mirror/gift/g9182": "default",
-        "mirror/gift/g9289": "default",
-        "mirror/gift/g9260": "default",
-        "mirror/gift/g9754": "default",
-        "mirror/gift/g9439": "default",
-        "mirror/gift/g9429": "default",
-        "mirror/gift/g9162": "default",
-        "mirror/gift/g9706": "default",
-        "mirror/gift/g9440": "default",
-        "mirror/gift/g9781": "default",
-        "mirror/gift/g9759": "default",
-        "mirror/gift/g9782": "default",
-        "mirror/gift/g9994": "default",
-        "mirror/gift/g9299": "default",
-        "mirror/gift/g9777": "default",
-        "mirror/gift/g9282": "default",
-        "mirror/gift/g9773": "default",
-        "mirror/gift/g9428": "default",
-        "mirror/gift/g9710": "default",
-        "mirror/gift/g9804": "default",
-        "mirror/gift/g9762": "default",
-        "mirror/gift/g9427": "default",
-        "mirror/gift/g9209": "default",
-        "mirror/gift/g9757": "default",
-        "mirror/gift/g9423": "default",
-        "mirror/gift/g9184": "default",
-        "mirror/gift/g9119": "default",
-        "mirror/gift/g9035": "default",
-        "mirror/gift/g9753": "default",
-        "mirror/gift/g9711": "default",
-        "mirror/gift/g9826": "default",
-        "mirror/gift/g9823": "default",
-        "mirror/gift/g9822": "default",
-        "mirror/gift/g9083": "default"
-      }
+        "mirror/gift/g9164": "default"
+      },
+      "schema": 2,
+      "items": {
+        "official:9001": {
+          "official": "9001",
+          "asset": "mirror/gift/g9001",
+          "names": {
+            "zh_CN": "地狱蝶之梦",
+            "en": "Hellterfly’s Dream"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9002": {
+          "official": "9002",
+          "asset": "mirror/gift/g9002",
+          "names": {
+            "zh_CN": "倒错症",
+            "en": "Perversion"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9003": {
+          "official": "9003",
+          "asset": "mirror/gift/g9003",
+          "names": {
+            "zh_CN": "尘归尘",
+            "en": "Ashes to Ashes"
+          },
+          "archetype": "burn",
+          "preference": "prefer"
+        },
+        "official:9004": {
+          "official": "9004",
+          "asset": "mirror/gift/g9004",
+          "names": {
+            "zh_CN": "采血包",
+            "en": "Phlebotomy Pack"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9005": {
+          "official": "9005",
+          "asset": "mirror/gift/g9005",
+          "names": {
+            "zh_CN": "拟伤虫",
+            "en": "Wound Clerid"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9006": {
+          "official": "9006",
+          "asset": "mirror/gift/g9006",
+          "names": {
+            "zh_CN": "咖啡与纸鹤",
+            "en": "Coffee and Cranes"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9007": {
+          "official": "9007",
+          "asset": "mirror/gift/g9007",
+          "names": {
+            "zh_CN": "朱红蛾群",
+            "en": "Eclipse of Scarlet Moths"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9008": {
+          "official": "9008",
+          "asset": "mirror/gift/g9008",
+          "names": {
+            "zh_CN": "染血铁钉",
+            "en": "Grimy Iron Stake"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9009": {
+          "official": "9009",
+          "asset": "mirror/gift/g9009",
+          "names": {
+            "zh_CN": "炽热的羽毛",
+            "en": "Fiery Down"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9010": {
+          "official": "9010",
+          "asset": "mirror/gift/g9010",
+          "names": {
+            "zh_CN": "鲜血装饰",
+            "en": "Bloody Gadget"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9011": {
+          "official": "9011",
+          "asset": "mirror/gift/g9011",
+          "names": {
+            "zh_CN": "狐雨",
+            "en": "Sunshower"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9012": {
+          "official": "9012",
+          "asset": "mirror/gift/g9012",
+          "names": {
+            "zh_CN": "此刻的神色",
+            "en": "Today’s Expression"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9013": {
+          "official": "9013",
+          "asset": "mirror/gift/g9013",
+          "names": {
+            "zh_CN": "成捆的符咒",
+            "en": "Talisman Bundle"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9014": {
+          "official": "9014",
+          "asset": "mirror/gift/g9014",
+          "names": {
+            "zh_CN": "锈蚀的纪念币",
+            "en": "Rusty Commemorative Coin"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9015": {
+          "official": "9015",
+          "asset": "mirror/gift/g9015",
+          "names": {
+            "zh_CN": "膏血",
+            "en": "Blood, Sweat, and Tears"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9016": {
+          "official": "9016",
+          "asset": "mirror/gift/g9016",
+          "names": {
+            "zh_CN": "绿光果实",
+            "en": "Green Spirit"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9017": {
+          "official": "9017",
+          "asset": "mirror/gift/g9017",
+          "names": {
+            "zh_CN": "石版字符",
+            "en": "Lithograph"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9018": {
+          "official": "9018",
+          "asset": "mirror/gift/g9018",
+          "names": {
+            "zh_CN": "玫瑰王冠",
+            "en": "Crown of Roses"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9019": {
+          "official": "9019",
+          "asset": "mirror/gift/g9019",
+          "names": {
+            "zh_CN": "黏性淤浆",
+            "en": "Sticky Muck"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9020": {
+          "official": "9020",
+          "asset": "mirror/gift/g9020",
+          "names": {
+            "zh_CN": "白棉花",
+            "en": "White Gossypium"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9021": {
+          "official": "9021",
+          "asset": "mirror/gift/g9021",
+          "names": {
+            "zh_CN": "蓝色芝宝牌打火机",
+            "en": "Blue Zippo Lighter"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9022": {
+          "official": "9022",
+          "asset": "mirror/gift/g9022",
+          "names": {
+            "zh_CN": "幻痛",
+            "en": "Phantom Pain"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9023": {
+          "official": "9023",
+          "asset": "mirror/gift/g9023",
+          "names": {
+            "zh_CN": "雷击木",
+            "en": "Thunderbranch"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9024": {
+          "official": "9024",
+          "asset": "mirror/gift/g9024",
+          "names": {
+            "zh_CN": "融化的眼球",
+            "en": "Melted Eyeball"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9025": {
+          "official": "9025",
+          "asset": "mirror/gift/g9025",
+          "names": {
+            "zh_CN": "灰色大衣",
+            "en": "Grey Coat"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9026": {
+          "official": "9026",
+          "asset": "mirror/gift/g9026",
+          "names": {
+            "zh_CN": "刺青：大器晚成",
+            "en": "Late-bloomer’s Tattoo"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9027": {
+          "official": "9027",
+          "asset": "mirror/gift/g9027",
+          "names": {
+            "zh_CN": "谷底之星",
+            "en": "Lowest Star"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9028": {
+          "official": "9028",
+          "asset": "mirror/gift/g9028",
+          "names": {
+            "zh_CN": "偏见",
+            "en": "Prejudice"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9029": {
+          "official": "9029",
+          "asset": "mirror/gift/g9029",
+          "names": {
+            "zh_CN": "又小又可能很坏的玩偶",
+            "en": "Little and To-be-Naughty Plushie"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9030": {
+          "official": "9030",
+          "asset": "mirror/gift/g9030",
+          "names": {
+            "zh_CN": "头骨收藏",
+            "en": "Gathering Skulls"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9031": {
+          "official": "9031",
+          "asset": "mirror/gift/g9031",
+          "names": {
+            "zh_CN": "辉光变动仪",
+            "en": "Nixie Divergence"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9032": {
+          "official": "9032",
+          "asset": "mirror/gift/g9032",
+          "names": {
+            "zh_CN": "梦中的电子羊",
+            "en": "Dreaming Electric Sheep"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9033": {
+          "official": "9033",
+          "asset": "mirror/gift/g9033",
+          "names": {
+            "zh_CN": "标准负载电池",
+            "en": "Standard-duty Battery"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9034": {
+          "official": "9034",
+          "asset": "mirror/gift/g9034",
+          "names": {
+            "zh_CN": "单点打击逻辑电路",
+            "en": "Pinpoint Logic Circuit"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9035": {
+          "official": "9035",
+          "asset": "mirror/gift/g9035",
+          "names": {
+            "zh_CN": "巫毒娃娃",
+            "en": "Voodoo Doll"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9036": {
+          "official": "9036",
+          "asset": "mirror/gift/g9036",
+          "names": {
+            "zh_CN": "卡蜜拉",
+            "en": "Carmilla"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9037": {
+          "official": "9037",
+          "asset": "mirror/gift/g9037",
+          "names": {
+            "zh_CN": "瓶中婴孩",
+            "en": "Child within a Flask"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9038": {
+          "official": "9038",
+          "asset": "mirror/gift/g9038",
+          "names": {
+            "zh_CN": "异想狩猎",
+            "en": "Illusory Hunt"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9039": {
+          "official": "9039",
+          "asset": "mirror/gift/g9039",
+          "names": {
+            "zh_CN": "归途",
+            "en": "Homeward"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9040": {
+          "official": "9040",
+          "asset": "mirror/gift/g9040",
+          "names": {
+            "zh_CN": "明日的运势",
+            "en": "Tomorrow’s Fortune"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9041": {
+          "official": "9041",
+          "asset": "mirror/gift/g9041",
+          "names": {
+            "zh_CN": "赤色指令",
+            "en": "Red Order"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9042": {
+          "official": "9042",
+          "asset": "mirror/gift/g9042",
+          "names": {
+            "zh_CN": "烟霾与铁丝网",
+            "en": "Smokes and Wires"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9043": {
+          "official": "9043",
+          "asset": "mirror/gift/g9043",
+          "names": {
+            "zh_CN": "员工证",
+            "en": "Employee Card"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9044": {
+          "official": "9044",
+          "asset": "mirror/gift/g9044",
+          "names": {
+            "zh_CN": "震荡手环",
+            "en": "Oscillating Bracelet"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9045": {
+          "official": "9045",
+          "asset": "mirror/gift/g9045",
+          "names": {
+            "zh_CN": "炎鳞",
+            "en": "Glimpse of Flames"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9046": {
+          "official": "9046",
+          "asset": "mirror/gift/g9046",
+          "names": {
+            "zh_CN": "烟斗",
+            "en": "Cigarette Holder"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9047": {
+          "official": "9047",
+          "asset": "mirror/gift/g9047",
+          "names": {
+            "zh_CN": "荆棘套索",
+            "en": "Barbed Lasso"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9048": {
+          "official": "9048",
+          "asset": "mirror/gift/g9048",
+          "names": {
+            "zh_CN": "锈蚀的美工刀",
+            "en": "Rusted Cutting Knife"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9049": {
+          "official": "9049",
+          "asset": "mirror/gift/g9049",
+          "names": {
+            "zh_CN": "荆棘之路",
+            "en": "Thorny Path"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9050": {
+          "official": "9050",
+          "asset": "mirror/gift/g9050",
+          "names": {
+            "zh_CN": "红染棉花",
+            "en": "Red-stained Gossypium"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9051": {
+          "official": "9051",
+          "asset": "mirror/gift/g9051",
+          "names": {
+            "zh_CN": "石冢",
+            "en": "Stone Tomb"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9052": {
+          "official": "9052",
+          "asset": "mirror/gift/g9052",
+          "names": {
+            "zh_CN": "便携式电源插座",
+            "en": "Portable Battery Socket"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9053": {
+          "official": "9053",
+          "asset": "mirror/gift/g9053",
+          "names": {
+            "zh_CN": "土归土",
+            "en": "Dust to Dust"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9054": {
+          "official": "9054",
+          "asset": "mirror/gift/g9054",
+          "names": {
+            "zh_CN": "融化的时钟发条",
+            "en": "Melted Spring"
+          },
+          "archetype": "sink",
+          "preference": "prefer"
+        },
+        "official:9055": {
+          "official": "9055",
+          "asset": "mirror/gift/g9055",
+          "names": {
+            "zh_CN": "暴雨",
+            "en": "Downpour"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9056": {
+          "official": "9056",
+          "asset": "mirror/gift/g9056",
+          "names": {
+            "zh_CN": "四叶草",
+            "en": "Four-leaf Clover"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9057": {
+          "official": "9057",
+          "asset": "mirror/gift/g9057",
+          "names": {
+            "zh_CN": "夜视镜",
+            "en": "Nightvision Goggles"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9058": {
+          "official": "9058",
+          "asset": "mirror/gift/g9058",
+          "names": {
+            "zh_CN": "星象盘碎片",
+            "en": "Disk Fragment"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9059": {
+          "official": "9059",
+          "asset": "mirror/gift/g9059",
+          "names": {
+            "zh_CN": "仲冬夜之噩梦",
+            "en": "Midwinter Nightmare"
+          },
+          "archetype": "sink",
+          "preference": "prefer"
+        },
+        "official:9060": {
+          "official": "9060",
+          "asset": "mirror/gift/g9060",
+          "names": {
+            "zh_CN": "快感",
+            "en": "Thrill"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9061": {
+          "official": "9061",
+          "asset": "mirror/gift/g9061",
+          "names": {
+            "zh_CN": "遗骸碎片",
+            "en": "Skeletal Crumbs"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9062": {
+          "official": "9062",
+          "asset": "mirror/gift/g9062",
+          "names": {
+            "zh_CN": "简历",
+            "en": "Curriculum Vitae"
+          },
+          "archetype": "charge",
+          "preference": "prefer"
+        },
+        "official:9063": {
+          "official": "9063",
+          "asset": "mirror/gift/g9063",
+          "names": {
+            "zh_CN": "追忆吊坠",
+            "en": "Pendant of Nostalgia"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9064": {
+          "official": "9064",
+          "asset": "mirror/gift/g9064",
+          "names": {
+            "zh_CN": "损坏的左轮手枪",
+            "en": "Broken Revolver"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9065": {
+          "official": "9065",
+          "asset": "mirror/gift/g9065",
+          "names": {
+            "zh_CN": "美感",
+            "en": "Artistic Sense"
+          },
+          "archetype": "sink",
+          "preference": "prefer"
+        },
+        "official:9066": {
+          "official": "9066",
+          "asset": "mirror/gift/g9066",
+          "names": {
+            "zh_CN": "雾化吸入器",
+            "en": "Nebulizer"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9067": {
+          "official": "9067",
+          "asset": "mirror/gift/g9067",
+          "names": {
+            "zh_CN": "特别合约",
+            "en": "Special Contract"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9068": {
+          "official": "9068",
+          "asset": "mirror/gift/g9068",
+          "names": {
+            "zh_CN": "盛情款待",
+            "en": "Grand Welcome"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9069": {
+          "official": "9069",
+          "asset": "mirror/gift/g9069",
+          "names": {
+            "zh_CN": "护腕",
+            "en": "Wrist Guards"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9070": {
+          "official": "9070",
+          "asset": "mirror/gift/g9070",
+          "names": {
+            "zh_CN": "明镜止水",
+            "en": "Clear Mirror, Calm Water"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9071": {
+          "official": "9071",
+          "asset": "mirror/gift/g9071",
+          "names": {
+            "zh_CN": "烧焦的圆盘",
+            "en": "Charred Disk"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9072": {
+          "official": "9072",
+          "asset": "mirror/gift/g9072",
+          "names": {
+            "zh_CN": "避雷针",
+            "en": "Lightning Rod"
+          },
+          "archetype": "charge",
+          "preference": "prefer"
+        },
+        "official:9073": {
+          "official": "9073",
+          "asset": "mirror/gift/g9073",
+          "names": {
+            "zh_CN": "内啡肽试剂组",
+            "en": "Endorphin Kit"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9074": {
+          "official": "9074",
+          "asset": "mirror/gift/g9074",
+          "names": {
+            "zh_CN": "无头肖像",
+            "en": "Headless Portrait"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9075": {
+          "official": "9075",
+          "asset": "mirror/gift/g9075",
+          "names": {
+            "zh_CN": "充能式手套",
+            "en": "Charge-type Gloves"
+          },
+          "archetype": "charge",
+          "preference": "prefer"
+        },
+        "official:9076": {
+          "official": "9076",
+          "asset": "mirror/gift/g9076",
+          "names": {
+            "zh_CN": "便携式急救包",
+            "en": "First-aid Kit"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9077": {
+          "official": "9077",
+          "asset": "mirror/gift/g9077",
+          "names": {
+            "zh_CN": "止痛药",
+            "en": "Painkiller"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9078": {
+          "official": "9078",
+          "asset": "mirror/gift/g9078",
+          "names": {
+            "zh_CN": "贪婪之锤",
+            "en": "Voracious Hammer"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9079": {
+          "official": "9079",
+          "asset": "mirror/gift/g9079",
+          "names": {
+            "zh_CN": "金瓮",
+            "en": "Golden Urn"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9080": {
+          "official": "9080",
+          "asset": "mirror/gift/g9080",
+          "names": {
+            "zh_CN": "生存的里程标",
+            "en": "Milepost of Survival"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9081": {
+          "official": "9081",
+          "asset": "mirror/gift/g9081",
+          "names": {
+            "zh_CN": "信念",
+            "en": "Faith"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9082": {
+          "official": "9082",
+          "asset": "mirror/gift/g9082",
+          "names": {
+            "zh_CN": "缘分残片",
+            "en": "Piece of Relationship"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9083": {
+          "official": "9083",
+          "asset": "mirror/gift/g9083",
+          "names": {
+            "zh_CN": "月之记忆",
+            "en": "Lunar Memory"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9084": {
+          "official": "9084",
+          "asset": "mirror/gift/g9084",
+          "names": {
+            "zh_CN": "古代雕像",
+            "en": "Ancient Effigy"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9085": {
+          "official": "9085",
+          "asset": "mirror/gift/g9085",
+          "names": {
+            "zh_CN": "保密协议",
+            "en": "Non-disclosure Agreement"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9086": {
+          "official": "9086",
+          "asset": "mirror/gift/g9086",
+          "names": {
+            "zh_CN": "残响",
+            "en": "Reverberation"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9087": {
+          "official": "9087",
+          "asset": "mirror/gift/g9087",
+          "names": {
+            "zh_CN": "炽热的智慧",
+            "en": "Burning Intellect"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9088": {
+          "official": "9088",
+          "asset": "mirror/gift/g9088",
+          "names": {
+            "zh_CN": "镇魂",
+            "en": "Soothe the Dead"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9089": {
+          "official": "9089",
+          "asset": "mirror/gift/g9089",
+          "names": {
+            "zh_CN": "锈蚀的笼头",
+            "en": "Rusted Muzzle"
+          },
+          "archetype": "bleed",
+          "preference": "prefer"
+        },
+        "official:9090": {
+          "official": "9090",
+          "asset": "mirror/gift/g9090",
+          "names": {
+            "zh_CN": "血雾",
+            "en": "Bloody Mist"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9091": {
+          "official": "9091",
+          "asset": "mirror/gift/g9091",
+          "names": {
+            "zh_CN": "真理之钟",
+            "en": "Bell of Truth"
+          },
+          "archetype": "tremor",
+          "preference": "prefer"
+        },
+        "official:9092": {
+          "official": "9092",
+          "asset": "mirror/gift/g9092",
+          "names": {
+            "zh_CN": "震颤耦合",
+            "en": "Coupled Oscillation"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9093": {
+          "official": "9093",
+          "asset": "mirror/gift/g9093",
+          "names": {
+            "zh_CN": "荧光灯",
+            "en": "Fluorescent Lamp"
+          },
+          "archetype": "rupture",
+          "preference": "prefer"
+        },
+        "official:9094": {
+          "official": "9094",
+          "asset": "mirror/gift/g9094",
+          "names": {
+            "zh_CN": "恍惚镜",
+            "en": "Enrapturing Trance"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9095": {
+          "official": "9095",
+          "asset": "mirror/gift/g9095",
+          "names": {
+            "zh_CN": "破碎罗盘",
+            "en": "Broken Compass"
+          },
+          "archetype": "sink",
+          "preference": "prefer"
+        },
+        "official:9096": {
+          "official": "9096",
+          "asset": "mirror/gift/g9096",
+          "names": {
+            "zh_CN": "黑色乐谱",
+            "en": "Black Sheet Music"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9097": {
+          "official": "9097",
+          "asset": "mirror/gift/g9097",
+          "names": {
+            "zh_CN": "马蹄铁饰物",
+            "en": "Ornamental Horseshoe"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9098": {
+          "official": "9098",
+          "asset": "mirror/gift/g9098",
+          "names": {
+            "zh_CN": "福袋",
+            "en": "Lucky Pouch"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9099": {
+          "official": "9099",
+          "asset": "mirror/gift/g9099",
+          "names": {
+            "zh_CN": "物理屏蔽力场",
+            "en": "Material Interference Force Field"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9100": {
+          "official": "9100",
+          "asset": "mirror/gift/g9100",
+          "names": {
+            "zh_CN": "第一类永动机",
+            "en": "T-1 Perpetual Motion Machine"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9101": {
+          "official": "9101",
+          "asset": "mirror/gift/g9101",
+          "names": {
+            "zh_CN": "熔化的石蜡",
+            "en": "Melted Paraffin"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9102": {
+          "official": "9102",
+          "asset": "mirror/gift/g9102",
+          "names": {
+            "zh_CN": "偏振光",
+            "en": "Polarization"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9103": {
+          "official": "9103",
+          "asset": "mirror/gift/g9103",
+          "names": {
+            "zh_CN": "郁火",
+            "en": "Pain of Stifled Rage"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9104": {
+          "official": "9104",
+          "asset": "mirror/gift/g9104",
+          "names": {
+            "zh_CN": "火光花",
+            "en": "Ardent Flower"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9105": {
+          "official": "9105",
+          "asset": "mirror/gift/g9105",
+          "names": {
+            "zh_CN": "业火残片",
+            "en": "Fragment of Hellfire"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9106": {
+          "official": "9106",
+          "asset": "mirror/gift/g9106",
+          "names": {
+            "zh_CN": "被扣留的颂歌",
+            "en": "Arrested Hymn"
+          },
+          "archetype": "bleed",
+          "preference": "prefer"
+        },
+        "official:9107": {
+          "official": "9107",
+          "asset": "mirror/gift/g9107",
+          "names": {
+            "zh_CN": "纠缠捆束",
+            "en": "Tangled Bundle"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9108": {
+          "official": "9108",
+          "asset": "mirror/gift/g9108",
+          "names": {
+            "zh_CN": "敬畏",
+            "en": "Awe"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9109": {
+          "official": "9109",
+          "asset": "mirror/gift/g9109",
+          "names": {
+            "zh_CN": "安息之地",
+            "en": "Respite"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9110": {
+          "official": "9110",
+          "asset": "mirror/gift/g9110",
+          "names": {
+            "zh_CN": "魅惑残片",
+            "en": "Fragment of Allurement"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9111": {
+          "official": "9111",
+          "asset": "mirror/gift/g9111",
+          "names": {
+            "zh_CN": "生物剧毒药瓶",
+            "en": "Bio-venom Vial"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9112": {
+          "official": "9112",
+          "asset": "mirror/gift/g9112",
+          "names": {
+            "zh_CN": "剧毒外皮",
+            "en": "Venomous Skin"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9113": {
+          "official": "9113",
+          "asset": "mirror/gift/g9113",
+          "names": {
+            "zh_CN": "酸味的酒香",
+            "en": "Sour Liquor Aroma"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9114": {
+          "official": "9114",
+          "asset": "mirror/gift/g9114",
+          "names": {
+            "zh_CN": "镜反射触觉联觉",
+            "en": "Mirror Tactile Synaesthesia"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9115": {
+          "official": "9115",
+          "asset": "mirror/gift/g9115",
+          "names": {
+            "zh_CN": "齿轮发条",
+            "en": "Clockwork Spring"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9116": {
+          "official": "9116",
+          "asset": "mirror/gift/g9116",
+          "names": {
+            "zh_CN": "惰性残片",
+            "en": "Fragment of Inertia"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9117": {
+          "official": "9117",
+          "asset": "mirror/gift/g9117",
+          "names": {
+            "zh_CN": "有烟火药",
+            "en": "Smoking Gunpowder"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9118": {
+          "official": "9118",
+          "asset": "mirror/gift/g9118",
+          "names": {
+            "zh_CN": "骨桩",
+            "en": "Bone Stake"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9119": {
+          "official": "9119",
+          "asset": "mirror/gift/g9119",
+          "names": {
+            "zh_CN": "破损的雨伞",
+            "en": "Ragged Umbrella"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9120": {
+          "official": "9120",
+          "asset": "mirror/gift/g9120",
+          "names": {
+            "zh_CN": "寻死者",
+            "en": "Deathseeker"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9121": {
+          "official": "9121",
+          "asset": "mirror/gift/g9121",
+          "names": {
+            "zh_CN": "欲望残片",
+            "en": "Fragment of Desire"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9122": {
+          "official": "9122",
+          "asset": "mirror/gift/g9122",
+          "names": {
+            "zh_CN": "古木陷阱",
+            "en": "Eldtree Snare"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9123": {
+          "official": "9123",
+          "asset": "mirror/gift/g9123",
+          "names": {
+            "zh_CN": "破布",
+            "en": "Rags"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9124": {
+          "official": "9124",
+          "asset": "mirror/gift/g9124",
+          "names": {
+            "zh_CN": "庄严",
+            "en": "Grandeur"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9125": {
+          "official": "9125",
+          "asset": "mirror/gift/g9125",
+          "names": {
+            "zh_CN": "彼方之星",
+            "en": "Distant Star"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9126": {
+          "official": "9126",
+          "asset": "mirror/gift/g9126",
+          "names": {
+            "zh_CN": "蚕食残片",
+            "en": "Fragment of Decay"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9127": {
+          "official": "9127",
+          "asset": "mirror/gift/g9127",
+          "names": {
+            "zh_CN": "魔鬼所享",
+            "en": "Devil's Share"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9128": {
+          "official": "9128",
+          "asset": "mirror/gift/g9128",
+          "names": {
+            "zh_CN": "绿色鞘翅",
+            "en": "Emerald Elytra"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9129": {
+          "official": "9129",
+          "asset": "mirror/gift/g9129",
+          "names": {
+            "zh_CN": "陈旧的木雕人偶",
+            "en": "Old Wooden Doll"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9130": {
+          "official": "9130",
+          "asset": "mirror/gift/g9130",
+          "names": {
+            "zh_CN": "留恋",
+            "en": "Finifugality"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9131": {
+          "official": "9131",
+          "asset": "mirror/gift/g9131",
+          "names": {
+            "zh_CN": "骄慢残片",
+            "en": "Fragment of Conceit"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9132": {
+          "official": "9132",
+          "asset": "mirror/gift/g9132",
+          "names": {
+            "zh_CN": "不间断电源装置",
+            "en": "UPS System"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9133": {
+          "official": "9133",
+          "asset": "mirror/gift/g9133",
+          "names": {
+            "zh_CN": "解除限制的除颤仪",
+            "en": "Uncapped Defibrilator"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9134": {
+          "official": "9134",
+          "asset": "mirror/gift/g9134",
+          "names": {
+            "zh_CN": "巡逻用手电筒",
+            "en": "Patrolling Flashlight"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9135": {
+          "official": "9135",
+          "asset": "mirror/gift/g9135",
+          "names": {
+            "zh_CN": "仿造发电机",
+            "en": "Imitative Generator"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9136": {
+          "official": "9136",
+          "asset": "mirror/gift/g9136",
+          "names": {
+            "zh_CN": "摩擦残片",
+            "en": "Fragment of Friction"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9137": {
+          "official": "9137",
+          "asset": "mirror/gift/g9137",
+          "names": {
+            "zh_CN": "手术用刀",
+            "en": "Scalpel"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9138": {
+          "official": "9138",
+          "asset": "mirror/gift/g9138",
+          "names": {
+            "zh_CN": "虚饰的和平",
+            "en": "Deceptive Accord"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9139": {
+          "official": "9139",
+          "asset": "mirror/gift/g9139",
+          "names": {
+            "zh_CN": "裁缝用剪刀",
+            "en": "Tailor's Scissors"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9140": {
+          "official": "9140",
+          "asset": "mirror/gift/g9140",
+          "names": {
+            "zh_CN": "决意",
+            "en": "Resolution"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9141": {
+          "official": "9141",
+          "asset": "mirror/gift/g9141",
+          "names": {
+            "zh_CN": "宣判之刻",
+            "en": "Moment of Sentencing"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9142": {
+          "official": "9142",
+          "asset": "mirror/gift/g9142",
+          "names": {
+            "zh_CN": "切开的记忆",
+            "en": "Sundered Memory"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9143": {
+          "official": "9143",
+          "asset": "mirror/gift/g9143",
+          "names": {
+            "zh_CN": "木工用长钉",
+            "en": "Carpenter's Nail"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9144": {
+          "official": "9144",
+          "asset": "mirror/gift/g9144",
+          "names": {
+            "zh_CN": "曾经的祝福",
+            "en": "Once, A Blessing"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9145": {
+          "official": "9145",
+          "asset": "mirror/gift/g9145",
+          "names": {
+            "zh_CN": "撕裂的弹带",
+            "en": "Torn Bandolier"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9146": {
+          "official": "9146",
+          "asset": "mirror/gift/g9146",
+          "names": {
+            "zh_CN": "磨尖的树枝",
+            "en": "Keenbranch"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9147": {
+          "official": "9147",
+          "asset": "mirror/gift/g9147",
+          "names": {
+            "zh_CN": "洞穿的记忆",
+            "en": "Punctured Memory"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9148": {
+          "official": "9148",
+          "asset": "mirror/gift/g9148",
+          "names": {
+            "zh_CN": "作祟",
+            "en": "Burial Curse"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9149": {
+          "official": "9149",
+          "asset": "mirror/gift/g9149",
+          "names": {
+            "zh_CN": "加压绷带",
+            "en": "Compression Bandage"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9150": {
+          "official": "9150",
+          "asset": "mirror/gift/g9150",
+          "names": {
+            "zh_CN": "时间的枷锁",
+            "en": "Temporal Bridle"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9151": {
+          "official": "9151",
+          "asset": "mirror/gift/g9151",
+          "names": {
+            "zh_CN": "紧握的雕像",
+            "en": "Clasped Sculpture"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9152": {
+          "official": "9152",
+          "asset": "mirror/gift/g9152",
+          "names": {
+            "zh_CN": "粉碎的记忆",
+            "en": "Crushed Memory"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9153": {
+          "official": "9153",
+          "asset": "mirror/gift/g9153",
+          "names": {
+            "zh_CN": "神谕",
+            "en": "Oracle"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9154": {
+          "official": "9154",
+          "asset": "mirror/gift/g9154",
+          "names": {
+            "zh_CN": "强压的重担",
+            "en": "Imposed Weight"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9155": {
+          "official": "9155",
+          "asset": "mirror/gift/g9155",
+          "names": {
+            "zh_CN": "万年炖锅",
+            "en": "Decamillennial Stewpot"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9156": {
+          "official": "9156",
+          "asset": "mirror/gift/g9156",
+          "names": {
+            "zh_CN": "万年炉火",
+            "en": "Decamillennial Hearthflame"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9157": {
+          "official": "9157",
+          "asset": "mirror/gift/g9157",
+          "names": {
+            "zh_CN": "烹饪秘诀书",
+            "en": "Secret Cookbook"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9158": {
+          "official": "9158",
+          "asset": "mirror/gift/g9158",
+          "names": {
+            "zh_CN": "盗来的火焰",
+            "en": "Purloined Flame"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9159": {
+          "official": "9159",
+          "asset": "mirror/gift/g9159",
+          "names": {
+            "zh_CN": "蜜拉卡",
+            "en": "Millarca"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9160": {
+          "official": "9160",
+          "asset": "mirror/gift/g9160",
+          "names": {
+            "zh_CN": "撕裂的血囊",
+            "en": "Ruptured Blood Sac"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9161": {
+          "official": "9161",
+          "asset": "mirror/gift/g9161",
+          "names": {
+            "zh_CN": "虔诚",
+            "en": "Devotion"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9162": {
+          "official": "9162",
+          "asset": "mirror/gift/g9162",
+          "names": {
+            "zh_CN": "失血性休克",
+            "en": "Hemorrhagic Shock"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9163": {
+          "official": "9163",
+          "asset": "mirror/gift/g9163",
+          "names": {
+            "zh_CN": "宝石振子",
+            "en": "Gemstone Oscillator"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9164": {
+          "official": "9164",
+          "asset": "mirror/gift/g9164",
+          "names": {
+            "zh_CN": "摇晃的酒桶",
+            "en": "Wobbling Keg"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9165": {
+          "official": "9165",
+          "asset": "mirror/gift/g9165",
+          "names": {
+            "zh_CN": "啮合的齿轮",
+            "en": "Interlocked Cogs"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9168": {
+          "official": "9168",
+          "asset": "mirror/gift/g9168",
+          "names": {
+            "zh_CN": "终末的碎片",
+            "en": "Shard of Apocalypse"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9169": {
+          "official": "9169",
+          "asset": "mirror/gift/g9169",
+          "names": {
+            "zh_CN": "荆棘捕绳",
+            "en": "Thorny Rope Cuffs"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9170": {
+          "official": "9170",
+          "asset": "mirror/gift/g9170",
+          "names": {
+            "zh_CN": "奇怪的石像",
+            "en": "Eerie Effigy"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9171": {
+          "official": "9171",
+          "asset": "mirror/gift/g9171",
+          "names": {
+            "zh_CN": "破灭",
+            "en": "Ruin"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9172": {
+          "official": "9172",
+          "asset": "mirror/gift/g9172",
+          "names": {
+            "zh_CN": "如歌",
+            "en": "Cantabile"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9173": {
+          "official": "9173",
+          "asset": "mirror/gift/g9173",
+          "names": {
+            "zh_CN": "褪色的外套",
+            "en": "Faded Overcoat"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9174": {
+          "official": "9174",
+          "asset": "mirror/gift/g9174",
+          "names": {
+            "zh_CN": "缠结的骨片",
+            "en": "Tangled Bones"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9175": {
+          "official": "9175",
+          "asset": "mirror/gift/g9175",
+          "names": {
+            "zh_CN": "浪景球",
+            "en": "Surging Globe"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9176": {
+          "official": "9176",
+          "asset": "mirror/gift/g9176",
+          "names": {
+            "zh_CN": "袭来的浪潮",
+            "en": "Impending Wave"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9177": {
+          "official": "9177",
+          "asset": "mirror/gift/g9177",
+          "names": {
+            "zh_CN": "某日的记忆",
+            "en": "Recollection of a Certain Day"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9178": {
+          "official": "9178",
+          "asset": "mirror/gift/g9178",
+          "names": {
+            "zh_CN": "天使所私",
+            "en": "Angel's Cut"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9179": {
+          "official": "9179",
+          "asset": "mirror/gift/g9179",
+          "names": {
+            "zh_CN": "追忆",
+            "en": "Reminiscence"
+          },
+          "archetype": "poise",
+          "preference": "prefer"
+        },
+        "official:9180": {
+          "official": "9180",
+          "asset": "mirror/gift/g9180",
+          "names": {
+            "zh_CN": "桶装烈酒",
+            "en": "Cask Spirits"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9181": {
+          "official": "9181",
+          "asset": "mirror/gift/g9181",
+          "names": {
+            "zh_CN": "微型电线杆",
+            "en": "Miniature Telepole"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9182": {
+          "official": "9182",
+          "asset": "mirror/gift/g9182",
+          "names": {
+            "zh_CN": "1B型八角螺栓",
+            "en": "T-1B Octagonal Bolt"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9183": {
+          "official": "9183",
+          "asset": "mirror/gift/g9183",
+          "names": {
+            "zh_CN": "绝缘子",
+            "en": "Insulator"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9184": {
+          "official": "9184",
+          "asset": "mirror/gift/g9184",
+          "names": {
+            "zh_CN": "第五类永动机",
+            "en": "T-5 Perpetual Motion Machine"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9185": {
+          "official": "9185",
+          "asset": "mirror/gift/g9185",
+          "names": {
+            "zh_CN": "返利礼券",
+            "en": "Rebate Token"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9186": {
+          "official": "9186",
+          "asset": "mirror/gift/g9186",
+          "names": {
+            "zh_CN": "新品小册",
+            "en": "New Release Pamphlet"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9187": {
+          "official": "9187",
+          "asset": "mirror/gift/g9187",
+          "names": {
+            "zh_CN": "特别目录",
+            "en": "Special Catalogue"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9188": {
+          "official": "9188",
+          "asset": "mirror/gift/g9188",
+          "names": {
+            "zh_CN": "预约优惠券",
+            "en": "Pre-order Discount"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9189": {
+          "official": "9189",
+          "asset": "mirror/gift/g9189",
+          "names": {
+            "zh_CN": "翻新的商品",
+            "en": "Renewed Merch"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9190": {
+          "official": "9190",
+          "asset": "mirror/gift/g9190",
+          "names": {
+            "zh_CN": "试用计划指南",
+            "en": "Trial Plan Guide"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9191": {
+          "official": "9191",
+          "asset": "mirror/gift/g9191",
+          "names": {
+            "zh_CN": "贵宾卡",
+            "en": "Prestige Card"
+          },
+          "archetype": "keywordless",
+          "preference": "prefer"
+        },
+        "official:9192": {
+          "official": "9192",
+          "asset": "mirror/gift/g9192",
+          "names": {
+            "zh_CN": "重叠的创可贴",
+            "en": "Layered Bandages"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9193": {
+          "official": "9193",
+          "asset": "mirror/gift/g9193",
+          "names": {
+            "zh_CN": "磨损的砥石",
+            "en": "Overused Whetstone"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9194": {
+          "official": "9194",
+          "asset": "mirror/gift/g9194",
+          "names": {
+            "zh_CN": "拐杖短剑",
+            "en": "Short Cane Sword"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9195": {
+          "official": "9195",
+          "asset": "mirror/gift/g9195",
+          "names": {
+            "zh_CN": "云纹鹤颈瓶",
+            "en": "Cloudpattern Gourd Bottle"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9196": {
+          "official": "9196",
+          "asset": "mirror/gift/g9196",
+          "names": {
+            "zh_CN": "破碎的巨剑",
+            "en": "Broken Greatsword"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9197": {
+          "official": "9197",
+          "asset": "mirror/gift/g9197",
+          "names": {
+            "zh_CN": "高弹性钢鞋",
+            "en": "High-tensility Shoes"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9198": {
+          "official": "9198",
+          "asset": "mirror/gift/g9198",
+          "names": {
+            "zh_CN": "见证的羽饰",
+            "en": "Plume of Proof"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9199": {
+          "official": "9199",
+          "asset": "mirror/gift/g9199",
+          "names": {
+            "zh_CN": "磨破的衣袖",
+            "en": "Torn Hems"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9200": {
+          "official": "9200",
+          "asset": "mirror/gift/g9200",
+          "names": {
+            "zh_CN": "决斗教材第三卷",
+            "en": "Dueling Manual Book 3"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9201": {
+          "official": "9201",
+          "asset": "mirror/gift/g9201",
+          "names": {
+            "zh_CN": "次元分类回收箱",
+            "en": "Dimensional Recycle Bin"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9202": {
+          "official": "9202",
+          "asset": "mirror/gift/g9202",
+          "names": {
+            "zh_CN": "口袋助记卡",
+            "en": "Pocket Flashcards"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9203": {
+          "official": "9203",
+          "asset": "mirror/gift/g9203",
+          "names": {
+            "zh_CN": "次元知觉变体",
+            "en": "Dimensional Perception Modifier"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9204": {
+          "official": "9204",
+          "asset": "mirror/gift/g9204",
+          "names": {
+            "zh_CN": "复仇账簿",
+            "en": "The Book of Vengeance"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9206": {
+          "official": "9206",
+          "asset": "mirror/gift/g9206",
+          "names": {
+            "zh_CN": "血香降临",
+            "en": "Sanguine Fragrance Descends"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9207": {
+          "official": "9207",
+          "asset": "mirror/gift/g9207",
+          "names": {
+            "zh_CN": "概率与选择",
+            "en": "Chance & Choice"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9209": {
+          "official": "9209",
+          "asset": "mirror/gift/g9209",
+          "names": {
+            "zh_CN": "献给热爱都市的你",
+            "en": "For You Who Love the City"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9210": {
+          "official": "9210",
+          "asset": "mirror/gift/g9210",
+          "names": {
+            "zh_CN": "松肉锤",
+            "en": "Meat Tenderizer"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9215": {
+          "official": "9215",
+          "asset": "mirror/gift/g9215",
+          "names": {
+            "zh_CN": "红领带",
+            "en": "Red Necktie"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9219": {
+          "official": "9219",
+          "asset": "mirror/gift/g9219",
+          "names": {
+            "zh_CN": "万能工具",
+            "en": "Omni-tool"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9220": {
+          "official": "9220",
+          "asset": "mirror/gift/g9220",
+          "names": {
+            "zh_CN": "被盗的收尾人杂志",
+            "en": "Stolen Fixer Magazine"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9221": {
+          "official": "9221",
+          "asset": "mirror/gift/g9221",
+          "names": {
+            "zh_CN": "热丝武器",
+            "en": "Thermal Weapon"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9222": {
+          "official": "9222",
+          "asset": "mirror/gift/g9222",
+          "names": {
+            "zh_CN": "空白画布",
+            "en": "Pure-white Canvas"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9226": {
+          "official": "9226",
+          "asset": "mirror/gift/g9226",
+          "names": {
+            "zh_CN": "某人的青刀",
+            "en": "Someone's Azure Blade"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9233": {
+          "official": "9233",
+          "asset": "mirror/gift/g9233",
+          "names": {
+            "zh_CN": "夹杂着噪音的对讲机",
+            "en": "Staticky Two-way Radio"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9234": {
+          "official": "9234",
+          "asset": "mirror/gift/g9234",
+          "names": {
+            "zh_CN": "喙形项链",
+            "en": "Beak-shaped Necklace"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9236": {
+          "official": "9236",
+          "asset": "mirror/gift/g9236",
+          "names": {
+            "zh_CN": "泛音",
+            "en": "Harmonics"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9237": {
+          "official": "9237",
+          "asset": "mirror/gift/g9237",
+          "names": {
+            "zh_CN": "行进贝斯",
+            "en": "Walking Bass"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9238": {
+          "official": "9238",
+          "asset": "mirror/gift/g9238",
+          "names": {
+            "zh_CN": "粉红花瓣",
+            "en": "Pink Petals"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9240": {
+          "official": "9240",
+          "asset": "mirror/gift/g9240",
+          "names": {
+            "zh_CN": "蜂王浆香水",
+            "en": "Royal Jelly Perfume"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9260": {
+          "official": "9260",
+          "asset": "mirror/gift/g9260",
+          "names": {
+            "zh_CN": "作品：跃动",
+            "en": "Artwork: Pulsation"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9267": {
+          "official": "9267",
+          "asset": "mirror/gift/g9267",
+          "names": {
+            "zh_CN": "灼热的铜管",
+            "en": "Searing Brass"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9269": {
+          "official": "9269",
+          "asset": "mirror/gift/g9269",
+          "names": {
+            "zh_CN": "登场专用音响",
+            "en": "Boombox of Dramatic Entrances"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9273": {
+          "official": "9273",
+          "asset": "mirror/gift/g9273",
+          "names": {
+            "zh_CN": "赤红纠缠的蜘蛛巢",
+            "en": "Spiderweb Entangled in Red"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9275": {
+          "official": "9275",
+          "asset": "mirror/gift/g9275",
+          "names": {
+            "zh_CN": "N公司定格小队的包",
+            "en": "N Corp. Service des Clous Briefcase"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9282": {
+          "official": "9282",
+          "asset": "mirror/gift/g9282",
+          "names": {
+            "zh_CN": "翼形蜡烛",
+            "en": "Wing-shaped Waxen Candle"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9284": {
+          "official": "9284",
+          "asset": "mirror/gift/g9284",
+          "names": {
+            "zh_CN": "过时的红派服饰",
+            "en": "Out-of-style Rouge Clothing"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9285": {
+          "official": "9285",
+          "asset": "mirror/gift/g9285",
+          "names": {
+            "zh_CN": "碳酸饮料",
+            "en": "Soda Pop"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9286": {
+          "official": "9286",
+          "asset": "mirror/gift/g9286",
+          "names": {
+            "zh_CN": "黑派品牌世家休闲裤",
+            "en": "Maison du Noir Slacks"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9287": {
+          "official": "9287",
+          "asset": "mirror/gift/g9287",
+          "names": {
+            "zh_CN": "黑派玛丽珍鞋",
+            "en": "Le Noir Mary Janes"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9288": {
+          "official": "9288",
+          "asset": "mirror/gift/g9288",
+          "names": {
+            "zh_CN": "裁缝之王的珠针",
+            "en": "Straight Pin of the King of Needleworks"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9289": {
+          "official": "9289",
+          "asset": "mirror/gift/g9289",
+          "names": {
+            "zh_CN": "软骨",
+            "en": "Cartilage"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9292": {
+          "official": "9292",
+          "asset": "mirror/gift/g9292",
+          "names": {
+            "zh_CN": "榜样",
+            "en": "Role Model"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9293": {
+          "official": "9293",
+          "asset": "mirror/gift/g9293",
+          "names": {
+            "zh_CN": "精心分类的药材",
+            "en": "Carefully-selected Medicinal Herbs"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9298": {
+          "official": "9298",
+          "asset": "mirror/gift/g9298",
+          "names": {
+            "zh_CN": "黑色三角帽",
+            "en": "Black Tricorne"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9299": {
+          "official": "9299",
+          "asset": "mirror/gift/g9299",
+          "names": {
+            "zh_CN": "身体适应用装置",
+            "en": "Backup Body Adaptation Device"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9300": {
+          "official": "9300",
+          "asset": "mirror/gift/g9300",
+          "names": {
+            "zh_CN": "折断的枪尖",
+            "en": "Broken Spearhead"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9403": {
+          "official": "9403",
+          "asset": "mirror/gift/g9403",
+          "names": {
+            "zh_CN": "黑檀胸针",
+            "en": "Ebony Brooch"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9404": {
+          "official": "9404",
+          "asset": "mirror/gift/g9404",
+          "names": {
+            "zh_CN": "封装蛆虫",
+            "en": "Contained Maggots"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9408": {
+          "official": "9408",
+          "asset": "mirror/gift/g9408",
+          "names": {
+            "zh_CN": "鬼附鞋",
+            "en": "Haunted Shoes"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9409": {
+          "official": "9409",
+          "asset": "mirror/gift/g9409",
+          "names": {
+            "zh_CN": "冰封的哀嚎",
+            "en": "Frozen Cries"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9413": {
+          "official": "9413",
+          "asset": "mirror/gift/g9413",
+          "names": {
+            "zh_CN": "钉与锤之书",
+            "en": "Nagel und Hammer Scriptures"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9414": {
+          "official": "9414",
+          "asset": "mirror/gift/g9414",
+          "names": {
+            "zh_CN": "血红鬃毛",
+            "en": "Blood-red Mane"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9415": {
+          "official": "9415",
+          "asset": "mirror/gift/g9415",
+          "names": {
+            "zh_CN": "污秽",
+            "en": "Squalidity"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9419": {
+          "official": "9419",
+          "asset": "mirror/gift/g9419",
+          "names": {
+            "zh_CN": "山茶花枝",
+            "en": "Spicebush Branch"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9420": {
+          "official": "9420",
+          "asset": "mirror/gift/g9420",
+          "names": {
+            "zh_CN": "万花筒",
+            "en": "Kaleidoscope"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9423": {
+          "official": "9423",
+          "asset": "mirror/gift/g9423",
+          "names": {
+            "zh_CN": "破碎的眼镜",
+            "en": "Broken Glasses"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9427": {
+          "official": "9427",
+          "asset": "mirror/gift/g9427",
+          "names": {
+            "zh_CN": "守镇鱼叉",
+            "en": "Town-protecting Harpoon"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9428": {
+          "official": "9428",
+          "asset": "mirror/gift/g9428",
+          "names": {
+            "zh_CN": "鲸心",
+            "en": "Cetacean Heart"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9429": {
+          "official": "9429",
+          "asset": "mirror/gift/g9429",
+          "names": {
+            "zh_CN": "捕鲸枪义腿",
+            "en": "Harpoon Prosthetic Leg"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9433": {
+          "official": "9433",
+          "asset": "mirror/gift/g9433",
+          "names": {
+            "zh_CN": "首席管家的秘籍",
+            "en": "Chief Butler's Secret Arts"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9439": {
+          "official": "9439",
+          "asset": "mirror/gift/g9439",
+          "names": {
+            "zh_CN": "吞噬一切的魔方",
+            "en": "Devouring Cube"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9440": {
+          "official": "9440",
+          "asset": "mirror/gift/g9440",
+          "names": {
+            "zh_CN": "游行的面具",
+            "en": "Mask of the Parade"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9701": {
+          "official": "9701",
+          "asset": "mirror/gift/g9701",
+          "names": {
+            "zh_CN": "火热多汁琵琶腿",
+            "en": "Hot ‘n Juicy Drumstick"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9702": {
+          "official": "9702",
+          "asset": "mirror/gift/g9702",
+          "names": {
+            "zh_CN": "干巴柴涩鸡胸肉",
+            "en": "Dry-to-the-Bone Breast"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9703": {
+          "official": "9703",
+          "asset": "mirror/gift/g9703",
+          "names": {
+            "zh_CN": "探戈鸡酱料",
+            "en": "Tango Marinade"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9704": {
+          "official": "9704",
+          "asset": "mirror/gift/g9704",
+          "names": {
+            "zh_CN": "脏污的针与线",
+            "en": "Contaminated Needle & Thread"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9705": {
+          "official": "9705",
+          "asset": "mirror/gift/g9705",
+          "names": {
+            "zh_CN": "锐利的针与线",
+            "en": "Sharp Needle & Thread"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9706": {
+          "official": "9706",
+          "asset": "mirror/gift/g9706",
+          "names": {
+            "zh_CN": "沾染油污的扳手",
+            "en": "Oil-gunked Spanner"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9709": {
+          "official": "9709",
+          "asset": "mirror/gift/g9709",
+          "names": {
+            "zh_CN": "毛球帽",
+            "en": "Pom-pom Hat"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9710": {
+          "official": "9710",
+          "asset": "mirror/gift/g9710",
+          "names": {
+            "zh_CN": "巨大的礼物袋",
+            "en": "Huge Gift Sack"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9711": {
+          "official": "9711",
+          "asset": "mirror/gift/g9711",
+          "names": {
+            "zh_CN": "悲伤的毛绒玩偶",
+            "en": "Sad Plushie"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9712": {
+          "official": "9712",
+          "asset": "mirror/gift/g9712",
+          "names": {
+            "zh_CN": "黑色账簿",
+            "en": "Black Ledger"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9713": {
+          "official": "9713",
+          "asset": "mirror/gift/g9713",
+          "names": {
+            "zh_CN": "锈蚀的刀柄",
+            "en": "Rusted Hilt"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9714": {
+          "official": "9714",
+          "asset": "mirror/gift/g9714",
+          "names": {
+            "zh_CN": "破碎的刀刃",
+            "en": "Fractured Blade"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9715": {
+          "official": "9715",
+          "asset": "mirror/gift/g9715",
+          "names": {
+            "zh_CN": "损坏的刀刃",
+            "en": "Broken Blade"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9716": {
+          "official": "9716",
+          "asset": "mirror/gift/g9716",
+          "names": {
+            "zh_CN": "红色流苏",
+            "en": "Red Tassel"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9717": {
+          "official": "9717",
+          "asset": "mirror/gift/g9717",
+          "names": {
+            "zh_CN": "壮观",
+            "en": "Sublimity"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9719": {
+          "official": "9719",
+          "asset": "mirror/gift/g9719",
+          "names": {
+            "zh_CN": "破损的斗笠",
+            "en": "Ragged Bamboo Hat"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9720": {
+          "official": "9720",
+          "asset": "mirror/gift/g9720",
+          "names": {
+            "zh_CN": "陈旧的长袍",
+            "en": "Old Dopo Robe"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9724": {
+          "official": "9724",
+          "asset": "mirror/gift/g9724",
+          "names": {
+            "zh_CN": "蚀刻的指针",
+            "en": "Etched Clock Hands"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9726": {
+          "official": "9726",
+          "asset": "mirror/gift/g9726",
+          "names": {
+            "zh_CN": "涓滴之杯",
+            "en": "Chalice of Trickle-down"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9744": {
+          "official": "9744",
+          "asset": "mirror/gift/g9744",
+          "names": {
+            "zh_CN": "孝心",
+            "en": "Filial Love"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9745": {
+          "official": "9745",
+          "asset": "mirror/gift/g9745",
+          "names": {
+            "zh_CN": "错位的晶体管",
+            "en": "Misaligned Transistor"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9747": {
+          "official": "9747",
+          "asset": "mirror/gift/g9747",
+          "names": {
+            "zh_CN": "泄露的脑啡肽",
+            "en": "Leaked Enkephalin"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9748": {
+          "official": "9748",
+          "asset": "mirror/gift/g9748",
+          "names": {
+            "zh_CN": "苦难",
+            "en": "Hardship"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9749": {
+          "official": "9749",
+          "asset": "mirror/gift/g9749",
+          "names": {
+            "zh_CN": "荆棘头冠",
+            "en": "Crown of Thorns"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9750": {
+          "official": "9750",
+          "asset": "mirror/gift/g9750",
+          "names": {
+            "zh_CN": "安息",
+            "en": "Rest"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9753": {
+          "official": "9753",
+          "asset": "mirror/gift/g9753",
+          "names": {
+            "zh_CN": "节拍器",
+            "en": "Metronome"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9754": {
+          "official": "9754",
+          "asset": "mirror/gift/g9754",
+          "names": {
+            "zh_CN": "枷锁",
+            "en": "Bridle"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9757": {
+          "official": "9757",
+          "asset": "mirror/gift/g9757",
+          "names": {
+            "zh_CN": "对羊接地插头",
+            "en": "Anti-Ovine Grounding Plug"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9759": {
+          "official": "9759",
+          "asset": "mirror/gift/g9759",
+          "names": {
+            "zh_CN": "熄灭的提灯",
+            "en": "Snuffed Lantern"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9760": {
+          "official": "9760",
+          "asset": "mirror/gift/g9760",
+          "names": {
+            "zh_CN": "熄灭的烛台",
+            "en": "Snuffed Candlestick"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9762": {
+          "official": "9762",
+          "asset": "mirror/gift/g9762",
+          "names": {
+            "zh_CN": "包装盒",
+            "en": "Packaging Box"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9763": {
+          "official": "9763",
+          "asset": "mirror/gift/g9763",
+          "names": {
+            "zh_CN": "包装缎带",
+            "en": "Packaging Ribbon"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9766": {
+          "official": "9766",
+          "asset": "mirror/gift/g9766",
+          "names": {
+            "zh_CN": "默示契约更新",
+            "en": "Implicit Contract Renewal"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9767": {
+          "official": "9767",
+          "asset": "mirror/gift/g9767",
+          "names": {
+            "zh_CN": "黑焰烟斗",
+            "en": "Darkflame Smoking Pipe"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9768": {
+          "official": "9768",
+          "asset": "mirror/gift/g9768",
+          "names": {
+            "zh_CN": "平等",
+            "en": "Equalizer"
+          },
+          "archetype": "pierce",
+          "preference": "default"
+        },
+        "official:9769": {
+          "official": "9769",
+          "asset": "mirror/gift/g9769",
+          "names": {
+            "zh_CN": "迅捷指挥",
+            "en": "Swift Command"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9770": {
+          "official": "9770",
+          "asset": "mirror/gift/g9770",
+          "names": {
+            "zh_CN": "齿轮碎片",
+            "en": "Gear Shrapnel"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9771": {
+          "official": "9771",
+          "asset": "mirror/gift/g9771",
+          "names": {
+            "zh_CN": "近身格斗术教材",
+            "en": "CQC Manual"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9773": {
+          "official": "9773",
+          "asset": "mirror/gift/g9773",
+          "names": {
+            "zh_CN": "荆棘战斗靴",
+            "en": "Spiked Combat Boots"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9777": {
+          "official": "9777",
+          "asset": "mirror/gift/g9777",
+          "names": {
+            "zh_CN": "细枝",
+            "en": "Twigs"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9781": {
+          "official": "9781",
+          "asset": "mirror/gift/g9781",
+          "names": {
+            "zh_CN": "木质酒杯",
+            "en": "Hardwood Liquor Cup"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9782": {
+          "official": "9782",
+          "asset": "mirror/gift/g9782",
+          "names": {
+            "zh_CN": "陈旧的刀柄",
+            "en": "Worn Hilt"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9786": {
+          "official": "9786",
+          "asset": "mirror/gift/g9786",
+          "names": {
+            "zh_CN": "强化纹身-中指",
+            "en": "Enh. Tattoos - The Middle"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9788": {
+          "official": "9788",
+          "asset": "mirror/gift/g9788",
+          "names": {
+            "zh_CN": "卯足",
+            "en": "Harestride"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9789": {
+          "official": "9789",
+          "asset": "mirror/gift/g9789",
+          "names": {
+            "zh_CN": "忠义锁链",
+            "en": "Chains of Loyalty"
+          },
+          "archetype": "blunt",
+          "preference": "default"
+        },
+        "official:9794": {
+          "official": "9794",
+          "asset": "mirror/gift/g9794",
+          "names": {
+            "zh_CN": "满满当当的燃料罐",
+            "en": "Swishing Fuel Tank"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9796": {
+          "official": "9796",
+          "asset": "mirror/gift/g9796",
+          "names": {
+            "zh_CN": "悲闷的吐息",
+            "en": "Sorrowful Exhale"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9798": {
+          "official": "9798",
+          "asset": "mirror/gift/g9798",
+          "names": {
+            "zh_CN": "贪欲之棘",
+            "en": "Coveting Thorn"
+          },
+          "archetype": "bleed",
+          "preference": "default"
+        },
+        "official:9799": {
+          "official": "9799",
+          "asset": "mirror/gift/g9799",
+          "names": {
+            "zh_CN": "某种哲学",
+            "en": "A Certain Philosophy"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9802": {
+          "official": "9802",
+          "asset": "mirror/gift/g9802",
+          "names": {
+            "zh_CN": "电击斧",
+            "en": "Lightning Axe"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9804": {
+          "official": "9804",
+          "asset": "mirror/gift/g9804",
+          "names": {
+            "zh_CN": "水中月",
+            "en": "Moon in the Water"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
+        "official:9805": {
+          "official": "9805",
+          "asset": "mirror/gift/g9805",
+          "names": {
+            "zh_CN": "灰色星座的加护",
+            "en": "Ashen Constellation's Blessing"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9806": {
+          "official": "9806",
+          "asset": "mirror/gift/g9806",
+          "names": {
+            "zh_CN": "未被选中之人",
+            "en": "The Unchosen"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9807": {
+          "official": "9807",
+          "asset": "mirror/gift/g9807",
+          "names": {
+            "zh_CN": "泪锋之剑",
+            "en": "Sword Sharpened with Tears"
+          },
+          "archetype": "sink",
+          "preference": "default"
+        },
+        "official:9808": {
+          "official": "9808",
+          "asset": "mirror/gift/g9808",
+          "names": {
+            "zh_CN": "魔法少女的爱之礼物",
+            "en": "Magical Girl's Lovely Gift"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9809": {
+          "official": "9809",
+          "asset": "mirror/gift/g9809",
+          "names": {
+            "zh_CN": "可用之处已尽，郁积的憎恶",
+            "en": "Spent Use, Forming Hate"
+          },
+          "archetype": "charge",
+          "preference": "default"
+        },
+        "official:9810": {
+          "official": "9810",
+          "asset": "mirror/gift/g9810",
+          "names": {
+            "zh_CN": "精神屏蔽力场",
+            "en": "Trauma Shield"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9811": {
+          "official": "9811",
+          "asset": "mirror/gift/g9811",
+          "names": {
+            "zh_CN": "价值处置",
+            "en": "Value Disposal"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9812": {
+          "official": "9812",
+          "asset": "mirror/gift/g9812",
+          "names": {
+            "zh_CN": "交织的时间",
+            "en": "Interlinked Time"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9813": {
+          "official": "9813",
+          "asset": "mirror/gift/g9813",
+          "names": {
+            "zh_CN": "紧急授予型搜查官徽章",
+            "en": "Emergency Investigator Badge"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9817": {
+          "official": "9817",
+          "asset": "mirror/gift/g9817",
+          "names": {
+            "zh_CN": "蓝星碎片",
+            "en": "Blue Starshard"
+          },
+          "archetype": "sink",
+          "preference": "prefer"
+        },
+        "official:9819": {
+          "official": "9819",
+          "asset": "mirror/gift/g9819",
+          "names": {
+            "zh_CN": "血炎刀",
+            "en": "Bloodflame Sword"
+          },
+          "archetype": "burn",
+          "preference": "default"
+        },
+        "official:9820": {
+          "official": "9820",
+          "asset": "mirror/gift/g9820",
+          "names": {
+            "zh_CN": "黑铁马胄",
+            "en": "Blackiron Barding"
+          },
+          "archetype": "tremor",
+          "preference": "default"
+        },
+        "official:9821": {
+          "official": "9821",
+          "asset": "mirror/gift/g9821",
+          "names": {
+            "zh_CN": "蒙蔽心扉的红布",
+            "en": "Red Cloth that Closes the Heart"
+          },
+          "archetype": "slash",
+          "preference": "default"
+        },
+        "official:9822": {
+          "official": "9822",
+          "asset": "mirror/gift/g9822",
+          "names": {
+            "zh_CN": "品德 - 智",
+            "en": "Virtue - Zhi (智)"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9823": {
+          "official": "9823",
+          "asset": "mirror/gift/g9823",
+          "names": {
+            "zh_CN": "品德 - 勇",
+            "en": "Virtue - Yong (勇)"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9826": {
+          "official": "9826",
+          "asset": "mirror/gift/g9826",
+          "names": {
+            "zh_CN": "绍兴酒",
+            "en": "Shaoxing Wine"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9991": {
+          "official": "9991",
+          "asset": "mirror/gift/g9991",
+          "names": {
+            "zh_CN": "黯淡的残影",
+            "en": "Dark Vestige"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9992": {
+          "official": "9992",
+          "asset": "mirror/gift/g9992",
+          "names": {
+            "zh_CN": "微茫的残影",
+            "en": "Faint Vestige"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9993": {
+          "official": "9993",
+          "asset": "mirror/gift/g9993",
+          "names": {
+            "zh_CN": "闪耀的残影",
+            "en": "Twinkling Vestige"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        },
+        "official:9994": {
+          "official": "9994",
+          "asset": "mirror/gift/g9994",
+          "names": {
+            "zh_CN": "辉煌的残影",
+            "en": "Brilliant Vestige"
+          },
+          "archetype": "keywordless",
+          "preference": "default"
+        }
+      },
+      "layout": 3
     },
     "star_levels": {
       "star_of_the_beginning": 0,
@@ -392,7 +3616,8 @@
       "star_shower",
       "binary_star_shop",
       "favor_of_the_nebulae",
-      "starlight_guidance"
+      "starlight_guidance",
+      "perfected_possibility"
     ],
     "theme_packs": {
       "preferences": {
