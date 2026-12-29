@@ -74,6 +74,17 @@ def owner(tmp_path, app, monkeypatch, request):
                               if f'PAGE_ID = "{identity}"' in path.read_text("utf-8").splitlines())
                 shutil.copytree(source.parent, root / "pages" / identity)
         UserSettings(root).save_task("exp", True, 6)
+    elif getattr(request, "param", None) == "standalone":
+        fixture = tmp_path / "standalone"
+        shutil.copytree(EXAMPLE, fixture)
+        plan = fixture / "plan.py"
+        tasks = [{"id": "stamina", "name": "Convert", "names": {"zh_CN": "体力转换"}, "show_task_count": False},
+                 {"id": "repeat", "name": "Repeat", "show_task_count": True}]
+        plan.write_text(plan.read_text("utf8").replace('SUPPORTED_TASK_IDS = ["sample.loop"]',
+                                                     f"PLAN_TASKS = {tasks!r}"), "utf8")
+        manifest = fixture / "manifest.json"
+        for page in (root / "pages").glob("*.py"):
+            page.unlink()
     elif getattr(request, "param", False):
         from lalc.limbus_network import PAGE_FILENAME, TASK_ID
         page = Path(__file__).resolve().parents[1] / "babel_resources/page/page.py"
@@ -993,3 +1004,48 @@ def test_localization_entry(owner, monkeypatch):
     user.sync_localization()
     assert mirror._theme_packs._mapping == data
     assert "2026122501" in user.llc_info.text()
+
+
+@pytest.mark.parametrize("owner", ["standalone"], indirect=True)
+def test_plan_tasks_without_pages(owner):
+    """无页面也能选择单次与计次任务，并冻结到序列。"""
+    user = owner.user
+    assert not user.business_pages
+    assert user.current_supported == ("stamina", "repeat")
+    assert not user.task_warning.text()
+    editor = user.editor
+    editor.mode(True)
+    editor.select_item(0)
+    assert editor.settings.isHidden() and editor.count.isHidden()
+    assert user.plan_snapshot()["task_repetitions"] == {"stamina": 1, "repeat": 0}
+    editor.select_item(1)
+    editor.count.setValue(4)
+    assert user.plan_snapshot()["task_repetitions"] == {"stamina": 0, "repeat": 4}
+    editor.mode(False)
+    editor.append("repeat")
+    steps, pages = user.plan_snapshot()["_sequence"]
+    assert [s["id"] for s in steps] == ["stamina", "repeat"]
+    assert pages == {"stamina": (None, False), "repeat": (None, True)}
+    from lalc.sequences import freeze_steps
+    frozen = freeze_steps(steps, dict.fromkeys(user.current_supported, 0), {}, pages)
+    assert [state.task_repetitions for state, _ in frozen] == [
+        {"stamina": 1, "repeat": 0}, {"stamina": 0, "repeat": 4}]
+    assert all(not state.settings and order is None for state, order in frozen)
+
+
+def test_plan_task_overrides_legacy_page(tmp_path):
+    """升级时允许旧 ID 和页面继续存在，单次语义由 Plan 决定。"""
+    from types import SimpleNamespace
+    task = dict(id="legacy", name="Run", show_task_count=False)
+    ids = plan_task_ids(f'SUPPORTED_TASK_IDS = ["legacy"]\nPLAN_TASKS = [{task!r}]')
+    assert ids == ("legacy",)
+    store = UserSettings(tmp_path)
+    store.save_task("legacy", True, 7)
+    page = SimpleNamespace(tasks=[dict(task, show_task_count=True)])
+    assert task_inputs([page], ids, store, [task]) == ({"legacy": 1}, {}, [])
+    assert task_inputs([page], ids, store)[0] == {"legacy": 7}
+    for invalid in ([task, task], [dict(task, id="limbus.network")], [dict(task, show_task_count=1)]):
+        with pytest.raises(ValueError):
+            plan_task_ids(f"PLAN_TASKS = {invalid!r}")
+    with pytest.raises(ValueError):
+        plan_task_ids("PLAN_TASKS = build_tasks()")

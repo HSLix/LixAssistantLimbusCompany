@@ -16,6 +16,7 @@ import uuid
 from typing import Any, Callable
 
 from .assets import AssetLibrary
+from .task_definitions import validate_tasks
 from .process_lock import ProcessLock
 from .runtime import _strict_json, atomic_write_json
 from .page_packages import page_entries, page_entry, resource_path
@@ -97,27 +98,6 @@ class PageAvailability:
             disabled.add(filename)
         atomic_write_json(self.path, sorted(disabled))
         self.disabled = sorted(disabled)
-
-
-def validate_tasks(tasks):
-    """校验单页任务声明；ID 全局唯一性由注册检查负责。"""
-    if type(tasks) is not list:
-        raise ValueError("TASKS 必须为列表。")
-    ids = set()
-    for task in tasks:
-        if (type(task) is not dict or not {"id", "name", "show_task_count"} <= task.keys()
-                or task.keys() - {"id", "name", "show_task_count", "names"}
-                or any(type(task[key]) is not str or not task[key].strip() for key in ("id", "name"))
-                or type(task["show_task_count"]) is not bool):
-            raise ValueError("TASKS 项必须声明 id、name 和布尔 show_task_count。")
-        names = task.get("names", {})
-        if (type(names) is not dict or any(key not in {"zh_CN", "en_US"} or
-                type(value) is not str or not value.strip() for key, value in names.items())):
-            raise ValueError("TASKS names 必须为中英文非空名称映射。")
-        if task["id"] in ids:
-            raise ValueError("TASKS 任务 ID 重复。")
-        ids.add(task["id"])
-    return deepcopy(tasks)
 
 
 class PageContext:
@@ -319,10 +299,18 @@ def check_page_registration(directory, target, page_id, page_tasks):
             raise ValueError(f"页面或任务 ID 冲突：{path} / {page_id} / {page_tasks}")
 
 
-def task_inputs(pages: list[BusinessPage], supported: tuple[str, ...], store: UserSettings):
-    """双向匹配；仅匹配且启用的项获得非零次数，告警不删除保存值。"""
-    registered = {task["id"] for page in pages for task in page.tasks}
-    single_run = {task["id"] for page in pages for task in page.tasks if not task["show_task_count"]}
+def task_registrations(pages, plan_tasks):
+    """同 ID 的 Plan 声明优先，旧页面仍安装时也只显示一次。"""
+    entries = {task["id"]: (task, page) for page in pages for task in page.tasks}
+    entries.update({task["id"]: (task, None) for task in plan_tasks})
+    return entries
+
+
+def task_inputs(pages: list[BusinessPage], supported: tuple[str, ...], store: UserSettings, plan_tasks=()):
+    """合并独立任务与页面任务，未匹配的旧声明仍告警并保留保存值。"""
+    entries = task_registrations(pages, plan_tasks)
+    registered = set(entries)
+    single_run = {key for key, (task, _) in entries.items() if not task["show_task_count"]}
     allowed = set(supported)
     warnings = []
     if not allowed:

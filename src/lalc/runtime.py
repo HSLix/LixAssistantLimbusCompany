@@ -916,7 +916,17 @@ class WorkflowExecutor:
         if screenshot:
             if self._save_screenshot is None:
                 raise ExecutionFailure("execution_failed", "No current screenshot to attach")
-            fields.update(self._save_screenshot())
+            try:
+                fields.update(self._save_screenshot())
+            except UserInterruption as error:
+                # Workflow 记录证据时也可能发生接管。Step 和恢复规则沿用各自的重入边界。
+                owner = next(owner for owner in reversed(self._frames) if owner.phase != "condition")
+                if error.reason == "cancel" or owner.role in {"step", "recovery_rule"}:
+                    raise
+                component = self.manifest.components[owner.logical_name]
+                self._wait_input_resume(owner.logical_name, component, error)
+                # 恢复时已换帧，不能把恢复后的画面附在先前的日志上。
+                fields["screenshot_skipped"] = "input_interrupted"
         self.emit("component_log", fields)
 
     def _log_trusted_action(self, message: str, *, level: str = "info") -> None:

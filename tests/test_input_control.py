@@ -529,6 +529,32 @@ def test_takeover_between_steps_waits_without_replaying_step(tmp_path, monkeypat
                for event in state["trace"]) == 1
 
 
+def test_takeover_during_workflow_log_does_not_poison_service(tmp_path, monkeypatch):
+    """日志截图被接管时等待恢复，不重放 Step、不附错帧，后续 Run 仍可启动。"""
+    from lalc import task_workflow
+
+    service, window = service_for(tmp_path)
+    task = service.manifest_manager.default.components["tasks.control"].module
+
+    @task_workflow
+    def execute(ctx, *, operation: str = "drag") -> str:
+        ctx.call("steps.control", operation=operation, seconds=0.01)
+        window.backend.monitor.record("鼠标", False)
+        ctx.log("after step", screenshot=True)
+        return "finished"
+
+    monkeypatch.setattr(task, "execute", execute)
+    service.start("tasks.control", {})
+    state = finished(service)
+    assert state["result"]["status"] == "success"
+    assert sum(row["event"] == "component_started" and row.get("role") == "step"
+               for row in state["trace"]) == 1
+    assert any(row.get("screenshot_skipped") == "input_interrupted" and "evidence_id" not in row
+               for row in state["trace"])
+    service.start("steps.control", {"key": "enter"})
+    assert finished(service)["result"]["status"] == "success"
+
+
 def test_takeover_during_first_observation_prevents_first_control(tmp_path, monkeypatch):
     service, window = service_for(tmp_path)
     capture = window.capture

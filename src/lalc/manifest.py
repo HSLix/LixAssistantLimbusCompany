@@ -58,6 +58,7 @@ class LoadedComponent:
     role: str
     supported_task_ids: tuple[str, ...] = ()
     game_window_recovery: bool = False
+    plan_tasks: tuple[dict, ...] = ()
 
 
 def _game_window_recovery(tree: ast.Module) -> bool:
@@ -70,24 +71,34 @@ def _game_window_recovery(tree: ast.Module) -> bool:
     )
 
 
-def plan_task_ids(content: str | bytes) -> tuple[str, ...]:
-    """只读取 Plan 的字面量任务声明，不推测调用或运行模块表达式。"""
-    tree = ast.parse(content)
-    declarations = []
-    for node in tree.body:
+def _plan_declarations(content: str | bytes):
+    """只解析模块级字面量。旧 ID 仍要求页面，PLAN_TASKS 自带展示信息。"""
+    from .task_definitions import validate_tasks
+    declarations = {}
+    for node in ast.parse(content).body:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
-        if any(isinstance(target, ast.Name) and target.id == "SUPPORTED_TASK_IDS" for target in targets):
-            declarations.append(node.value)
-    if not declarations:
-        return ()
-    try:
-        value = ast.literal_eval(declarations[0])
-    except (ValueError, TypeError, SyntaxError):
-        raise ValueError("SUPPORTED_TASK_IDS must be a literal list of unique non-empty task IDs") from None
-    if (len(declarations) != 1 or type(value) is not list or
-            any(type(item) is not str or not item.strip() for item in value) or len(set(value)) != len(value)):
+        for target in targets:
+            if not isinstance(target, ast.Name) or target.id not in ("SUPPORTED_TASK_IDS", "PLAN_TASKS"):
+                continue
+            if target.id in declarations:
+                raise ValueError(f"{target.id} 不能重复声明")
+            try:
+                declarations[target.id] = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                raise ValueError(f"{target.id} 必须为字面量列表") from None
+    ids = declarations.get("SUPPORTED_TASK_IDS", [])
+    if (type(ids) is not list or any(type(item) is not str or not item.strip() for item in ids)
+            or len(set(ids)) != len(ids)):
         raise ValueError("SUPPORTED_TASK_IDS must be a literal list of unique non-empty task IDs")
-    return tuple(value)
+    tasks = validate_tasks(declarations.get("PLAN_TASKS", []))
+    if any(task["id"] == "limbus.network" for task in tasks):
+        raise ValueError("limbus.network 是页面授权，不能注册为独立任务。")
+    return tuple(dict.fromkeys(ids + [task["id"] for task in tasks])), tuple(tasks)
+
+
+def plan_task_ids(content: str | bytes) -> tuple[str, ...]:
+    """返回版本匹配、运行校验使用的全部任务 ID。"""
+    return _plan_declarations(content)[0]
 
 
 @dataclass(frozen=True)
@@ -1081,9 +1092,11 @@ class ManifestManager:
                             ValidationError("component_runtime_callable_missing", "Recovery callable missing.", name)
                         )
                         continue
+                ids, tasks = (_plan_declarations(prepared.sources[component_id].content)
+                              if role == "automation_plan" else ((), ()))
                 loaded_sections[section][name] = LoadedComponent(
                     component_id, module, role,
-                    plan_task_ids(prepared.sources[component_id].content) if role == "automation_plan" else (),
+                    ids, plan_tasks=tasks,
                     game_window_recovery=section == "recovery_rules"
                     and component_id in prepared.window_recovery_ids,
                 )

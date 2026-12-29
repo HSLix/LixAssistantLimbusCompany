@@ -418,9 +418,9 @@ class RunEditor(QWidget):
             if key in self.tasks:
                 continue
             page = self.owner.task_pages[key]
-            saved = self.owner.page_store.value["pages"].get(page.page_id, {})
+            saved = self.owner.page_store.value["pages"].get(page.page_id, {}) if page else {}
             teams = [saved.get(key + "_team", 1)]
-            if key == "mirror":
+            if key == "mirror" and page:
                 try:
                     order = page.context.read_resource_json("team_order") or {}
                 except (ValueError, OSError) as exc:
@@ -444,7 +444,8 @@ class RunEditor(QWidget):
         names = {"mirror": label("镜牢", "Mirror Dungeon"), "exp": label("经验采光", "EXP"),
                  "thread": label("纺锤采光", "Thread")}
         task = self.owner.run_tasks[key]
-        return names.get(key, task.get("names", {}).get(current_language(), task["name"]))
+        title = task.get("names", {}).get(current_language(), task["name"])
+        return names.get(key, title) if self.owner.task_pages.get(key) else title
 
     def mode(self, single):
         self.single = single
@@ -601,9 +602,9 @@ class RunEditor(QWidget):
     def describe(self, i, step):
         key = step["id"]
         parts = []
-        if key == "mirror":
+        if self.owner.task_pages.get(key) and key == "mirror":
             parts.append(label("困难", "Hard") if step["difficulty"] == "hard" else label("普通", "Normal"))
-        if key in ("mirror", "exp", "thread"):
+        if self.owner.task_pages.get(key) and key in ("mirror", "exp", "thread"):
             parts.append(label("队伍 ", "Team ") + " → ".join(map(str, step["teams"])))
         if key in self.keys and self.owner.run_tasks[key]["show_task_count"]:
             parts.append(str(step["count"]) + label(" 次", " runs"))
@@ -672,13 +673,13 @@ class RunEditor(QWidget):
         self.copy.setText(label("加入序列", "Add to sequence") if self.single else label("复制步骤", "Duplicate"))
         self.copy.setEnabled(key in self.keys)
         self.settings.setText(label("镜牢通用设置", "Mirror settings") if key == "mirror" else label("任务设置", "Settings"))
-        has_team = key in ("mirror", "exp", "thread")
+        has_team = self.owner.task_pages.get(key) is not None and key in ("mirror", "exp", "thread")
         self.team_jump.setVisible(has_team and not (key == "mirror" and self.mirror) and any(p.page_id == "sinners.team_presets" for p in self.owner.business_pages))
-        self.settings.setVisible(key in self.keys and key not in ("stamina", "exp", "thread"))
+        self.settings.setVisible(self.owner.task_pages.get(key) is not None and key not in ("exp", "thread"))
         for widget in (self.count_label, self.count):
             widget.setVisible(key in self.keys and self.owner.run_tasks[key]["show_task_count"])
         for widget in (self.diff_label, self.difficulty):
-            widget.setVisible(key == "mirror")
+            widget.setVisible(has_team and key == "mirror")
         for widget in (self.team_label, self.teams):
             widget.setVisible(has_team)
         with QSignalBlocker(self.count), QSignalBlocker(self.difficulty):
@@ -689,7 +690,7 @@ class RunEditor(QWidget):
         self.teams.setText(label("队伍 ", "Team ") + (order if len(order) < 22 else order[:18] + "…"))
         self.teams.setToolTip(order)
         self.teams.setAccessibleName(self.team_label.text())
-        mirror = key == "mirror" and key in self.keys and self.overview is not None
+        mirror = has_team and key == "mirror" and key in self.keys and self.overview is not None
         self.rotation.setVisible(mirror)
         if self.overview is not None:
             self.overview.setVisible(mirror)

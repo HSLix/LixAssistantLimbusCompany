@@ -792,6 +792,7 @@ class UserWindow(MainWindow):
         self.warning_history = coordinator.warning_history
         self.current_manifest_id = None
         self.current_supported = ()
+        self.plan_tasks = ()
         self.task_rows = {}
         self.warning_button = TransparentToolButton(FluentIcon.INFO)
         self.warning_button.setIconSize(QSize(16, 16))
@@ -2198,11 +2199,13 @@ class UserWindow(MainWindow):
         issues = [self.clean_details(error) for error in self.page_errors]
         self.current_manifest_id = self.host.manager.default_manifest_id()
         self.current_supported = ()
+        self.plan_tasks = ()
         if self.current_manifest_id:
             result = self.host.manager.load(self.current_manifest_id)
             if result.ok:
-                self.current_supported = next(component.supported_task_ids for component in
+                plan = next(component for component in
                     result.loaded.components.values() if component.role == "automation_plan")
+                self.current_supported, self.plan_tasks = plan.supported_task_ids, plan.plan_tasks
             else:
                 for error in result.errors:
                     self.add_warning(error.message)
@@ -2223,43 +2226,46 @@ class UserWindow(MainWindow):
         self.task_pages = {}
         self.run_tasks = {}
         from .limbus_network import TASK_ID
-        self.use_editor = any(task["id"] in self.current_supported and task["id"] in ("mirror", "thread", "exp")
-                              for page in self.business_pages for task in page.tasks)
-        for page in self.business_pages:
-            for task in page.tasks:
-                if task["id"] not in self.current_supported:
-                    continue
-                if task["id"] == TASK_ID:
-                    continue
-                self.run_tasks[task["id"]] = task
-                self.task_pages[task["id"]] = page
-                if self.use_editor:
-                    continue
-                saved = self.page_store.task_setting(task["id"])
-                row = QWidget()
-                layout = FlowLayout(row)
-                layout.setContentsMargins(9, 9, 9, 9)
-                enabled = QCheckBox(task.get("names", {}).get(page.context.language, task["name"]))
-                enabled.setToolTip(enabled.text())
-                count = TaskCountSpinBox() if task["show_task_count"] else None
-                enabled.setChecked(saved["enabled"])
-                if count is not None:
-                    count.setValue(saved["count"])
+        from .user_pages import task_registrations
+        from .i18n import current_language
+        entries = task_registrations(self.business_pages, self.plan_tasks)
+        builtin = {"mirror", "thread", "exp"}.intersection(entries, self.current_supported)
+        self.use_editor = bool(self.plan_tasks or builtin)
+        for task, page in entries.values():
+            if task["id"] not in self.current_supported:
+                continue
+            if task["id"] == TASK_ID:
+                continue
+            self.run_tasks[task["id"]] = task
+            self.task_pages[task["id"]] = page
+            if self.use_editor:
+                continue
+            saved = self.page_store.task_setting(task["id"])
+            row = QWidget()
+            layout = FlowLayout(row)
+            layout.setContentsMargins(9, 9, 9, 9)
+            enabled = QCheckBox(task.get("names", {}).get(current_language(), task["name"]))
+            enabled.setToolTip(enabled.text())
+            count = TaskCountSpinBox() if task["show_task_count"] else None
+            enabled.setChecked(saved["enabled"])
+            if count is not None:
+                count.setValue(saved["count"])
+            layout.addWidget(enabled)
+            controls = QWidget()
+            controls_layout = QHBoxLayout(controls)
+            controls_layout.setContentsMargins(0, 0, 0, 0)
+            if count is not None:
+                controls_layout.addWidget(count)
+            if page:
                 jump = QPushButton(tr('Settings'))
                 jump.clicked.connect(lambda _, widget=page.widget: self.switchTo(widget))
-                layout.addWidget(enabled)
-                controls = QWidget()
-                controls_layout = QHBoxLayout(controls)
-                controls_layout.setContentsMargins(0, 0, 0, 0)
-                if count is not None:
-                    controls_layout.addWidget(count)
                 controls_layout.addWidget(jump)
-                layout.addWidget(controls)
-                self.task_rows[task["id"]] = (enabled, count)
-                enabled.toggled.connect(lambda _, identity=task["id"]: self._interact(lambda: self.save_task(identity)))
-                if count is not None:
-                    count.valueChanged.connect(lambda _, identity=task["id"]: self._interact(lambda: self.save_task(identity)))
-                self.task_layout.addWidget(row)
+            layout.addWidget(controls)
+            self.task_rows[task["id"]] = (enabled, count)
+            enabled.toggled.connect(lambda _, identity=task["id"]: self._interact(lambda: self.save_task(identity)))
+            if count is not None:
+                count.valueChanged.connect(lambda _, identity=task["id"]: self._interact(lambda: self.save_task(identity)))
+            self.task_layout.addWidget(row)
         self.refresh_editor()
         if not self.run_tasks and (not self.current_manifest_id or result.ok):
             empty_state = QWidget()
@@ -2277,7 +2283,7 @@ class UserWindow(MainWindow):
             empty_layout.addWidget(choose)
             self.task_layout.addWidget(empty_state)
         self.task_layout.addStretch()
-        _, _, warnings = task_inputs(self.business_pages, self.current_supported, self.page_store)
+        _, _, warnings = task_inputs(self.business_pages, self.current_supported, self.page_store, self.plan_tasks)
         # 未选 Manifest 或未声明循环任务是空状态，不改变底层 warning/次数契约。
         if self.current_manifest_id and self.current_supported:
             issues.extend(self.clean_details(warning) for warning in warnings)
@@ -2291,7 +2297,7 @@ class UserWindow(MainWindow):
         self.warning_button.setVisible(bool(issues or self.warning_history))
 
     def refresh_editor(self):
-        """内置任务使用序列编辑器，只有外部任务的旧工作流保留原生表单。"""
+        """Plan 独立任务和内置任务使用序列编辑器，纯外部页面旧工作流保留原生表单。"""
         from .limbus_network import TASK_ID
         self.execution_card.setVisible(not self.use_editor)
         self.editor.setVisible(self.use_editor)
@@ -2401,13 +2407,13 @@ class UserWindow(MainWindow):
         self.refresh_tasks()
         if previous != self.current_manifest_id:
             raise ValueError(tr("The selected plan is no longer available."))
-        repetitions, settings, _ = task_inputs(self.business_pages, self.current_supported, self.page_store)
+        repetitions, settings, _ = task_inputs(self.business_pages, self.current_supported, self.page_store, self.plan_tasks)
         if TASK_ID in repetitions:
             repetitions[TASK_ID] = 0
         kwargs = {}
         if steps is not None:
             from .sequences import freeze_steps
-            pages = {key: (page.page_id, self.run_tasks[key]["show_task_count"])
+            pages = {key: (page.page_id if page else None, self.run_tasks[key]["show_task_count"])
                      for key, page in self.task_pages.items()}
             first = freeze_steps(steps[:1], repetitions, settings, pages)[0][0]
             repetitions = first.task_repetitions
