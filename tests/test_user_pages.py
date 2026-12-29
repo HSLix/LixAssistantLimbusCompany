@@ -948,7 +948,7 @@ def test_packaged_mirror_sequence(owner, monkeypatch):
         if name == "observe.match_asset":
             return []
         if name == "observe.ocr":
-            return {"items": []}
+            return {"region": {"x": 0, "y": 0, "width": 1280, "height": 720}, "items": []}
         raise AssertionError(name)
 
     def condition(executor, name, arguments):
@@ -979,3 +979,17 @@ def test_packaged_mirror_sequence(owner, monkeypatch):
         assert result["all_tasks_succeeded"], result["items"]
         assert seen == ([(9, "normal", True, False)] if single else sequence)
         assert shared.read_json("mirror.settings", "team_order") == before
+
+@pytest.mark.parametrize("owner", ["mirror_ui"], indirect=True)
+def test_localization_entry(owner, monkeypatch):
+    """通用设置中的汉化同步只更新映射，不启动工具箱。"""
+    user = owner.user
+    mirror = next(p.widget for p in user.business_pages if p.page_id == "mirror.settings")
+    layout = user.general_settings.widget().layout()
+    assert layout.indexOf(user.sharing_buttons[0].parentWidget()) < layout.indexOf(user.network_card)
+    assert layout.indexOf(user.llc_sync.parentWidget()) > layout.indexOf(user.network_card)
+    data = {"release": "2026122501", "gift_names": {"9771": "测试名称"}, "packs": {"1": {"zh": "示例"}}}
+    monkeypatch.setattr(mirror, "localization_request", lambda: lambda: data)
+    user.sync_localization()
+    assert mirror._theme_packs._mapping == data
+    assert "2026122501" in user.llc_info.text()

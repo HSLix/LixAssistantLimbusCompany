@@ -246,6 +246,10 @@ class ApplicationService:
             except OSError as error:
                 raise StartError("activity_busy", "Manifest 存储正在使用，请稍后再启动。") from error
             manifest = self.manifest_manager.load_draft(_draft) if _draft else self._loaded_manifest(manifest_id)
+            from .migrations import incompatibility
+            issue = incompatibility(self.data_root, manifest.manifest, running=True)
+            if issue:
+                raise StartError("resource_incompatible", issue)
             if logical_name is None:
                 plans = [name for name, item in manifest.components.items() if item.role == "automation_plan"]
                 if len(plans) != 1:

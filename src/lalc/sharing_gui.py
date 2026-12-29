@@ -85,7 +85,7 @@ def sharing_task(parent, operation: Callable[[], T], *, allow_unknown_space=Fals
     worker.allow_unknown_space = allow_unknown_space or getattr(parent, "allow_unknown_space", False)
     heading = {"Export sharing package": tr("Export sharing package"),
                "Import sharing package": tr("Import sharing package"),
-               "Downloading resource package…": tr("Downloading resource package…")}.get(title, tr("Processing sharing files"))
+               "Downloading resource package…": tr("Downloading resource package…")}.get(title, tr("Processing sharing files") if title == "Processing sharing files" else title)
     phases = {"Preparing export files": tr("Preparing export files"), "Writing ZIP": tr("Writing ZIP"),
               "Extracting files": tr("Extracting files"), "Installing files": tr("Installing files"),
               "Finishing…": tr("Finishing…"), "Skipped": tr("Skipped")}

@@ -4,7 +4,7 @@
 写回这份资源，页面按同一份显示，运行也按同一份取第一支队伍；不再有 rotation／next_team 指针，
 也不保存「轮换中」标记。分页在可见时每秒跟随该资源刷新，所以工作流改动后页面会同步。
 
-饰品列表按主素材生成，每行汇总各语言名称。名称引用来自共享素材库，偏好按主素材路径保存。
+饰品列表按官方图鉴和主素材共同生成，每行汇总各语言名称。名称引用来自共享素材库，偏好按主素材路径保存。
 
 饰品列表按批创建：首屏只建一批，真正划到列表底部才补下一批；行图标始终取该素材目录的第一张图，
 缺图（素材库里没有这张图、读不出或校验不符）的行在图标最左端显示黄色三角形「！」；
@@ -26,11 +26,19 @@ from pathlib import Path, PureWindowsPath
 import json
 import re
 import unicodedata
+import uuid
 from urllib.parse import urlsplit
 from urllib.request import Request
 from zipfile import BadZipFile, ZipFile
 
 from lalc import normalize_match_text
+from lalc.gift_catalog import (
+    GIFT_ASSET_GROUP, GIFT_PREFERENCES, GIFT_PREFERENCE_DEFAULT, GIFT_SCHEMA,
+    SHOP_GIFTS_KEY, THEME_MAPPING_RESOURCE, SOURCE_ERRORS, _GiftModel, _catalog_with_assets,
+    _check_gift_config, _gift_alias_label, _gift_aliases, _gift_keyword_key, _gift_label_key,
+    _gift_library, _gift_main_groups, _gift_names, _gift_ocr_index, _gift_settings,
+    _local_game, _read_gift_assets, _read_official_gifts, _restore_gift_preferences, _unique_hashes,
+)
 from lalc.assets import ASSET_REF, GIFT_NAMES, AssetLibrary, asset_name, game_language
 from lalc.framework_update import _json, _mirror, _read_cdk, urlopen
 from lalc.gift_asset_merge import commit_gift_merge, gift_merge_plan
@@ -201,7 +209,6 @@ SHOP_MAINTAIN_TIMINGS = (
 )
 SHOP_MAINTAIN_TIMING_DEFAULT = SHOP_MAINTAIN_AFTER_FUSE
 SHOP_FUSE_MAINTAIN_KEY = "shop_fuse_maintain_gifts"
-SHOP_GIFTS_KEY = "shop_gifts"
 THEME_PACKS_KEY = "theme_packs"
 # 总览最后一张「主题包」卡片编辑按钮左边的选项：优先探索还没有探索过的主题卡包，默认关闭。
 # 单独保存顶层键（工作流按 settings["mirror.settings"]["theme_pack_prefer_unexplored"] 读取）；
@@ -210,7 +217,6 @@ THEME_PACK_UNEXPLORED_KEY = "theme_pack_prefer_unexplored"
 DEFAULT_THEME_PACK_UNEXPLORED = False
 THEME_PACK_ASSET_GROUP = "mirror/theme_pack"
 THEME_PACK_PREFERENCES_KEY = "preferences"
-THEME_MAPPING_RESOURCE = "theme_pack_mapping"
 THEME_ID_PREFIX = "@llc:"
 THEME_AUTO_ATTEMPT = "mirrorThemeMappingAutoAttempted"
 THEME_PACK_PREFERENCES = (
@@ -226,17 +232,8 @@ THEME_PACK_COVER_WIDTH = 140
 THEME_PACK_COVER_HEIGHT = 162
 
 # 饰品获取偏好：「优先获取」用于商店里优先买入，「优先消耗」用于优先消耗掉，其余按默认处理。
-# 键是素材逻辑名（mirror/gift/<流派>/<名字>），工作流按同一个 id 读取。
-GIFT_PREFERENCES = (
-    ("prefer", "优先获取", "Prioritize"),
-    ("default", "默认获取", "Default"),
-    ("consume", "优先消耗", "Consume first"),
-)
-GIFT_PREFERENCE_DEFAULT = "default"
+# 键是素材逻辑名（mirror/gift/<ID>），工作流按同一个 id 读取。
 GIFT_PREFERENCE_KEY = "preferences"
-# 饰品目录：列表完全由素材库镜像 mirror/gift/<流派>/<名字> 派生，页面不读也不写页面资源；
-# 饰品各语言名称来自 _names，偏好按主素材路径保存
-GIFT_ASSET_GROUP = "mirror/gift"
 # 饰品列表分批渲染：首屏只建 20 行，真正划到列表底部才补下一批（一次到底只补一批）
 GIFT_PAGE_SIZE = 20
 # 行图标尺寸与缺图行右侧饰品图的尺寸：缺图行把图标左端留给黄色三角形「！」，其余行（含多图候选）铺满
@@ -244,7 +241,7 @@ GIFT_ICON_SIZE = 48
 GIFT_ART_SIZE = 32
 # 流派目录名 → 中文显示名（页面显示用，不影响工作流判断）
 GIFT_KEYWORDS_ZH = {
-    "bleed": "流血", "burn": "燃烧", "rupture": "破裂", "poise": "呼吸法",
+    "bleed": "流血", "burn": "烧伤", "rupture": "破裂", "poise": "呼吸法",
     "tremor": "震颤", "blunt": "打击", "pierce": "突刺", "slash": "斩击",
     "charge": "充能", "sinking": "沉沦", "sink": "沉沦",
     "keywordless": "泛用", "vestige": "痕迹",
@@ -404,13 +401,6 @@ def _restore_shop_maintain_timing(raw, legacy=None) -> str:
     return SHOP_MAINTAIN_TIMING_DEFAULT
 
 
-def _restore_gift_preferences(raw):
-    """只接受三个已知取值；缺失或非法的条目直接忽略，取值时回退默认获取。"""
-    raw = raw if isinstance(raw, dict) else {}
-    allowed = {value for value, _, _ in GIFT_PREFERENCES}
-    return {str(key): str(value) for key, value in raw.items() if str(value) in allowed}
-
-
 def _restore_theme_pack_preferences(raw):
     """只接受三个已知取值；旧配置里的名称标签与固定 id 图鉴一律丢弃。"""
     raw = raw if isinstance(raw, dict) else {}
@@ -516,41 +506,6 @@ def _list_style(widget: QListWidget) -> None:
         "QListWidget::item:selected { background-color: --ThemeColorPrimary; color: #101820; }"
     )
     CustomStyleSheet(widget).setCustomStyleSheet(style, style).apply(widget)
-
-
-def _labels_list(value) -> list[str]:
-    """把标签字段统一成列表：旧页面存的是 {语言: 名字} 映射，当前存的是列表。"""
-    if isinstance(value, dict):
-        value = [value.get(language, "") for language in ("en", "zh", "ja")]
-    if not isinstance(value, list):
-        return []
-    return [str(label).strip() for label in value if str(label).strip()]
-
-
-def _gift_label_key(text) -> str:
-    """统一全半角、大小写、空格和符号，保留各语言文字。"""
-    return "".join(c for c in unicodedata.normalize("NFKC", str(text)).casefold() if c.isalnum())
-
-
-def _gift_keyword_key(archetype) -> str:
-    """沉沦的静态目录名与页面流派键归为同一流派。"""
-    key = str(archetype).casefold()
-    return "sinking" if key == "sink" else key
-
-
-def _gift_names(entry) -> list[str]:
-    """返回显示名及所有已登记名称，供搜索统一匹配。"""
-    return list(dict.fromkeys([entry["name"], *entry.get("names", {}).values()]))
-
-
-def _unique_hashes(hashes) -> list[str]:
-    """按素材库返回的顺序去重：第一张就是列表与详情里默认显示的那张图。"""
-    ordered: list[str] = []
-    for digest in hashes or []:
-        text = str(digest)
-        if text and text not in ordered:
-            ordered.append(text)
-    return ordered
 
 
 def _paint_warning_mark(painter: QPainter) -> None:
@@ -1211,99 +1166,6 @@ class _CatalogRead(QObject):
         QThreadPool.globalInstance().start(run)
 
 
-def _gift_library(context):
-    """只有真实页面持有素材库；预览的内存配置没有素材写入路径。"""
-    root = context.store.page_resources.root
-    return AssetLibrary(root.parent) if root is not None else None
-
-
-def _main_gift_name(name):
-    parts = name.split("/")
-    return len(parts) == 4 and parts[:2] == ["mirror", "gift"] and parts[2] != "_names"
-
-
-def _gift_alias_state(library, alias, groups):
-    """读取名称目录状态；无效引用保留在待修复列表中。"""
-    folder = library.directory(alias)
-    ref = folder / ASSET_REF
-    entries = list(folder.iterdir())
-    if not entries:
-        return None, "unbound", None
-    if entries != [ref] or not ref.is_file() or ref.is_symlink() or ref.is_junction():
-        return None, "unsupported", None
-    stat = ref.stat()
-    revision = stat.st_mtime_ns, stat.st_size
-    try:
-        target = library.reference(alias)
-    except ValueError:
-        return None, "invalid", revision
-    if target is None or not _main_gift_name(target) or target not in groups:
-        return target, "missing", revision
-    return target, "", revision
-
-
-def _gift_aliases(library, groups, pool=GIFT_NAMES):
-    """只枚举名称池的语言、名称两层，不跟随文件系统链接。"""
-    base = library.directory(pool)
-    if not base.is_dir():
-        return {}
-    pools = [base] if pool != GIFT_NAMES else sorted(base.iterdir())
-    states = {}
-    for folder in pools:
-        try:
-            game_language(folder.name)
-            folder = library.directory(f"{GIFT_NAMES}/{folder.name}")
-        except ValueError:
-            continue
-        if not folder.is_dir():
-            continue
-        for child in sorted(folder.iterdir()):
-            if not child.is_dir() or child.is_symlink() or child.is_junction():
-                continue
-            alias = f"{GIFT_NAMES}/{folder.name}/{child.name}"
-            try:
-                asset_name(alias)
-            except ValueError:
-                continue
-            try:
-                states[alias] = _gift_alias_state(library, alias, groups)
-            except FileNotFoundError:
-                continue
-    return states
-
-
-def _gift_main_groups(library):
-    """主素材独立读取，坏名称映射不会让整个图鉴加载失败。"""
-    root = library.directory(GIFT_ASSET_GROUP)
-    if not root.is_dir():
-        return {}
-    groups = {}
-    for folder in sorted(root.iterdir()):
-        if folder.name == "_names" or not folder.is_dir() or folder.is_symlink() or folder.is_junction():
-            continue
-        group = f"{GIFT_ASSET_GROUP}/{folder.name}"
-        try:
-            asset_name(group)
-        except ValueError:
-            continue
-        groups.update((name, hashes) for name, hashes in library.group_image_hashes(group).items()
-                      if _main_gift_name(name))
-    return groups
-
-
-def _read_gift_assets(context):
-    """后台读取图鉴快照，含无法解析的名称目录。"""
-    library = _gift_library(context)
-    if library is None:
-        return {}, {}
-    groups = _gift_main_groups(library)
-    return groups, _gift_aliases(library, groups)
-
-
-def _gift_alias_label(alias):
-    return alias.rsplit("/", 1)[-1].replace("_", " ").strip()
-
-
 def _gift_alias_leaf(value):
     """与工作流收录的目录格式一致，并保留字符匹配结果。"""
     leaf = re.sub(r"[^\w]+", "_", unicodedata.normalize("NFC", value)).strip("_")
@@ -1469,10 +1331,33 @@ class _GiftSearch(LineEdit):
             self.selection_changed.emit(identity)
 
 
-class ShopGiftsPage(QWidget):
-    """按素材库镜像 mirror/gift/<流派>/<名字> 展示饰品，并保存每件饰品的获取偏好。
 
-    列表由后台读取的素材目录生成；偏好仍以主素材路径保存。
+
+
+
+def _link_custom(config, path, key, entry):
+    """转换单个已确认的库外档案，拒绝静默合并或覆盖相反的倾向。"""
+    updated = deepcopy(config)
+    items = updated["items"]
+    sources = [uid for uid, row in items.items() if row["asset"] == path and not row["official"]]
+    if len(sources) != 1 or items.get(key, {}).get("asset") or key != "official:" + entry["official"]:
+        raise ValueError("档案已变化，请刷新。 / Catalog changed. Refresh first.")
+    prefs = updated["preferences"]
+    active = {prefs.get(k) for k in (path, key)} & {"prefer", "consume"}
+    if len(active) > 1:
+        raise ValueError("两边倾向冲突，请先修改。 / Resolve conflicting preferences first.")
+    prefs[path] = next(iter(active), "default")
+    prefs.pop(key, None)
+    del items[sources[0]]
+    items[key] = dict(official=entry["official"], asset=path, names=entry["names"],
+                      archetype=entry["archetype"], preference=prefs[path])
+    return updated
+
+
+class ShopGiftsPage(QWidget, _GiftModel):
+    """按素材库镜像 mirror/gift/<ID> 展示饰品，并保存每件饰品的获取偏好。
+
+    列表由后台读取的图鉴与素材目录生成；偏好仍以主素材路径保存。
     每件饰品展示一张卡，搜索覆盖在素材库登记的全部名称。
     列表每次只建一批行，真正划到底部才补下一批；行图标固定取素材目录的第一张图。
     缺图（没有素材、读不出或校验不符）的行在图标最左端显示黄色三角形「！」；
@@ -1484,8 +1369,11 @@ class ShopGiftsPage(QWidget):
         self._context = context
         self._tr = context.translate
         config = config if isinstance(config, dict) else {}
+        _check_gift_config(config)
+        self._config = deepcopy(config)
         saved = config.get("catalog")
         # 旧配置里的图鉴快照：只用来把旧 id 的获取偏好按名字迁移到素材目录 id，不再用于名称
+        self._official = {}
         self._saved = saved if isinstance(saved, dict) else {}
         self._preferences = _restore_gift_preferences(config.get(GIFT_PREFERENCE_KEY))
         self._legacy_ids = {}
@@ -1520,13 +1408,26 @@ class ShopGiftsPage(QWidget):
         self._filters.setColumnStretch(0, 1)
         self._search = _GiftSearch(self._tr("没有匹配的饰品", "No matching gifts"))
         self._search.setPlaceholderText(self._tr("搜索饰品名字", "Search gift names"))
-        self._search.selection_changed.connect(self._open_detail)
+        self._search.selection_changed.connect(self._select_result)
         self._search.setAccessibleName(self._search.placeholderText())
         self._archetype = ComboBox()
         self._archetype.setAccessibleName(self._tr("流派筛选", "Archetype filter"))
         self._multi_only = CheckBox(self._tr("多图候选", "Multi-candidate"))
         self._missing_only = CheckBox(self._tr("只看缺图", "Missing images only"))
         self._refresh_button = PushButton(self._tr("刷新列表", "Refresh list"))
+        self._tier = ComboBox()
+        self._tier.addItem(self._tr("全部品级", "All tiers"), userData="")
+        for value, label in zip(("1", "2", "3", "4", "5", "EX"),
+                                ("I", "II", "III", "IV", "V", "EX")):
+            self._tier.addItem(label, userData=value)
+        self._intent = ComboBox()
+        self._intent.addItem(self._tr("全部倾向", "All preferences"), userData="")
+        for value, zh, en in GIFT_PREFERENCES:
+            self._intent.addItem(self._tr(zh, en), userData=value)
+        self._tier.currentIndexChanged.connect(self._filter)
+        self._intent.currentIndexChanged.connect(self._filter)
+        self._manage = PushButton(self._tr("管理", "Manage"))
+        self._manage.setCheckable(True)
         self._layout_filters()
         layout.addLayout(self._filters)
 
@@ -1554,7 +1455,20 @@ class ShopGiftsPage(QWidget):
         count_row.addWidget(self._count, 1)
         self._repairs = PushButton(self._tr("待修复名称 0", "Names to repair 0"))
         self._repairs.clicked.connect(self._open_gift_repairs)
-        count_row.addWidget(self._repairs)
+        self._scope = ComboBox()
+        for key, zh, en in (("", "全部记录", "All records"), ("custom", "库外饰品", "Unlisted"),
+                            ("duplicate", "疑似重复", "Duplicates"), ("conflict", "信息冲突", "Conflicts")):
+            self._scope.addItem(self._tr(zh, en), userData=key)
+        self._scope.currentIndexChanged.connect(self._filter)
+        self._tools = QWidget()
+        tools = QGridLayout(self._tools)
+        tools.setContentsMargins(0, 0, 0, 0)
+        for index, widget in enumerate((self._scope, self._multi_only, self._missing_only,
+                                        self._refresh_button, self._repairs)):
+            tools.addWidget(widget, index // 3, index % 3)
+        self._tools.hide()
+        self._manage.toggled.connect(self._toggle_tools)
+        layout.addWidget(self._tools)
         layout.addLayout(count_row)
         layout.addWidget(self._list, 1)
         self._search.textChanged.connect(self._filter)
@@ -1564,14 +1478,23 @@ class ShopGiftsPage(QWidget):
         self._list.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self._refresh_button.clicked.connect(lambda: self._request_catalog(force=True))
 
+    def _toggle_tools(self, enabled):
+        """关闭维护模式时清除专用筛选，避免隐藏条件。"""
+        self._tools.setVisible(enabled)
+        if not enabled:
+            self._scope.setCurrentIndex(0)
+            self._multi_only.setChecked(False)
+            self._missing_only.setChecked(False)
+        self._filter(force=True)
+
     def _layout_filters(self):
         """窄窗口把搜索移到独立一行，保留全部筛选入口。"""
         widgets = (
             self._search,
             self._archetype,
-            self._multi_only,
-            self._missing_only,
-            self._refresh_button,
+            self._tier,
+            self._intent,
+            self._manage,
         )
         for widget in widgets:
             self._filters.removeWidget(widget)
@@ -1629,6 +1552,9 @@ class ShopGiftsPage(QWidget):
         self._path_detail.setTextFormat(Qt.TextFormat.PlainText)
         self._path_detail.setWordWrap(True)
         layout.addWidget(self._path_detail)
+        self._associate = PushButton(self._tr("关联官方档案…", "Link to catalog…"))
+        self._associate.clicked.connect(self._associate_gift)
+        layout.addWidget(self._associate, 0, Qt.AlignmentFlag.AlignLeft)
         self._merge_button = PushButton(self._tr("合并饰品…", "Merge gifts…"))
         self._merge_button.clicked.connect(lambda: self._gift_merge_dialog())
         layout.addWidget(self._merge_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1637,11 +1563,11 @@ class ShopGiftsPage(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = event.size().width() < 680
+        compact = event.size().width() < 730
         if compact != self._compact:
             self._compact = compact
             self._layout_filters()
-        columns = 3 if event.size().width() >= 710 else 2 if event.size().width() >= 430 else 1
+        columns = max(1, min(6, (event.size().width() - 20) // 245))
         if columns != self._columns:
             for column in range(self._columns):
                 self._grid.setColumnStretch(column, 0)
@@ -1650,6 +1576,13 @@ class ShopGiftsPage(QWidget):
                 self._grid.setColumnStretch(column, 1)
             for index, item in enumerate(self._items.values()):
                 self._grid.addWidget(item[0], index // columns, index % columns)
+
+    def _select_result(self, gift_id):
+        if self._manage.isChecked() and gift_id in self._asset_groups:
+            self._open_detail(gift_id)
+        elif gift_id in self._gifts:
+            self._search.clearFocus()
+            self._search.setText(self._gifts[gift_id]["name"])
 
     def _open_detail(self, gift_id):
         """从饰品卡打开现有详情，保留候选图与放大操作。"""
@@ -1715,14 +1648,56 @@ class ShopGiftsPage(QWidget):
             layout.addWidget(widget)
         return label
 
-    def _gift_target_filter(self, layout, label, exclude="", initial=""):
+    def _associate_gift(self):
+        """手工关联空档案；已有素材的目标仍走合并预览。"""
+        path = self._selected_gift()
+        if path not in self._asset_groups or self._gifts[path].get("official"):
+            return
+        dialog, fields, feedback, submit = self._gift_asset_dialog(
+            self._tr("关联官方档案", "Link to catalog"), self._tr("确认关联", "Confirm link"),
+            self._detail.window())
+        self._gift_asset_field(fields, self._gift_identity(path))
+        choices = self._gift_target_filter(fields, self._tr(
+            "选择缺图档案。已有图片的饰品请使用合并。", "Choose an empty entry. Use Merge for existing images."),
+            empty_only=True)
+        submit.setEnabled(False)
+        choices.selection_changed.connect(lambda key: submit.setEnabled(bool(key)))
+
+        def commit():
+            key = choices.currentData()
+            try:
+                with ProcessLock("game"):
+                    if key not in self._gifts or not key.startswith("official:"):
+                        raise ValueError(self._tr("请选择官方饰品。", "Choose a catalog gift."))
+                    library = _gift_library(self._context)
+                    if library is None or library._image_hashes(path) != self._asset_groups[path]:
+                        raise ValueError(self._tr("图片已变更，请刷新。", "Images changed. Refresh first."))
+                    updated = _link_custom(self.submit(), path, key, self._gifts[key])
+                    current = self._context.load()
+                    self._context.save({**current, SHOP_GIFTS_KEY: updated})
+                    self._config = updated
+                    self._preferences = dict(updated["preferences"])
+            except (ValueError, OSError, RuntimeError) as error:
+                feedback.setText(str(error))
+                return
+            dialog.accept()
+            self._gift_asset_edit_done()
+
+        submit.clicked.connect(commit)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _gift_target_filter(self, layout, label, exclude="", initial="", *, empty_only=False):
         """输入名称、流派或路径时直接列出主素材，选中结果才设置目标。"""
         search = _GiftSearch(self._tr("没有匹配的饰品", "No matching gifts"), pick_target=True)
         self._gift_asset_field(layout, label, search)
         search.setPlaceholderText(self._tr("搜索饰品名字或素材目录", "Search name or asset folder"))
         names = []
         for name, entry in self._gifts.items():
-            if name == exclude:
+            if empty_only:
+                if not name.startswith("official:"):
+                    continue
+            elif name == exclude or name not in self._asset_groups:
                 continue
             title = self._gift_identity(name)
             index = [_gift_label_key(value) for value in (_gift_names(entry) + [title])]
@@ -2030,7 +2005,8 @@ class ShopGiftsPage(QWidget):
                     # 同步本页面的比较版本，后续切页或启动工作流不会回写已退役饰品。
                     self._context.store.value["pages"][PAGE_ID] = saved
                     self._context._mirror_settings = deepcopy(saved)
-                    self._preferences = _restore_gift_preferences(saved[SHOP_GIFTS_KEY][GIFT_PREFERENCE_KEY])
+                    self._config = deepcopy(saved[SHOP_GIFTS_KEY])
+                    self._preferences = _restore_gift_preferences(self._config[GIFT_PREFERENCE_KEY])
             except (OSError, ValueError) as error:
                 feedback.setText(str(error))
                 return
@@ -2049,7 +2025,7 @@ class ShopGiftsPage(QWidget):
         """流派显示名：已知流派用中文/英文对照，未知流派直接显示目录名。"""
         return self._tr(GIFT_KEYWORDS_ZH.get(str(archetype).casefold(), archetype), archetype)
 
-    # ---------- 图鉴：完全由素材库目录派生 ----------
+    # ---------- 图鉴：官方数据与素材库 ----------
     def _request_catalog(self, *, force=False):
         """首次加载给出提示，重读时继续显示上一份可用目录。"""
         if not self._refresh_button.isEnabled():
@@ -2057,7 +2033,8 @@ class ShopGiftsPage(QWidget):
         self._refresh_button.setEnabled(False)
         if self._snapshot is None:
             self._count.setText(self._tr("正在读取饰品…", "Loading gifts…"))
-        self._catalog_read.start(partial(_read_gift_assets, self._context), force)
+        context = self._context
+        self._catalog_read.start(lambda: (*_read_gift_assets(context), _read_official_gifts(context)), force)
 
     @Slot(object, bool)
     def _receive_catalog(self, snapshot, force):
@@ -2076,10 +2053,25 @@ class ShopGiftsPage(QWidget):
             return
         self._snapshot = snapshot
         self._issue = ""
-        self._index_asset_groups(*snapshot)
+        self._official = snapshot[2] if len(snapshot) > 2 else {}
+        if not self._official:
+            self._issue = self._tr("未加载官方图鉴，仅显示素材。", "Catalog unavailable. Showing assets only.")
+        self._index_asset_groups(*snapshot[:2])
         self._gifts = self._merge()
+        if self._official and self._context.store.page_resources.root is not None:
+            try:
+                mapping = _gift_ocr_index(self._gifts, self._aliases_by_gift)
+                if self._context.read_resource_json("gift_ocr") != mapping:
+                    self._context.write_resource_json("gift_ocr", mapping)
+            except (OSError, ValueError, RuntimeError):
+                self._issue = self._tr("识别名称同步失败，请刷新重试。", "OCR sync failed. Refresh to retry.")
         self._sync_gift_repairs()
         self._migrate_preferences(self._gifts)
+        if self._official and self._config.get("schema") == GIFT_SCHEMA:
+            updated = self.submit()
+            if updated != self._config and isinstance(self._context.store, UserSettings):
+                self.on_change()
+                self._config = updated
         self._catalog_pending = True
         self.on_catalog_change()
         if self.isVisible():
@@ -2087,89 +2079,6 @@ class ShopGiftsPage(QWidget):
         if self._in_detail_dialog:
             self._detail_gift = ""
             self._sync_detail()
-
-    def _index_asset_groups(self, groups, aliases):
-        """按素材主目录索引候选图，按名称类别保留别名。"""
-        self._asset_groups = {}
-        self._asset_names = {}
-        self._alias_states = aliases
-        self._aliases_by_gift = {}
-        for alias, (target, issue, _revision) in aliases.items():
-            if issue:
-                continue
-            locale = alias.split("/")[3]
-            self._aliases_by_gift.setdefault(target, []).append(alias)
-            self._asset_names.setdefault(target, {})[locale] = _gift_alias_label(alias)
-        for logical_name, hashes in groups.items():
-            parts = str(logical_name).split("/")
-            if len(parts) != 4 or parts[:2] != ["mirror", "gift"] or parts[2] == "_names":
-                continue
-            # 保持素材库返回的顺序：第一张就是默认显示的图
-            self._asset_groups[str(logical_name)] = _unique_hashes(hashes)
-        if not self._asset_groups:
-            self._issue = self._tr(
-                "素材库里还没有 mirror/gift/<流派>/<名字> 的图片，饰品列表为空。",
-                "No images under mirror/gift/<archetype>/<name> yet, so the gift list is empty.",
-            )
-
-    def _asset_records(self):
-        """素材目录 → 饰品条目：流派取流派目录、名字取名字目录、图片同样取自该目录。"""
-        records = {}
-        for logical_name, hashes in self._asset_groups.items():
-            parts = logical_name.split("/")
-            categories = self._asset_names.get(logical_name, {})
-            language = "en" if self._context.language == "en_US" else self._context.language
-            names = dict(sorted(categories.items(), key=lambda pair: (pair[0] != language, pair[0])))
-            fallback = parts[3].replace("_", " ").strip()
-            name = next(iter(names.values()), fallback)
-            records[logical_name] = {
-                "archetype": parts[2],
-                "name": name,
-                "names": names,
-                "asset": {"logical_name": logical_name, "sha256": hashes[0] if hashes else ""},
-            }
-        return records
-
-    def _legacy_entry(self, entry):
-        """旧配置里按固定图鉴 id 保存的同名条目，只用于迁移获取偏好。"""
-        keys = {_gift_label_key(name) for name in _gift_names(entry)}
-        primary = _gift_label_key(entry["name"])
-        fallback = ("", {})
-        for legacy_id, legacy in self._saved.items():
-            if "/" in str(legacy_id) or not isinstance(legacy, dict):
-                continue
-            labels = [legacy.get("default_label"), *_labels_list(legacy.get("labels"))]
-            candidates = {_gift_label_key(name) for name in labels if isinstance(name, str) and name.strip()}
-            if primary in candidates:
-                return str(legacy_id), legacy
-            if candidates & keys and not fallback[0]:
-                fallback = str(legacy_id), legacy
-        return fallback
-
-    def _merge(self):
-        """饰品 = 素材目录（唯一来源）；旧固定图鉴 id 只记下来，供获取偏好按名字迁移。"""
-        gifts = {}
-        self._legacy_ids = {}
-        for gift_id, entry in self._asset_records().items():
-            gifts[gift_id] = {
-                "archetype": entry["archetype"],
-                "name": entry["name"],
-                "names": entry["names"],
-                "asset": entry["asset"],
-            }
-            legacy_id, _legacy = self._legacy_entry(entry)
-            if legacy_id:
-                self._legacy_ids[gift_id] = legacy_id
-        return gifts
-
-    def _migrate_preferences(self, gifts):
-        """旧固定图鉴 id 的偏好按名字迁移到素材目录 id，页面提交时会用新 id 保存。"""
-        for gift_id in gifts:
-            if gift_id in self._preferences:
-                continue
-            legacy_id = self._legacy_ids.get(gift_id)
-            if legacy_id and legacy_id in self._preferences:
-                self._preferences[gift_id] = self._preferences[legacy_id]
 
     def _rebuild_catalog(self):
         """在可见时构建首批卡片，保留筛选和偏好。"""
@@ -2187,8 +2096,13 @@ class ShopGiftsPage(QWidget):
         if current_filter in archetypes:
             self._archetype.setCurrentIndex(self._archetype.findData(current_filter))
         self._archetype.blockSignals(False)
-        # 按当前显示名排序。
-        self._ordered = sorted(self._gifts, key=lambda key: self._gifts[key]["name"].casefold())
+        # 先展示已有图的档案，官方编号顺序不受语言切换影响。
+        def order(key):
+            entry = self._gifts[key]
+            uid = entry.get("official")
+            return (not self._asset_groups.get(key), not uid, int(uid or 0), entry["name"].casefold())
+
+        self._ordered = sorted(self._gifts, key=order)
         # 每次刷新只保留图片状态缓存为空，行与图标在需要时再逐步建立
         self._image_states = {}
         self._detail_gift = ""
@@ -2296,6 +2210,15 @@ class ShopGiftsPage(QWidget):
         combo.setAccessibleName(self._tr("{0}的获取偏好", "Acquisition preference for {0}").format(
             self._gifts[gift_id]["name"]
         ))
+        def update_style():
+            value = combo.currentData()
+            light, dark = {"prefer": ("#d4f6ef", "#174b45"), "consume": ("#fff0cd", "#594320")}.get(
+                value, ("#ffffff", "#383838"))
+            setCustomStyleSheet(combo, "ComboBox {background-color:" + light + ";}",
+                                "ComboBox {background-color:" + dark + ";}")
+
+        update_style()
+        combo.currentIndexChanged.connect(update_style)
         combo.currentIndexChanged.connect(
             lambda index: self._set_preference(gift_id, combo.itemData(index))
         )
@@ -2306,6 +2229,8 @@ class ShopGiftsPage(QWidget):
         allowed = {item[0] for item in GIFT_PREFERENCES}
         self._preferences[gift_id] = value if value in allowed else GIFT_PREFERENCE_DEFAULT
         self.on_change()
+        if self._intent.currentData():
+            QTimer.singleShot(0, self, self._filter)
 
     def _update_status(self, gift_id):
         """缺图才收敛成行图标最左端的黄色三角形；缺图原因与多图候选都只在详情里用文字说明。"""
@@ -2335,10 +2260,22 @@ class ShopGiftsPage(QWidget):
             _, icon, label = item
             icon.setPixmap(self._row_pixmap(state.get("pixmap"), state["missing"]))
             icon.setToolTip(issue or text)
-            parts = [self._keyword(self._gifts[gift_id]["archetype"])]
+            entry = self._gifts[gift_id]
+            parts = [self._keyword(entry["archetype"])]
+            if entry.get("tier"):
+                parts.append(self._tier.itemText(self._tier.findData(entry["tier"])))
+            else:
+                parts.append(self._tr("库外", "Unlisted"))
+            if self._manage.isChecked():
+                if entry.get("duplicate"):
+                    parts.append(self._tr("疑似重复", "Duplicate"))
+                if entry.get("conflict"):
+                    parts.append(self._tr("信息冲突", "Conflict"))
+                    if entry.get("expected"):
+                        parts.append(self._tr("官方", "Official") + " " + self._keyword(entry["expected"]))
             if state["missing"]:
                 parts.append(self._tr("缺图", "Missing image"))
-            if state["multi"]:
+            if state["multi"] and self._manage.isChecked():
                 parts.append(self._tr("多图候选", "Multiple images"))
             label.setText(" · ".join(parts))
         return text, issue
@@ -2357,10 +2294,23 @@ class ShopGiftsPage(QWidget):
             entry = self._gifts[gift_id]
             if archetype and archetype != _gift_keyword_key(entry["archetype"]):
                 continue
-            if phrase and not any(phrase in _gift_label_key(label) for label in _gift_names(entry)):
+            tier = self._tier.currentData()
+            if tier and tier != entry.get("tier"):
+                continue
+            intent = self._intent.currentData()
+            if intent and intent != self._preferences.get(gift_id, GIFT_PREFERENCE_DEFAULT):
+                continue
+            scope = self._scope.currentData()
+            if scope == "custom" and entry.get("official"):
+                continue
+            if scope in ("duplicate", "conflict") and not entry.get(scope):
+                continue
+            labels = _gift_names(entry) + entry.get("aliases", []) + [entry.get("official", "")]
+            labels.extend(entry.get("former_ids", []))
+            if phrase and not any(phrase in _gift_label_key(label) for label in labels):
                 continue
             if multi_only or missing_only:
-                if not missing_only and len(self._asset_groups[gift_id]) < 2:
+                if not missing_only and len(self._asset_groups.get(gift_id, ())) < 2:
                     continue
                 state = self._ensure_image(gift_id)
                 # 同时勾选两项时按「或」列出：多图候选与缺图的行都算命中
@@ -2384,7 +2334,7 @@ class ShopGiftsPage(QWidget):
         title = StrongBodyLabel(entry["name"])
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
-        title.setToolTip(entry["name"])
+        title.setToolTip(entry["name"] + ("  #" + entry["official"] if entry.get("official") else ""))
         title.setMinimumWidth(0)
         title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         names = QVBoxLayout()
@@ -2402,15 +2352,16 @@ class ShopGiftsPage(QWidget):
         layout.addLayout(header)
         label = CaptionLabel()
         label.setWordWrap(True)
-        layout.addWidget(label)
+        names.addWidget(label)
         footer = QHBoxLayout()
         combo = self._preference_combo(gift_id)
         combo.setMinimumHeight(32)
         footer.addWidget(combo, 1)
-        detail = PushButton(self._tr("详情", "Details"))
-        detail.setMinimumHeight(32)
-        detail.clicked.connect(lambda checked=False: self._open_detail(gift_id))
-        footer.addWidget(detail)
+        if self._manage.isChecked() and gift_id in self._asset_groups:
+            detail = PushButton(self._tr("素材", "Assets"))
+            detail.setMinimumHeight(32)
+            detail.clicked.connect(lambda checked=False: self._open_detail(gift_id))
+            footer.addWidget(detail)
         layout.addLayout(footer)
         index = self._rendered
         self._items[gift_id] = (card, icon, label)
@@ -2507,7 +2458,8 @@ class ShopGiftsPage(QWidget):
             widget.hide()
             widget.deleteLater()
         self._language_names.hide()
-        self._merge_button.setVisible(bool(gift_id) and len(self._gifts) > 1)
+        self._associate.setVisible(gift_id in self._asset_groups and not self._gifts[gift_id].get("official"))
+        self._merge_button.setVisible(gift_id in self._asset_groups and len(self._asset_groups) > 1)
         self._detail_status.clear()
         self._detail_status.hide()
         self._candidates.hide()
@@ -2534,7 +2486,7 @@ class ShopGiftsPage(QWidget):
         self._language_names.setVisible(bool(aliases))
         self._path_detail.setText(
             self._tr("素材目录 {0}", "Asset folder {0}").format(
-                (entry.get("asset") or {}).get("logical_name") or gift_id
+                (entry.get("asset") or {}).get("logical_name") or self._tr("尚未收录图片", "No image yet")
             )
         )
         state = self._ensure_state(gift_id)
@@ -2600,15 +2552,10 @@ class ShopGiftsPage(QWidget):
 
     def submit(self) -> dict:
         """提交获取偏好，并保留尚未找到主素材的旧偏好供之后迁移。"""
-        migrated = set(self._legacy_ids.values())
-        preferences = {key: value for key, value in self._preferences.items() if key not in migrated}
-        return {
-            **({"catalog": self._saved} if self._saved.keys() & preferences.keys() else {}),
-            GIFT_PREFERENCE_KEY: {
-                **preferences,
-                **{key: self._preferences.get(key, GIFT_PREFERENCE_DEFAULT) for key in self._gifts},
-            },
-        }
+        if not self._official or not self._gifts:
+            return deepcopy(self._config)
+        return _gift_settings(self._config, self._gifts, self._asset_groups,
+                              self._preferences, self._legacy_ids)
 
 
 REPOSITORY = "LocalizeLimbusCompany/LocalizeLimbusCompany"
@@ -2618,7 +2565,6 @@ ENGLISH_PATH = f"LimbusCompany_Data/Assets/Resources_moved/Localize/en/EN_{THEME
 ENGLISH_URL = f"https://github.com/{REPOSITORY}/blob/main/EN/{THEME_FILE}"
 MAX_JSON = 1024 * 1024
 MAX_ARCHIVE = 24 * MAX_JSON
-SOURCE_ERRORS = (OSError, ValueError, TypeError, KeyError, HTTPException)
 
 
 def _names(payload):
@@ -2652,7 +2598,7 @@ def _fetch(url, limit):
     return payload
 
 
-def _chinese_archive(url, digest, size=None):
+def _chinese_archive(url, digest, size=None, *, gifts=None):
     """验证下载摘要，只在内存读取固定名称的 JSON。"""
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
         raise ValueError("Missing theme archive checksum")
@@ -2665,6 +2611,23 @@ def _chinese_archive(url, digest, size=None):
         entries = [entry for entry in archive.infolist() if entry.filename == CHINESE_MEMBER]
         if len(entries) != 1 or not 0 < entries[0].file_size <= MAX_JSON:
             raise ValueError("Missing or ambiguous theme mapping in archive")
+        if gifts is not None:
+            files = [e for e in archive.infolist() if re.fullmatch(
+                r"LimbusCompany_Data/Lang/LLC_zh-CN/EGOgift_[^/]+\.json", e.filename)]
+            if not files or sum(e.file_size for e in files) > MAX_ARCHIVE:
+                raise ValueError("Missing or oversized LLC gift data")
+            parsed = {}
+            for file in files:
+                if not 0 < file.file_size <= 4 * MAX_JSON:
+                    raise ValueError("Invalid LLC gift file size")
+                for row in json.loads(archive.read(file).decode("utf-8-sig"))["dataList"]:
+                    name = row.get("name")
+                    if name and type(row.get("id")) is int and isinstance(name, str) and name.strip():
+                        parsed[str(row["id"])] = name.strip()
+            if not parsed:
+                raise ValueError("Empty LLC gift data")
+            gifts.clear()
+            gifts.update(parsed)
         with archive.open(entries[0]) as stream:
             return _names(stream.read(MAX_JSON + 1))
 
@@ -2712,49 +2675,37 @@ def _release_from_page():
 
 
 def _local_english(data_root):
-    """从现有 Steam 定位结果只读游戏英文文本，不修改游戏安装。"""
-    try:
-        configured = load_steam_root(data_root)
-    except SOURCE_ERRORS:
-        configured = None
-    try:
-        game = installation(configured)[1] if configured else None
-    except SOURCE_ERRORS:
-        game = None
-    if game is None:
-        games = set()
-        for root in discover_steam_roots():
-            try:
-                games.add(installation(root)[1])
-            except SOURCE_ERRORS:
-                continue
-        if len(games) != 1:
-            return {}
-        game = games.pop()
+    game = _local_game(data_root)
+    if not game:
+        return {}
     with (game / ENGLISH_PATH).open("rb") as stream:
         return _names(stream.read(MAX_JSON + 1))
 
 
-def read_theme_mapping(data_root, cached):
+def read_theme_mapping(data_root, cached, *, sync_gifts=False):
     """按游戏 ID 合并发行版中文和本机英文，保留下载渠道和补充来源。"""
     version, name, release_digest, size = _latest_release()
     release_url = f"https://github.com/{REPOSITORY}/releases/tag/{version}"
     chinese = {key: names["zh"] for key, names in cached.get("packs", {}).items() if names.get("zh")}
     channel = cached.get("chinese_channel")
-    if not chinese or cached.get("release") != version or cached.get("release_digest") != release_digest:
+    gift_names = dict(cached.get("gift_names", {}))
+    needs_gifts = sync_gifts and not gift_names
+    if needs_gifts or not chinese or cached.get("release") != version or cached.get("release_digest") != release_digest:
         chinese = {}
+        gift_names = {}
+        kwargs = {"gifts": gift_names} if sync_gifts or "gift_names" in cached else {}
         try:
             if cdk := _read_cdk(data_root):
                 mirror = _mirror({"rid": "LLC"}, cdk)
                 if (str(mirror.get("version_name", "")).removeprefix("v") == version.removeprefix("v")
                         and mirror.get("update_type") == "full"):
-                    chinese = _chinese_archive(mirror.get("url"), mirror.get("sha256"))
+                    chinese = _chinese_archive(mirror.get("url"), mirror.get("sha256"), **kwargs)
                     channel = "mirror"
         except (*SOURCE_ERRORS, BadZipFile, RuntimeError, NotImplementedError):
             pass
         if not chinese:
             url = f"https://github.com/{REPOSITORY}/releases/download/{version}/{name}"
-            chinese = _chinese_archive(url, release_digest, size)
+            chinese = _chinese_archive(url, release_digest, size, **kwargs)
             channel = "github"
 
     try:
@@ -2778,6 +2729,8 @@ def read_theme_mapping(data_root, cached):
                 "chinese_channel": channel, "english_local": len(local),
                 "english_repository": len(supplement.keys() - local.keys()),
                 "english_cached": len(cached_english.keys() - local.keys() - supplement.keys()), "packs": packs}
+    if gift_names:
+        snapshot["gift_names"] = gift_names
     if {key: value for key, value in cached.items() if key != "updated_at"} == snapshot:
         return cached
     return {**snapshot, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -3569,6 +3522,24 @@ class ThemePacksPage(QWidget):
 class MirrorPage(QWidget):
     """镜牢设置页，统一提交运行配置、饰品图鉴、主题包偏好与楼层 debuff 规避顺序。"""
 
+    def localization_request(self):
+        page = self._theme_packs
+        if not page._update_mapping.isEnabled() or page._context.requires_reload:
+            raise ValueError("镜牢资料正在更新，请稍后重试。 / Mirror data busy.")
+        return partial(read_theme_mapping, page._context.store.page_resources.root.parent,
+                       deepcopy(page._mapping), sync_gifts=True)
+
+    def apply_localization(self, mapping):
+        page = self._theme_packs
+        page._receive_mapping(mapping, True)
+        if page._mapping_error or page._context.requires_reload:
+            raise ValueError("汉化数据保存失败。 / Cannot save localization.")
+        gifts = self._shop_gifts
+        if gifts._refresh_button.isEnabled():
+            gifts._request_catalog(force=True)
+        else:
+            gifts._reload_after_edit = True
+
     def __init__(self, context):
         super().__init__()
         self._context = context
@@ -4240,4 +4211,12 @@ class MirrorPage(QWidget):
 
 def create_page(context):
     """返回 Mirror Dungeons 设置页实例。"""
-    return MirrorPage(context)
+    # 只在真实页面发现时执行；页面预览、分享包检查和临时运行设置不写盘。
+    if (isinstance(context.store, UserSettings) and context.store.page_resources.root is not None
+            and not context.requires_reload):
+        config = (context.load() or {}).get(SHOP_GIFTS_KEY, {})
+        _check_gift_config(config)
+    widget = MirrorPage(context)
+    if isinstance(context.store, UserSettings) and not context.requires_reload:
+        widget._shop_gifts._request_catalog()
+    return widget

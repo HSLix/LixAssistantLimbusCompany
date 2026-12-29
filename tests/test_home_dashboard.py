@@ -19,6 +19,10 @@ def test_docked_log(owner, app, monkeypatch):
                        message=f"步骤 {n}", recorded_at="2026-12-27T09:12:11+08:00") for n in range(1, 36)])
     app.processEvents()
     assert panel.isVisible() and panel.tree.height() >= 76
+    assert panel.tree.topLevelItem(0).text(1) == "info"
+    assert panel.tree.topLevelItem(15).text(1) == "warning"
+    assert panel.filters["warning"][0].text() == "warning 1"
+    assert panel.filters["error"][0].text() == "error 0"
     panel.tree.verticalScrollBar().setValue(0)
     assert not panel.follow
     panel.append([dict(event="component_log", sequence=36, message="重试成功")])

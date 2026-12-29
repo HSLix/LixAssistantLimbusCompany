@@ -3,6 +3,7 @@ import json
 from uuid import UUID
 
 from .run_editor import label
+from .migrations import incompatibility
 from .runtime import atomic_write_json
 
 
@@ -80,6 +81,10 @@ class VersionPolicy:
             pinned = self.manager.load(pin) if pin else None
             if pinned is not None and not pinned.ok:
                 raise ValueError(label("固定版本不可用", "Pinned version unavailable"))
+            if pinned is not None:
+                issue = incompatibility(self.manager.data_root, pinned.loaded.manifest)
+                if issue:
+                    raise ValueError(issue)
             atomic_write_json(self.path, {"pin": pin})
         except Exception:
             self.pin = previous
@@ -111,9 +116,16 @@ class VersionPolicy:
                 required = {step["id"] for step in owner.editor.snapshot()}
             else:
                 required = {key for key, (toggle, _) in owner.task_rows.items() if toggle.isChecked()}
+        incompatible = ""
         for identity in choices:
             result = pinned if pinned is not None else self.manager.load(identity)
             if not result.ok:
+                continue
+            issue = incompatibility(self.manager.data_root, result.loaded.manifest)
+            if issue:
+                incompatible = issue
+                if self.pin:
+                    raise ValueError(issue)
                 continue
             supported = next((c.supported_task_ids for c in result.loaded.components.values()
                               if c.role == "automation_plan"), ())
@@ -136,5 +148,7 @@ class VersionPolicy:
                 atomic_write_json(self.path, {"pin": self.pin})
             self.display(identity, choices[0])
             return
+        if incompatible:
+            raise ValueError(incompatible)
         raise ValueError(label("固定版本不可用，请重新选择或恢复自动跟随。", "Pinned version unavailable.")
                          if self.pin else label("没有兼容当前任务的版本。", "No compatible version."))

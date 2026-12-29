@@ -50,8 +50,7 @@ class HomeLog(QWidget):
         layout = QVBoxLayout(self.content)
         layout.setContentsMargins(0, 0, 0, 0)
         self.filters = {}
-        for key, title in [("", label("全部", "All")), ("warning", label("警告", "Warnings")),
-                           ("error", label("错误", "Errors"))]:
+        for key, title in [("", label("全部", "All")), ("warning", "warning"), ("error", "error")]:
             button = TogglePushButton(title)
             button.clicked.connect(lambda _, k=key: self.filter(k))
             self.filters[key] = button, title
@@ -235,9 +234,7 @@ class HomeLog(QWidget):
                 continue
             kind, message = entry
             when = log_time(record.get("recorded_at"))[-8:] if self.run_id else datetime.now().strftime("%H:%M:%S")
-            title = {"info": label("信息", "Info"), "warning": label("警告", "Warning"),
-                     "error": label("错误", "Error")}[kind]
-            item = QTreeWidgetItem(self.tree, [when, title, message])
+            item = QTreeWidgetItem(self.tree, [when, kind, message])
             item.setData(0, Qt.ItemDataRole.UserRole, kind)
             item.setData(1, Qt.ItemDataRole.UserRole, record)
             if kind != "info":

@@ -651,6 +651,54 @@ class ApplicationSettingRow(QWidget):
         self.row.setSpacing(8 if narrow else 16)
 
 
+def resource_migration_dialog(operation):
+    """不可中途取消目录提交。后台操作结束后再构建正式页面。"""
+    from PySide6.QtCore import QThread
+    from PySide6.QtWidgets import QDialog, QProgressBar
+    from .run_editor import label
+
+    class Migration(QThread):
+        error = None
+        result = None
+
+        def run(self):
+            try:
+                self.result = operation()
+            except BaseException as exc:
+                self.error = exc
+
+    class Progress(QDialog):
+        def reject(self):
+            if worker.isFinished():
+                super().reject()
+
+    worker = Migration()
+    dialog = Progress()
+    dialog.setWindowTitle(label("资源迁移", "Resource migration"))
+    dialog.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+    box = QVBoxLayout(dialog)
+    box.setContentsMargins(24, 20, 24, 20)
+    box.addWidget(QLabel(label("正在迁移资源，请稍候…", "Migrating resources. Please wait…")))
+    bar = QProgressBar()
+    bar.setRange(0, 0)
+    box.addWidget(bar)
+    dialog.setMinimumWidth(350)
+    worker.finished.connect(dialog.accept)
+    app = QApplication.instance()
+    quit_on_close = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        worker.start()
+        dialog.exec()
+    finally:
+        worker.wait()
+        app.setQuitOnLastWindowClosed(quit_on_close)
+        dialog.deleteLater()
+    if worker.error is not None:
+        raise worker.error
+    return worker.result
+
+
 class UserWindow(MainWindow):
     """用户只选择 Default 并运行其唯一 Plan；普通配置不占用游戏。"""
 
@@ -728,8 +776,16 @@ class UserWindow(MainWindow):
         version_layout.addWidget(self.latest_card)
         from .user_pages import UserSettings, discover_pages
         if coordinator.page_state is None:
+            from .migrations import migrate_resources
+            from .run_editor import label as run_label
+            try:
+                notice = migrate_resources(host.manager, progress=resource_migration_dialog)
+            except Exception as error:
+                notice = run_label("资源迁移未完成，请检查资源。", "Resource migration incomplete. ") + str(error)
             store = UserSettings(service.data_root)
             pages, errors = discover_pages(service.data_root / "pages", store)
+            if notice:
+                errors.append(notice)
             coordinator.page_state = (store, pages, errors)
             coordinator.page_settings_changes = service.status.get("invalidated_page_settings", {})
         self.page_store, self.business_pages, self.page_errors = coordinator.page_state
@@ -1094,6 +1150,7 @@ class UserWindow(MainWindow):
             log_actions.addWidget(entry, 1)
         application_layout.addLayout(log_actions)
         options.addWidget(application)
+        options.addWidget(sharing)
         mirror = CardWidget()
         mirror.setObjectName("mirror-settings")
         mirror_layout = QVBoxLayout(mirror)
@@ -1144,7 +1201,23 @@ class UserWindow(MainWindow):
         self.show_mirror_cdk_state()
         options.addWidget(mirror)
         options.addWidget(self.network_card)
-        options.addWidget(sharing)
+        llc = CardWidget()
+        llc_layout = QVBoxLayout(llc)
+        llc_layout.setContentsMargins(16, 16, 16, 16)
+        llc_layout.addWidget(SubtitleLabel(run_label("零协会汉化", "LLC localization")))
+        self.llc_info = QLabel(run_label("同步 LALC 的饰品和主题包中文名，不启动游戏。要安装游戏汉化，请使用工具箱。",
+                                        "Sync Chinese gift and theme names in LALC without starting the game. Use Toolbox to install game files."))
+        self.llc_info.setWordWrap(True)
+        llc_layout.addWidget(self.llc_info)
+        actions = QHBoxLayout()
+        self.llc_sync = QPushButton(run_label("更新汉化数据", "Update Chinese names"))
+        self.llc_sync.clicked.connect(lambda: self._interact(self.sync_localization))
+        actions.addWidget(self.llc_sync)
+        self.llc_toolbox = toolbox = QPushButton(run_label("工具箱更新并启动游戏…", "Update and launch via Toolbox…"))
+        toolbox.clicked.connect(lambda: self._interact(self.launch_llc))
+        actions.addWidget(toolbox)
+        llc_layout.addLayout(actions)
+        options.addWidget(llc)
         self.debug_page = QScrollArea()
         self.debug_page.setObjectName("developer-debug")
         self.debug_page.setWidgetResizable(True)
@@ -1257,6 +1330,47 @@ class UserWindow(MainWindow):
         dialog.yesSignal.connect(self.open_repository)
         dialog.setModal(False)
         dialog.show()
+
+    def sync_localization(self):
+        from .run_editor import label
+        from .sharing_gui import sharing_task
+        page = next((p for p in self.business_pages if p.page_id == "mirror.settings"), None)
+        if not page or not hasattr(page.widget, "localization_request") or page.context.requires_reload:
+            raise ValueError(label("请安装并加载新版镜牢页面。", "Install and reload the updated Mirror page."))
+        request = page.widget.localization_request()
+        result = sharing_task(self, request, title=label("正在更新汉化数据…", "Updating localization…"))
+        page.widget.apply_localization(result)
+        self.llc_info.setText(label("已同步零协会 {0}，饰品名称 {1} 条，主题包 {2} 个。",
+                                    "Synced LLC {0}, {1} gift names and {2} themes.").format(
+                                        result["release"], len(result["gift_names"]), len(result["packs"])))
+
+    def launch_llc(self):
+        from PySide6.QtCore import QProcess, QSettings
+        from .run_editor import label
+        settings = QSettings("LALC", "LocalizeLimbusCompany")
+        path = Path(str(settings.value("toolbox", "")))
+        if not path.is_file() or path.name.lower() != "llc_mod_toolbox.exe":
+            selected, _ = QFileDialog.getOpenFileName(self, label("选择零协会工具箱", "Select LLC Toolbox"),
+                                                      str(Path.home()), "LLC (LLC_MOD_Toolbox.exe)")
+            if not selected:
+                return
+            path = Path(selected)
+        if not path.is_absolute() or path.name.lower() != "llc_mod_toolbox.exe" or not path.is_file():
+            raise ValueError(label("请选择 LLC_MOD_Toolbox.exe。", "Select LLC_MOD_Toolbox.exe."))
+        if QMessageBox.question(self, label("零协会工具箱", "LLC Toolbox"),
+                                label("工具箱会检查并安装汉化，然后启动游戏。继续吗？", "Check localization and launch the game?") +
+                                "\n" + str(path), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        proc = QProcess(self)
+        proc.setProgram(str(path))
+        proc.setWorkingDirectory(str(path.parent))
+        proc.setArguments(["-launcher"])
+        started, _ = proc.startDetached()
+        proc.deleteLater()
+        if not started:
+            raise OSError(label("未能启动工具箱。", "Unable to start Toolbox."))
+        settings.setValue("toolbox", str(path))
 
     def prompt_default_resources(self):
         """首次打开空白 User GUI 时，由用户确认导入随包资源。"""
@@ -1949,9 +2063,20 @@ class UserWindow(MainWindow):
         def selection_changed():
             item = choices.currentItem()
             version = item.data(Qt.ItemDataRole.UserRole) if item and not item.isHidden() else None
-            select_button.setEnabled(bool(version and version['manifest_id'] != current))
-            details.setPlainText(version['manifest_id'] + ('\n\n' + version['AdditionalMessage'].strip()
-                                 if version['AdditionalMessage'].strip() else '') if version else '')
+            from .migrations import incompatibility
+            issue = ""
+            text = ""
+            if version:
+                key = version["manifest_id"]
+                data, errors = self.host.manager._read_json(self.host.manager.manifests_dir / (key + ".json"))
+                try:
+                    issue = incompatibility(self.service.data_root, data) if not errors else errors[0].message
+                except (AttributeError, OSError, ValueError, TypeError):
+                    issue = label("无法确认资源结构，请检查工作流。", "Cannot verify the resource format.")
+                text = "\n\n".join(filter(None, (key, issue, version["AdditionalMessage"].strip())))
+            select_button.setEnabled(bool(version and version["manifest_id"] != current and not issue))
+            select_button.setToolTip(issue)
+            details.setPlainText(text)
         choices.currentItemChanged.connect(selection_changed)
 
         def filter_versions(query):
@@ -2311,6 +2436,9 @@ class UserWindow(MainWindow):
             self.runtime_settings.render(busy or bool(self.jobs))
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
+        if hasattr(self, "llc_sync"):
+            self.llc_sync.setEnabled(not busy and not self.jobs)
+            self.llc_toolbox.setEnabled(not busy and not self.jobs)
         for button in getattr(self, "sharing_buttons", []):
             button.setEnabled(not busy and not self.jobs)
         if self.current_manifest_id != state["default_manifest_id"] or not hasattr(self, "_tasks_initialized"):

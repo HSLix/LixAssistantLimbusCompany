@@ -183,7 +183,8 @@ class AssetLibrary:
             raise ValueError(f"Asset alias conflicts with an existing directory: {alias}")
         if alias.startswith(GIFT_NAMES + "/"):
             parts = alias.split("/")
-            if len(parts) != 5 or not target.startswith("mirror/gift/") or len(target.split("/")) != 4:
+            if len(parts) != 5 or not target.startswith("mirror/gift/") or (
+                    len(target.split("/")) != 4 and not re.fullmatch(r"mirror/gift/(?:g[0-9]+|custom_[0-9a-f]+)", target)):
                 raise ValueError("饰品名称必须指向一个具体饰品主目录。")
             key = _gift_name_key(folder.name)
             if not key:

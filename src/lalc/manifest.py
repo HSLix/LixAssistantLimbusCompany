@@ -25,7 +25,7 @@ SECTIONS = ("components", "recovery_rules")
 ROLES = {"task_workflow", "sub_workflow", "step", "automation_plan"}
 TOP_LEVEL_FIELDS = {"schema_version", *SECTIONS}
 SAVED_TOP_LEVEL_FIELDS = {*TOP_LEVEL_FIELDS, "manifest_id"}
-OPTIONAL_FIELDS = {"AdditionalMessage", "published_at"}
+OPTIONAL_FIELDS = {"AdditionalMessage", "published_at", "resource_versions"}
 COMPONENT_ID_PREFIX = "sha256:"
 EMPTY_PLAN = '"""空调度 Plan；由开发者填写 Task 调用。"""\nfrom typing import Any\nfrom lalc import automation_plan\n\n@automation_plan\ndef execute(ctx) -> None:\n    return None\n'
 
@@ -182,6 +182,8 @@ class ManifestManager:
                 manifest = {"schema_version": SCHEMA_VERSION, "manifest_id": manifest_id}
                 manifest.update(AdditionalMessage=prepared.manifest.get("AdditionalMessage", ""),
                                 published_at=datetime.now(timezone.utc).isoformat())
+                if "resource_versions" in prepared.manifest:
+                    manifest["resource_versions"] = prepared.manifest["resource_versions"]
                 manifest.update({name: prepared.manifest[name] for name in SECTIONS})
                 phase = "write_components"
                 self.components_dir.mkdir(parents=True, exist_ok=True)
@@ -240,6 +242,10 @@ class ManifestManager:
                 result = self.load(manifest_id)
                 if not result.ok:
                     return result
+                from .migrations import incompatibility
+                issue = incompatibility(self.data_root, result.loaded.manifest)
+                if issue:
+                    return ManifestResult(errors=(ValidationError("resource_incompatible", issue),))
                 if self.default_manifest_id() != manifest_id:
                     self.manifests_dir.mkdir(parents=True, exist_ok=True)
                     atomic_write_json(self.manifests_dir / "default.json", {"manifest_id": manifest_id})
@@ -397,6 +403,8 @@ class ManifestManager:
                 "recovery_rules": {},
             }
             candidate["AdditionalMessage"] = manifest.get("AdditionalMessage", "")
+            if "resource_versions" in manifest:
+                candidate["resource_versions"] = manifest["resource_versions"]
             if not manifest["components"]:
                 (temporary / "plan.py").write_text(EMPTY_PLAN, encoding="utf-8")
                 candidate["components"]["plans.default"] = {"source_path": "plan.py"}
@@ -434,9 +442,13 @@ class ManifestManager:
 
         allowed = SAVED_TOP_LEVEL_FIELDS if saved else TOP_LEVEL_FIELDS
         required = allowed
-        self._check_fields(data, allowed | (OPTIONAL_FIELDS if saved else {"AdditionalMessage"}), required, prepared.errors)
+        self._check_fields(data, allowed | (OPTIONAL_FIELDS if saved else {"AdditionalMessage", "resource_versions"}), required, prepared.errors)
         if not isinstance(data.get("AdditionalMessage", ""), str):
             prepared.errors.append(ValidationError("manifest_field_type_invalid", "AdditionalMessage must be a string."))
+        versions = data.get("resource_versions", {})
+        if not isinstance(versions, dict) or any(
+                not key.isidentifier() or type(value) is not int or value < 1 for key, value in versions.items()):
+            prepared.errors.append(ValidationError("invalid_resource_versions", "资源结构版本必须是正整数。"))
         if saved and "published_at" in data:
             try:
                 stamp = datetime.fromisoformat(data["published_at"])

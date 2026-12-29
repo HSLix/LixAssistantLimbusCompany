@@ -17,7 +17,7 @@ def gift_merge_plan(library: AssetLibrary, source, target, keep_names=None, pref
     for name in (source, target):
         parts = library.directory(name).relative_to(library.root.resolve()).parts
         hashes = library._image_hashes(name)
-        if (len(parts) != 4 or parts[:2] != ("mirror", "gift") or parts[2] == "_names"
+        if (len(parts) not in (3, 4) or parts[:2] != ("mirror", "gift") or parts[2] == "_names"
                 or not hashes or library.reference(name) is not None):
             raise ValueError(f"请选择具体的饰品主素材：{name}")
         folder = library.directory(name)
@@ -105,7 +105,11 @@ def commit_gift_merge(library: AssetLibrary, plan):
             elif plan["aliases"][alias] != new:
                 atomic_write_json(ref, {"target": new})
                 aliases_changed.append(alias)
-        settings.save("pages", "mirror.settings", {**page, "shop_gifts": {**groups, "preferences": prefs}},
+        updated = {**groups, "preferences": prefs}
+        if "items" in groups:
+            updated["items"] = {key: ({**row, "preference": prefs[target]} if row.get("asset") == target else row)
+                                for key, row in groups["items"].items() if row.get("asset") != source}
+        settings.save("pages", "mirror.settings", {**page, "shop_gifts": updated},
                       expected=current)
     except BaseException:
         try:
