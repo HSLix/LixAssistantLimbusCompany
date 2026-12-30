@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "修复 Sell 饰品自维护重复点选：合并当前语言 gift_ocr 索引与现场别名，正确处理 known，区分缺名称和图像未命中，修正待点选统计。基于 Run 1058。",
+  "AdditionalMessage": "Run 1060：奖励到账标题与确认按钮同时出现即可确认，无需日期格。适配圣诞签到板。",
   "components": {
     "plan": {
       "component_id": "sha256:c1b7a125b0440e32cbada66d11c042e8d0bfc34f7f2f4657b67b4130f11e601a"
@@ -401,8 +401,8 @@
       "component_id": "sha256:eae1178cfdd42d52782f0080aabe6cd8dc81fe05bc8c75411eebd0b25c17228b"
     }
   },
-  "manifest_id": "94e77d26-3295-476a-8eec-0ce1a3d51db0",
-  "published_at": "2026-12-29T11:04:10.062703+00:00",
+  "manifest_id": "64256602-1358-407d-8bd1-122771f339d1",
+  "published_at": "2026-12-30T05:22:58.729733+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:bbe5c6965eb3e7fbe330039067e3cfd1b7947b30b0a44c11e806c78d3842d5a7"
@@ -426,7 +426,7 @@
       "component_id": "sha256:53914b3a0d0ce2fe35e1b0fb2666204137defcd7482728c929c55f4baf95cd41"
     },
     "recovery.popup_login_reward": {
-      "component_id": "sha256:650e8661d5da78d35a3cbe0856a34964d0ce7e61a0c07b34f71b75c3f4904d9d"
+      "component_id": "sha256:767198822545789a41ba4b3524302ae4703418a43beedef8dd24a6e26de50897"
     },
     "recovery.popup_new_download": {
       "component_id": "sha256:83a826060bc453a21994e4fe87af421c52be192a0227cb2e35a36a625ca1e2dd"

@@ -1,9 +1,9 @@
 {
-  "version": "20261229T123026Z",
+  "version": "20261230T053407Z",
   "objects": [
     {
       "kind": "workflow",
-      "id": "94e77d26-3295-476a-8eec-0ce1a3d51db0",
+      "id": "64256602-1358-407d-8bd1-122771f339d1",
       "files": {
         "components/003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288.py": {
           "sha256": "003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288",
@@ -225,10 +225,6 @@
           "sha256": "6176e501df1ccf905204e25ad6e22b797e57a4730e73a8f6779cd7d4e0428f2b",
           "size": 3113
         },
-        "components/650e8661d5da78d35a3cbe0856a34964d0ce7e61a0c07b34f71b75c3f4904d9d.py": {
-          "sha256": "650e8661d5da78d35a3cbe0856a34964d0ce7e61a0c07b34f71b75c3f4904d9d",
-          "size": 6888
-        },
         "components/67c9bf742635df69776cb748a0a64a91aac337089caaf0be127891f7fa3929cf.py": {
           "sha256": "67c9bf742635df69776cb748a0a64a91aac337089caaf0be127891f7fa3929cf",
           "size": 16438
@@ -256,6 +252,10 @@
         "components/73bcdc5c6d663ae5bffee20f8f121b7123a3d9d4894db03997f2bf16f06f39ea.py": {
           "sha256": "73bcdc5c6d663ae5bffee20f8f121b7123a3d9d4894db03997f2bf16f06f39ea",
           "size": 2249
+        },
+        "components/767198822545789a41ba4b3524302ae4703418a43beedef8dd24a6e26de50897.py": {
+          "sha256": "767198822545789a41ba4b3524302ae4703418a43beedef8dd24a6e26de50897",
+          "size": 2300
         },
         "components/76ad8b616781e90c6c3bea72b4a9250766c30f6b37761fd7bad3ff6a8c7714d7.py": {
           "sha256": "76ad8b616781e90c6c3bea72b4a9250766c30f6b37761fd7bad3ff6a8c7714d7",
@@ -593,9 +593,9 @@
           "sha256": "fb44e977f75e346f9bc69a8818401459c8bd7bc4866381cbc62b81b10fd45148",
           "size": 860
         },
-        "manifests/94e77d26-3295-476a-8eec-0ce1a3d51db0.json": {
-          "sha256": "61508818272739a3f93807305fa8da7872c15f45ef2a1c35e6d660887ec3c01e",
-          "size": 20840
+        "manifests/64256602-1358-407d-8bd1-122771f339d1.json": {
+          "sha256": "a453ebf44411aee18c14e1ab14ca5f6904c2bba2c432be1ffbd4935c2e095f99",
+          "size": 20760
         }
       }
     },
@@ -1172,16 +1172,6 @@
         "asset-tag.json": {
           "sha256": "42d4b906ea3384898d6889be7b9af552bc96e07bae7b3477375a4cb70f469521",
           "size": 92
-        }
-      }
-    },
-    {
-      "kind": "assets",
-      "id": "mirror/gift/_names/en/Bottle_of_Clear_Wine",
-      "files": {
-        "asset-ref.json": {
-          "sha256": "ea021477221fe40739773eae2d11746ee12551da24213bed57f069cb79277501",
-          "size": 37
         }
       }
     },
@@ -13018,8 +13008,8 @@
       "id": "mirror.settings",
       "files": {
         "grouped-settings.json": {
-          "sha256": "88caed6a5de8089d5c40423a67aee0e342a495da4510d91a131c766ffefc209d",
-          "size": 132007
+          "sha256": "f960a5a3264ffa7f3f2567f3e4754ad8fe8a4445b412aafba7de88148676bde5",
+          "size": 132359
         }
       }
     }
