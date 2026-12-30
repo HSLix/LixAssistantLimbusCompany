@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import inspect
 import socket
+import sys
 import threading
 import time
 from typing import Any
@@ -205,8 +206,10 @@ def start_server(remote):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.bind(("127.0.0.1", 0 if remote.transport == "stdio" else remote.config["port"]))
+        # pythonw 无控制台时沿用应用日志配置，避免 Uvicorn 对空输出流调用 isatty()。
+        log_config = uvicorn.config.LOGGING_CONFIG if sys.stdout is not None and sys.stderr is not None else None
         config = uvicorn.Config(make_app(remote), host="127.0.0.1", port=sock.getsockname()[1],
-                                log_level="warning", access_log=False, lifespan="on")
+                                log_config=log_config, log_level="warning", access_log=False, lifespan="on")
         server = uvicorn.Server(config)
         def run():
             try:

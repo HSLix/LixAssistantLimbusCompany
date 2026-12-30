@@ -7,6 +7,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_remote_mcp.py
 import json
 import inspect
 from pathlib import Path
+import sys
 import threading
 import time
 import uuid
@@ -487,7 +488,8 @@ def test_streamable_http_authentication_discovery_and_tool_call(remote):
         assert hits["total"] == 1 and hits["items"][0]["logical_name"] == "steps.total"
 
 
-def test_real_http_server_starts_serves_a_tool_and_shuts_down(remote):
+@pytest.mark.parametrize("console", [False, True], ids=["pythonw", "console"])
+def test_real_http_server_starts_serves_a_tool_and_shuts_down(remote, monkeypatch, console):
     pytest.importorskip("mcp")
     import socket
     from urllib.request import Request, build_opener, ProxyHandler
@@ -499,7 +501,11 @@ def test_real_http_server_starts_serves_a_tool_and_shuts_down(remote):
     remote.close()
     remote.configure(port, "")
     bearer = remote.reset_token()
-    remote.open()
+    with monkeypatch.context() as streams:
+        if not console:
+            streams.setattr(sys, "stdout", None)
+            streams.setattr(sys, "stderr", None)
+        remote.open()
     assert remote.snapshot()["authorized"]
 
     session = {}
