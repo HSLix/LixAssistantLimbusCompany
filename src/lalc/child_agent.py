@@ -85,6 +85,13 @@ def receive(socket):
         raise WindowError("消息超长")
 
 
+def usable_frame(data, width, height):
+    """分散抽样完整颜色，蓝色通道恒定的画面也可以通过。"""
+    if not data or len(data) != width * height * 4:
+        return False
+    return any(data[i:i + 3] != data[:3] for i in range(0, len(data), 4 * 127))
+
+
 class ChildPlatform(WindowsWindowPlatform):
     """仅允许已验证子桌面的游戏窗口，不跨会话查杀或重启游戏。"""
 
@@ -132,6 +139,33 @@ class ChildPlatform(WindowsWindowPlatform):
         self.capture_backend = self.frames.backend
         self.check_link()
         return pixels
+
+    def wait_for_frames(self, hwnd, pid, checkpoint):
+        """完成置前和调整尺寸后，等待两次有效客户区取帧，静态画面也可通过。"""
+        deadline = time.monotonic() + 15
+        valid = 0
+        while time.monotonic() < deadline:
+            checkpoint()
+            info = self.window_info(hwnd)
+            if info["process_id"] != pid:
+                raise WindowError("子会话游戏进程已更换")
+            if not info["foreground"]:
+                self.focus(hwnd, checkpoint=checkpoint, max_attempts=2)
+                valid = 0
+                continue
+            w, h = info["width"], info["height"]
+            if (w, h) == (1280, 720) and info["visible"] and not info["minimized"]:
+                data = self.capture(hwnd, w, h)
+                if usable_frame(data, w, h):
+                    valid += 1
+                    if valid == 2:
+                        return
+                else:
+                    valid = 0
+            else:
+                valid = 0
+            time.sleep(.1)
+        raise WindowError("子会话游戏未能连续提供有效画面，请检查游戏窗口")
 
     def create_input_backend(self):
         from .child_input import ChildInput
@@ -267,6 +301,11 @@ def run_agent(expected_sid=None):
             platform.check_link()
             super()._start_session()
 
+        def _prepare_game_window(self, hwnd, process_id):
+            super()._prepare_game_window(hwnd, process_id)
+            platform.wait_for_frames(hwnd, process_id, self._gate.checkpoint)
+            self._emit("child_window_ready", {"capture": platform.capture_backend, "input": "mouse"})
+
         def _control_input(self, operation, arguments):
             if operation in ("start_game", "restart_game"):
                 raise WindowError("子会话模式不允许自动重启游戏")
@@ -378,7 +417,7 @@ def run_agent(expected_sid=None):
                             raise WindowError("取帧过程中游戏窗口发生变化")
                         w, h = info["width"], info["height"]
                         pixels = platform.capture(info["hwnd"], w, h)
-                        if len(pixels) != w*h*4 or len(set(pixels[::128])) < 2:
+                        if not usable_frame(pixels, w, h):
                             raise WindowError("取帧失败或画面单色")
                         frames.append(zlib.crc32(pixels))
                         if len(frames) == 5:

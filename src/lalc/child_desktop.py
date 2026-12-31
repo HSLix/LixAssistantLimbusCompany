@@ -119,7 +119,7 @@ class ChildDesktop(QWidget):
         self.heartbeat = None
         self.connect_deadline = 0
         self.last_connection = None
-        self.poll_pending = False
+        self.poll_deadline = 0
         self.launch_deadline = 0
         self.pending = False
         self.queued = self.pid = None
@@ -323,6 +323,7 @@ class ChildDesktop(QWidget):
             return
         values, self.queued = self.queued, None
         self.queue_deadline = 0
+        self.start_deadline = time.monotonic() + 180
         self.pending = True
         self.buttons(True)
         self.message.setText("正在子会话启动任务…")
@@ -366,7 +367,7 @@ class ChildDesktop(QWidget):
             self.game_deadline = self.queue_deadline = 0
         self.stopping = False
         socket, self.socket = self.socket, None
-        self.poll_pending = False
+        self.poll_deadline = 0
         if socket:
             try:
                 send(socket, {"session": self.sid, "cmd": "close"})
@@ -420,7 +421,7 @@ class ChildDesktop(QWidget):
                 raise RuntimeError("子会话不可用")
             send(self.socket, {"session": self.sid, "cmd": cmd, **values})
             if cmd == "status":
-                self.poll_pending = True
+                self.poll_deadline = time.monotonic() + 15
             else:
                 logging.getLogger(__name__).info("子会话 %s 已发送 %s", self.sid, cmd)
             if cmd == "probe":
@@ -442,7 +443,7 @@ class ChildDesktop(QWidget):
     def read_status(self):
         try:
             for data in receive(self.socket):
-                self.poll_pending = False
+                self.poll_deadline = 0
                 if data.get("preparing"):
                     continue
                 if data.get("started") or data.get("failed_cmd") == "start":
@@ -475,7 +476,7 @@ class ChildDesktop(QWidget):
                             self.send_launch()
                     if pid and self.game_deadline and pid == self.stable_pid:
                         self.game_deadline = 0
-                        self.message.setText("游戏已就绪，可从主窗口运行任务。")
+                        self.message.setText("已找到游戏窗口，开始执行时将检查画面。")
                     self.stable_pid = pid
                     self.game.setText(f"游戏  ·  PID {pid}" if pid else "游戏  ·  未找到窗口")
                     was_running = self.running
@@ -607,6 +608,16 @@ class ChildDesktop(QWidget):
         super().resizeEvent(event)
         self.resize_control()
 
+    def poll_status(self, now):
+        """心跳只表示连接存活，业务循环和准备线程分别限时。"""
+        if self.pending and now >= self.start_deadline:
+            self.lost_agent("子会话任务准备超时")
+        elif self.poll_deadline:
+            if now >= self.poll_deadline:
+                self.lost_agent("子会话状态查询超时")
+        else:
+            self.command("status")
+
     def refresh(self):
         if not self.rdp:
             return
@@ -660,8 +671,7 @@ class ChildDesktop(QWidget):
                         if not self.busy:
                             self.message.setText("代理已连接。请在主窗口选择任务并开始执行。")
                         self.changed.emit()
-                    if not self.poll_pending:
-                        self.command("status")
+                    self.poll_status(now)
         except Exception as exc:
             logging.getLogger(__name__).exception("子会话连接检查失败")
             self.drop(str(exc))
