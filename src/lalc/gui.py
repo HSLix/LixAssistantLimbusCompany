@@ -1123,6 +1123,21 @@ class UserWindow(MainWindow):
         application_layout.addWidget(ApplicationSettingRow(
             local_switch.accessibleName(), local_controls, self.remote_mcp_page.local_status))
         application_layout.addWidget(HorizontalSeparator())
+        from .window_capture import select_backend
+        capture_label = run_label("窗口截图方式", "Window capture")
+        choice = self.capture_backend_choice = QComboBox()
+        choice.setAccessibleName(capture_label)
+        automatic = select_backend("auto")
+        choice.addItem(run_label("自动", "Auto") + f" ({automatic})", userData="auto")
+        choice.addItem("WGC", userData="WGC")
+        choice.addItem("PrintWindow", userData="PrintWindow")
+        self._saved_capture = local_settings.get("capture_backend", "auto")
+        choice.setCurrentIndex(choice.findData(self._saved_capture))
+        choice.activated.connect(lambda: self._interact(self.save_capture_backend))
+        application_layout.addWidget(ApplicationSettingRow(capture_label, choice, CaptionLabel(run_label(
+            "主桌面和子会话从下次运行生效。自动按系统支持情况选择，运行中不切换。",
+            "Applies to both desktops from the next run. Auto selects once based on system support."))))
+        application_layout.addWidget(HorizontalSeparator())
         self.ocr_backend_choice = QComboBox()
         self.ocr_backend_choice.setAccessibleName("ONNX Runtime")
         self.ocr_backend_choice.addItem(tr("Follow system"), userData=DEFAULT_OCR_BACKEND)
@@ -1914,6 +1929,16 @@ class UserWindow(MainWindow):
             self.ocr_backend_status.setTextColor(*colors)
             self.ocr_backend_status.setText(text)
         self.ocr_backend_status.setVisible(bool(text))
+
+    def save_capture_backend(self):
+        """下次运行使用新的截图方式，保存失败恢复原选择。"""
+        choice = self.capture_backend_choice
+        try:
+            save_application_setting(self.service.data_root, "capture_backend", choice.currentData())
+        except Exception:
+            choice.setCurrentIndex(choice.findData(self._saved_capture))
+            raise
+        self._saved_capture = choice.currentData()
 
     def save_ocr_backend(self):
         """保存下次 OCR 选用的后端；写入失败时恢复原选择。"""

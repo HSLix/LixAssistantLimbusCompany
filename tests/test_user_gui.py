@@ -60,6 +60,17 @@ def test_general_settings_sharing_buttons_are_import_then_export_in_one_row(wind
     assert calls == [False, True]
 
 
+def test_capture_backend_preference(windows):
+    from lalc.application_settings import load_application_settings
+    _, owner, user, _ = windows
+    choice = user.capture_backend_choice
+    assert choice.currentData() == "auto"
+    for mode in ("PrintWindow", "WGC", "auto"):
+        choice.setCurrentIndex(choice.findData(mode))
+        choice.activated.emit(choice.currentIndex())
+        assert load_application_settings(owner.service.data_root)["capture_backend"] == mode
+
+
 def test_general_settings_saves_ocr_backend_and_restores_selection_on_write_error(windows, monkeypatch):
     from lalc import gui
     from lalc.application_settings import load_application_settings

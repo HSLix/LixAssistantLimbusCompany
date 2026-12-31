@@ -385,9 +385,14 @@ class ApplicationService:
         return self.asset_library.set_tags(name, image, tags)
 
     def _window_platform(self) -> Any:
-        return self.window_platform if self.window_platform is not None else WindowsWindowPlatform(
+        if self.window_platform is not None:
+            return self.window_platform
+        platform = WindowsWindowPlatform(
             checkpoint=self._input_checkpoint if self._gate is not None else None,
         )
+        if hasattr(platform, "configure_capture"):
+            platform.configure_capture(self.data_root)
+        return platform
 
     def _input_checkpoint(self) -> None:
         """原生聚焦等待也响应全局暂停与取消，不递归检查窗口焦点。"""
@@ -639,9 +644,9 @@ class ApplicationService:
         assert self._input_session is not None
         if info["process_id"] != self._input_session.process.pid:
             raise WindowError("Target Window process changed during startup.")
-        if getattr(platform, "capture_backend", None) == "WGC":
+        if getattr(platform, "capture_backend", None) in ("WGC", "PrintWindow"):
             self._emit("game_environment", {"width": info["width"], "height": info["height"],
-                                            "capture": "WGC", "input": "SendInput"})
+                                            "capture": platform.capture_backend, "input": "SendInput"})
 
     def _prepare_game_window(self, hwnd: int, process_id: int) -> None:
         """连接或恢复后，核验窗口身份、前台和客户区尺寸。"""

@@ -274,7 +274,9 @@ class WindowsWindowPlatform:
         if not hasattr(ctypes, "WinDLL"):
             raise WindowError("Windows observation is available only on Windows.")
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
-        from .window_capture import WindowCapture
+        from .window_capture import WindowCapture, select_backend
+        self.capture_backend = select_backend("auto")
+        self.gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
         from weakref import finalize
         self.frames = WindowCapture(self.user32)
         finalize(self, self.frames.close)
@@ -333,6 +335,21 @@ class WindowsWindowPlatform:
         k.WaitForSingleObject.restype = wintypes.DWORD
         k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k.TerminateProcess.restype = wintypes.BOOL
+
+        g = self.gdi32
+        u.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+        u.PrintWindow.restype = wintypes.BOOL
+        g.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        g.CreateCompatibleDC.restype = wintypes.HDC
+        g.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD]
+        g.CreateDIBSection.restype = wintypes.HBITMAP
+        g.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        g.SelectObject.restype = wintypes.HGDIOBJ
+        g.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        g.DeleteObject.restype = wintypes.BOOL
+        g.DeleteDC.argtypes = [wintypes.HDC]
+        g.DeleteDC.restype = wintypes.BOOL
+        g.GdiFlush.restype = wintypes.BOOL
 
     def _dpi_awareness(self) -> None:
         try:
@@ -618,11 +635,61 @@ class WindowsWindowPlatform:
             raise WindowError("ClientToScreen failed.") from ctypes.WinError(ctypes.get_last_error())
         return point.x, point.y
 
+    def configure_capture(self, data_root):
+        """新任务开始时应用本机设置，已运行的任务不切换截图方式。"""
+        from .application_settings import load_application_settings
+        from .window_capture import select_backend
+        preference = load_application_settings(data_root).get("capture_backend", "auto")
+        backend = select_backend(preference)
+        if backend != self.capture_backend:
+            self.frames.close()
+            self.capture_backend = backend
+
     def capture(self, hwnd: int, width: int, height: int) -> bytes:
         """按句柄截取客户区，允许后台遮挡。输入焦点由调用层单独管理。"""
+        if self.capture_backend == "PrintWindow":
+            return self._print_window(hwnd, width, height)
         if self.user32.IsIconic(hwnd) or not self.user32.IsWindowVisible(hwnd):
             raise WindowError("WGC 需要游戏窗口保持显示，请勿最小化")
         try:
             return self.frames.read(hwnd, width, height)
         except Exception as exc:
             raise WindowError(f"WGC 截图失败：{exc}") from exc
+
+    def _print_window(self, hwnd: int, width: int, height: int) -> bytes:
+        """PrintWindow 到顶部为第一行的 32 位 DIB，返回 BGRA 像素。"""
+
+        class BitmapInfoHeader(ctypes.Structure):
+            _fields_ = [
+                ("size", wintypes.DWORD), ("width", ctypes.c_long), ("height", ctypes.c_long),
+                ("planes", wintypes.WORD), ("bit_count", wintypes.WORD),
+                ("compression", wintypes.DWORD), ("image_size", wintypes.DWORD),
+                ("x_pixels_per_meter", ctypes.c_long), ("y_pixels_per_meter", ctypes.c_long),
+                ("colors_used", wintypes.DWORD), ("colors_important", wintypes.DWORD),
+            ]
+
+        header = BitmapInfoHeader(40, width, -height, 1, 32, 0, width * height * 4, 0, 0, 0, 0)
+        dc = self.gdi32.CreateCompatibleDC(None)
+        if not dc:
+            raise WindowError("CreateCompatibleDC failed.")
+        bitmap = None
+        previous = None
+        try:
+            pixels = ctypes.c_void_p()
+            bitmap = self.gdi32.CreateDIBSection(None, ctypes.byref(header), 0, ctypes.byref(pixels), None, 0)
+            if not bitmap or not pixels.value:
+                raise WindowError("CreateDIBSection failed.")
+            previous = self.gdi32.SelectObject(dc, bitmap)
+            if not previous:
+                raise WindowError("SelectObject failed.")
+            if not self.user32.PrintWindow(hwnd, dc, 0x00000003):
+                raise WindowError("PrintWindow failed.")
+            if not self.gdi32.GdiFlush():
+                raise WindowError("GdiFlush failed.")
+            return ctypes.string_at(pixels, width * height * 4)
+        finally:
+            if previous:
+                self.gdi32.SelectObject(dc, previous)
+            if bitmap:
+                self.gdi32.DeleteObject(bitmap)
+            self.gdi32.DeleteDC(dc)

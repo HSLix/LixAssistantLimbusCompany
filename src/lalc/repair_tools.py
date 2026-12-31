@@ -32,6 +32,7 @@ class RepairTools:
         self.host = host
         self.created_files = set()
         self.deleted_files = set()
+        self.capture_settings_root = data_root
         self.library = AssetLibrary(data_root)
         self.log = log
         self.platform = platform
@@ -771,6 +772,8 @@ class RepairTools:
         """每次请求重新发现、恢复并置前唯一窗口；聚焦等待可被取消。"""
         self.checkpoint()
         platform = self.platform if self.platform is not None else WindowsWindowPlatform(checkpoint=self.checkpoint)
+        if self.platform is None and hasattr(platform, "configure_capture"):
+            platform.configure_capture(self.capture_settings_root)
         session = FocusedAutomationSession(platform, lambda event, fields: self.log.record({"type": event, **fields}))
         session.capture(auto_park_cursor=auto_park_cursor)
         self.checkpoint()

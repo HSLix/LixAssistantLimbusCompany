@@ -279,6 +279,7 @@ def run_agent(expected_sid=None):
         raise WindowError("管道服务端不属于父桌面")
     logging.getLogger(__name__).info("子会话 %s 已连接父桌面 %s", sid, parent)
     platform = ChildPlatform(sid)
+    platform.configure_capture(default_data_root())
     cancelled = Event()
     logger = logging.getLogger(__name__)
 
@@ -295,6 +296,7 @@ def run_agent(expected_sid=None):
             if cancelled.is_set():
                 self.stop()
             platform.check_link()
+            platform.configure_capture(self.data_root)
             super()._start_session()
 
         def _prepare_game_window(self, hwnd, process_id):
@@ -396,6 +398,7 @@ def run_agent(expected_sid=None):
                     elif cmd in ("show_probe", "probe"):
                         if service.status["phase"] == "running" or probe.timer.isActive() or sampled:
                             raise WindowError("请等待当前任务或测试结束")
+                        platform.configure_capture(service.data_root)
                         if cmd == "show_probe":
                             probe.showNormal()
                             probe.raise_()

@@ -16,9 +16,11 @@ OCR_BACKENDS = (DEFAULT_OCR_BACKEND, "directml", "cpu")
 
 
 def _validate(settings):
-    if (type(settings) is not dict or settings.keys() - {"appearance", "input_idle_seconds", "ocr_backend"}
+    if (type(settings) is not dict or settings.keys() - {"capture_backend", "appearance", "input_idle_seconds", "ocr_backend"}
             or settings.get("appearance", DEFAULT_APPEARANCE) not in APPEARANCES):
         raise ValueError("Invalid application settings.")
+    if settings.get("capture_backend", "auto") not in ("auto", "WGC", "PrintWindow"):
+        raise ValueError("Invalid capture backend.")
     if settings.get("ocr_backend", DEFAULT_OCR_BACKEND) not in OCR_BACKENDS:
         raise ValueError("Invalid ONNX Runtime backend.")
     seconds = settings.get("input_idle_seconds", DEFAULT_IDLE_SECONDS)
