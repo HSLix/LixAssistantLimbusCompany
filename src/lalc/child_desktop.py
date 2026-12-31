@@ -44,6 +44,19 @@ def child_id():
     return None
 
 
+def logoff_child(sid):
+    """只向 Windows 请求异步注销仍属于本机父桌面的子会话。"""
+    if not sid or sid == session_id() or sid != child_id():
+        return
+    wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    logoff = wts.WTSLogoffSession
+    logoff.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL]
+    logoff.restype = wintypes.BOOL
+    if not logoff(None, sid, False):
+        raise ctypes.WinError(ctypes.get_last_error())
+    logging.getLogger(__name__).info("已请求注销子会话 %s", sid)
+
+
 def agent_command(sid=None):
     """手动与计划任务共用同一个无终端入口，路径允许包含空格。"""
     root = Path(__file__).resolve().parents[2]
@@ -115,6 +128,8 @@ class ChildDesktop(QWidget):
         """)
         self.resize(1080, min(780, self.screen().availableGeometry().height() - 90))
         self.rdp = self.hwnd = self.socket = self.sid = None
+        self.creating_child = False
+        self.owned_sid = None
         self.running = self.paused = False
         self.heartbeat = None
         self.connect_deadline = 0
@@ -157,6 +172,7 @@ class ChildDesktop(QWidget):
         self.read_only.toggled.connect(lambda: self.buttons(bool(self.pid)))
         top.addWidget(self.read_only)
         self.button = QPushButton("连接本机子会话")
+        self.button.setToolTip("退出 LALC 时会注销本次新建且仍连接的子会话，并关闭其中的应用。关闭预览仅隐藏窗口。")
         self.button.setObjectName("primary")
         self.button.clicked.connect(self.toggle)
         top.addWidget(self.button)
@@ -545,6 +561,8 @@ class ChildDesktop(QWidget):
         self.connect_deadline = 0
         self.last_connection = None
         self.rdp = None
+        self.owned_sid = None
+        self.creating_child = False
         if self.hwnd:
             ctypes.windll.user32.DestroyWindow(wintypes.HWND(self.hwnd))
             self.hwnd = None
@@ -575,6 +593,8 @@ class ChildDesktop(QWidget):
                 self.clipboard.setEnabled(False)
             if self.rdp.Connected:
                 self.connect_deadline = 0
+                self.owned_sid = None
+                self.creating_child = False
                 self.drop()
                 self.rdp.Disconnect()
                 self.guard.restore()
@@ -582,7 +602,8 @@ class ChildDesktop(QWidget):
                 from .child_login import apply_login
                 from .child_settings import selection
                 apply_login(self.rdp)
-                if not child_id() and selection():
+                self.creating_child = child_id() is None
+                if self.creating_child and selection():
                     self.guard.begin(selection())
                 self.retried = False
                 self.auto_launch = time.monotonic() + 1
@@ -647,6 +668,13 @@ class ChildDesktop(QWidget):
                 self.advanced.setChecked(True)
                 self.finish_wait("代理连接超时，请查看高级诊断或 child-agent.log。")
             ready = state == 1 and session_active(sid) and sid != session_id()
+            if ready and self.creating_child:
+                self.owned_sid = sid
+                self.creating_child = False
+            if not state:
+                self.creating_child = False
+            if not state or (self.owned_sid and sid and self.owned_sid != sid):
+                self.owned_sid = None
             if ready and self.auto_launch and now >= self.auto_launch and not self.socket:
                 self.auto_launch = 0
                 self.launch_agent()
@@ -693,13 +721,24 @@ class ChildDesktop(QWidget):
         return True
 
     def shutdown(self):
-        """主窗口退出时才释放连接和原生控件。"""
+        """退出时注销本次新建且仍连接的子桌面，保留接入前已有的会话。"""
         self.hide()
         self.timer.stop()
         self.blockSignals(True)
         self.restore_startup()
         self.drop()
         self.server.close()
-        if self.rdp and self.rdp.Connected:
-            self.rdp.Disconnect()
-        self.release_control()
+        owned, self.owned_sid = self.owned_sid, None
+        try:
+            if self.rdp and self.rdp.Connected:
+                if owned and self.rdp.Connected == 1:
+                    try:
+                        logoff_child(owned)
+                    except OSError:
+                        logging.getLogger(__name__).exception("注销子会话 %s 失败", owned)
+                if self.rdp.Connected:
+                    self.rdp.Disconnect()
+        except Exception:
+            logging.getLogger(__name__).exception("退出时断开子桌面失败")
+        finally:
+            self.release_control()
