@@ -1,5 +1,6 @@
 """子会话输入测试。运行 uv run pytest -q tests/test_child_input.py。"""
 
+import ctypes
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -53,3 +54,45 @@ def test_covered_target():
         backend.guard((23, 25))
     backend.user32.GetAncestor.return_value = 42
     assert backend.guard((23, 25)) == 42
+
+
+def test_child_activation():
+    from lalc.child_agent import ChildPlatform
+    from lalc.windows_input import INPUT_EXTRA_INFO
+    platform = object.__new__(ChildPlatform)
+    platform.check_link = Mock()
+    platform.window_info = Mock(return_value={"process_id": 7})
+    platform._text = Mock(return_value="Shell_TrayWnd")
+    platform._process_path = Mock(return_value="explorer.exe")
+    user = platform.user32 = Mock()
+    user.GetForegroundWindow.return_value = 11
+    user.GetAsyncKeyState.return_value = 0
+    events = []
+
+    def send(count, keys, size):
+        events.extend((key.ki.wVk, key.ki.dwFlags, key.ki.dwExtraInfo) for key in keys)
+        return count
+
+    user.SendInput.side_effect = send
+    user.SetForegroundWindow.return_value = True
+    assert not platform.try_attached_focus(42, 7, 11, lambda: False)
+    assert not platform.try_attached_focus(42, 8, 11, lambda: True)
+    assert not platform.try_attached_focus(42, 7, 12, lambda: True)
+    assert not events
+    assert platform.try_attached_focus(42, 7, 11, lambda: True)
+    assert events == [(18, 0, INPUT_EXTRA_INFO), (18, 2, INPUT_EXTRA_INFO)]
+    user.SetForegroundWindow.assert_called_once_with(42)
+
+
+@pytest.mark.skipif(not hasattr(ctypes, "WINFUNCTYPE"), reason="Windows")
+def test_background_system_dialog(monkeypatch):
+    from lalc.child_input import dismiss_system_error
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    platform = Mock()
+    user = platform.user32
+    user.EnumWindows.side_effect = lambda visit, arg: [visit(h, arg) for h in (11, 12, 13)]
+    user.IsWindowVisible.side_effect = lambda h: h != 13
+    platform._text.side_effect = lambda h, fn: ("#32770" if fn is user.GetClassNameW else
+        "Steam" if h == 11 else r"C:\Windows\SystemApps\Shell\CrossDeviceResume.exe")
+    dismiss_system_error(platform)
+    user.PostMessageW.assert_called_once_with(12, 0x10, 0, 0)

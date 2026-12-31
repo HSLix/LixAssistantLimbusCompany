@@ -19,16 +19,23 @@ def system_error(title):
 
 
 def dismiss_system_error(platform):
-    """仅关掉当前子桌面的已知前台错误对话框，不动 Steam 或普通弹窗。"""
+    """检查子桌面所有可见对话框，仅关闭已知系统组件的错误框。"""
     user = platform.user32
-    hwnd = user.GetForegroundWindow()
-    if not hwnd or platform._text(hwnd, user.GetClassNameW) != "#32770":
-        return
-    title = platform._text(hwnd, user.GetWindowTextW)
-    if system_error(title):
-        user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        if user.PostMessageW(hwnd, 0x0010, 0, 0):
-            logging.getLogger(__name__).info("关闭子会话系统错误框 %s", title)
+    dialogs = []
+
+    def visit(hwnd, unused):
+        if user.IsWindowVisible(hwnd) and platform._text(hwnd, user.GetClassNameW) == "#32770":
+            dialogs.append(hwnd)
+        return True
+
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit)
+    user.EnumWindows(callback, 0)
+    for hwnd in dialogs:
+        title = platform._text(hwnd, user.GetWindowTextW)
+        if system_error(title):
+            user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            if user.PostMessageW(hwnd, 0x0010, 0, 0):
+                logging.getLogger(__name__).info("关闭子会话系统错误框 %s %s", hwnd, title)
 
 
 class ChildInput(WindowsInputBackend):
@@ -111,3 +118,40 @@ class ChildInput(WindowsInputBackend):
         finally:
             session.holding = False
             session._release(lambda: self.button(True), "mouse")
+
+
+def activate_game(platform, hwnd, foreground, still_idle):
+    """只在已核验的子桌面尝试激活，不向被遮挡的窗口发送鼠标点击。"""
+    from .windows_input import KEYBDINPUT
+
+    user = platform.user32
+    owner = wintypes.DWORD()
+    user.GetWindowThreadProcessId(foreground, ctypes.byref(owner))
+    name = PureWindowsPath(platform._process_path(owner.value)).name
+    kind = platform._text(foreground, user.GetClassNameW)
+    log = logging.getLogger(__name__)
+    log.info("子会话置前受阻：游戏=%s 前台=%s PID=%s 进程=%s 类=%s",
+             hwnd, foreground, owner.value, name, kind)
+    platform.check_link()
+    if not still_idle() or user.GetForegroundWindow() != foreground:
+        return False
+    if any(user.GetAsyncKeyState(key) & 0x8000 for key in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
+        return False
+
+    # 在同一次 SendInput 内完成按下和释放，避免与用户按键交错。
+    keys = (INPUT * 2)()
+    for item, flags in zip(keys, (0, 2)):
+        item.type = 1
+        item.ki = KEYBDINPUT(0x12, 0x38, flags, 0, INPUT_EXTRA_INFO)
+    count = user.SendInput(2, keys, ctypes.sizeof(INPUT))
+    if count == 1 and user.SendInput(1, ctypes.byref(keys[1]), ctypes.sizeof(INPUT)) != 1:
+        raise WindowError("子会话 Alt 键释放失败")
+    platform.check_link()
+    # Alt 本身会刷新系统空闲计时，改为核验前台是否仍是同一窗口。
+    if user.GetForegroundWindow() not in (foreground, hwnd):
+        return False
+    # HWND_TOP + ASYNCWINDOWPOS，不修改置顶属性，也不等待外部线程处理消息。
+    user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x4000 | 0x0001 | 0x0002)
+    accepted = bool(user.SetForegroundWindow(hwnd))
+    log.info("子会话重新激活游戏：Alt 事件数=%s，置前请求=%s", count, accepted)
+    return accepted or user.GetForegroundWindow() == hwnd

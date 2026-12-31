@@ -163,6 +163,21 @@ class ChildPlatform(WindowsWindowPlatform):
             time.sleep(.1)
         raise WindowError("子会话游戏未能连续提供有效画面，请检查游戏窗口")
 
+    def try_attached_focus(self, hwnd, pid, foreground, still_idle):
+        """普通置前被拒时，在子桌面先尝试一次 Alt 激活，再沿用输入队列恢复。"""
+        from .child_input import activate_game
+
+        if not still_idle() or self.window_info(hwnd)["process_id"] != pid:
+            return False
+        if self.user32.GetForegroundWindow() != foreground:
+            return self.user32.GetForegroundWindow() == hwnd
+        now = time.monotonic()
+        if now >= getattr(self, "_next_activation", 0):
+            self._next_activation = now + 10
+            if activate_game(self, hwnd, foreground, still_idle):
+                return True
+        return super().try_attached_focus(hwnd, pid, foreground, still_idle)
+
     def create_input_backend(self):
         from .child_input import ChildInput
         return ChildInput(self)
