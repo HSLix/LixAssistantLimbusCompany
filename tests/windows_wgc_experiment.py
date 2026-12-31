@@ -4,6 +4,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import argparse
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
@@ -21,6 +22,10 @@ from lalc.focused import WindowsWindowPlatform
 def main():
     """交替变色并调整大小，验证取到的是被遮挡的客户区。"""
     platform = WindowsWindowPlatform()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backend", choices=("auto", "WGC", "PrintWindow"), default="auto")
+    from lalc.window_capture import select_backend
+    platform.capture_backend = select_backend(parser.parse_args().backend)
     user = platform.user32
     user.WindowFromPoint.argtypes = [wintypes.POINT]
     user.WindowFromPoint.restype = wintypes.HWND
@@ -51,12 +56,13 @@ def main():
                 rect = wintypes.RECT()
                 assert user.GetClientRect(hwnd, ctypes.byref(rect))
                 width, height = rect.right, rect.bottom
-                start = time.monotonic()
+                start = time.perf_counter()
                 future = pool.submit(platform.capture, hwnd, width, height)
                 while not future.done():
-                    QTest.qWait(5)
+                    app.processEvents()
+                    time.sleep(.005)
                 pixels = future.result()
-                elapsed = round((time.monotonic() - start) * 1000)
+                elapsed = round((time.perf_counter() - start) * 1000)
                 assert user.GetForegroundWindow() != hwnd
                 for x, y in ((8, 8), (width // 2, height // 2), (width - 9, height - 9)):
                     offset = (y * width + x) * 4
@@ -66,7 +72,7 @@ def main():
                         point = wintypes.POINT(x, y)
                         assert user.ClientToScreen(hwnd, ctypes.byref(point))
                         assert user.WindowFromPoint(point) == int(cover.winId())
-                print(f"{index + 1}/8 WGC {width}x{height} #{color} covered={index >= 2} {elapsed}ms")
+                print(f"{index + 1}/8 {platform.capture_backend} {width}x{height} #{color} covered={index >= 2} {elapsed}ms")
     finally:
         platform.frames.close()
         cover.close()
