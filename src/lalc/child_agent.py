@@ -89,10 +89,13 @@ class ChildPlatform(WindowsWindowPlatform):
     """仅允许已验证子桌面的游戏窗口，不跨会话查杀或重启游戏。"""
 
     def __init__(self, sid):
+        from .child_capture import ChildCapture
         self.sid = sid
         self.deadline = 0
         self.closed = False
         super().__init__(checkpoint=self.check_link)
+        self.frames = ChildCapture(self.user32)
+        self.capture_backend = "WGC"
 
     def check_link(self):
         if self.closed or time.monotonic() >= self.deadline or not active_remote(self.sid):
@@ -125,7 +128,10 @@ class ChildPlatform(WindowsWindowPlatform):
         info = self.window_info(hwnd)
         if info["minimized"] or not info["visible"] or (info["width"], info["height"]) != (width, height):
             raise WindowError("游戏窗口不可见或尺寸发生变化")
-        return super().capture(hwnd, width, height)
+        pixels = self.frames.read(hwnd, width, height, super().capture)
+        self.capture_backend = self.frames.backend
+        self.check_link()
+        return pixels
 
     def create_input_backend(self):
         from .windows_input import WindowsInputBackend
@@ -434,6 +440,7 @@ def run_agent(expected_sid=None):
             probe.backend.close()
         probe.close()
         service.shutdown()
+        platform.frames.close()
         socket.abort()
 
 

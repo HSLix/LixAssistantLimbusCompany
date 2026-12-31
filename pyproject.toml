@@ -16,6 +16,7 @@ gui = [
     "PySide6-Fluent-Widgets==1.11.3",
 ]
 automation = [
+    "windows-capture==2.0.1 ; sys_platform == 'win32'",
     "UnityPy==1.25.4",
     "numpy>=2.0,<3",
     "opencv-python-headless>=4.10,<5",
@@ -41,6 +42,8 @@ build = ["pyinstaller", "pyinstaller-hooks-contrib"]
 dev = [{ include-group = "test" }]
 
 [tool.uv]
+# windows-capture uses cv2, already supplied by opencv-python-headless.
+exclude-dependencies = ["opencv-python"]
 default-groups = ["dev"]
 
 [tool.setuptools.packages.find]

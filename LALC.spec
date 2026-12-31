@@ -38,6 +38,7 @@ a = Analysis(
             "PySide6/translations" if sys.platform == "win32" else "PySide6/Qt/translations")]
     + collect_data_files("rapidocr", includes=["config.yaml", "default_models.yaml"])
     + collect_data_files("UnityPy", includes=["resources/*.tpk"])
+    + copy_metadata("windows-capture")
     + copy_metadata("UnityPy", recursive=True)
     + copy_metadata("mcp", recursive=True)
     + [(str(path), "rapidocr/models") for path in model_files().values()]

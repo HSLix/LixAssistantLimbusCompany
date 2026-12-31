@@ -48,3 +48,5 @@ Pi is Copyright (c) 2025 Mario Zechner, under the MIT license reproduced in
 https://github.com/earendil-works/pi/releases/tag/v1.4.0
 Bundled upstream dependencies retain their respective licenses. The plain LALC ZIP
 does not contain the pi runtime; this notice does not imply it is installed.
+
+- windows-capture 2.0.1 (MIT), Windows Graphics Capture for child sessions. See the bundled LICENCE.
