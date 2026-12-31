@@ -101,32 +101,76 @@ class ChildPlatform(WindowsWindowPlatform):
         self.closed = False
         super().__init__(checkpoint=self.check_link)
 
+    _verified = False
+    _binding = None
+    _next_scan = 0.0
+
     def check_link(self):
-        if self.closed or time.monotonic() >= self.deadline or not active_remote(self.sid):
+        """高频路径只检查撤销状态和心跳期限，首次检查要求有效会话。"""
+        if self.closed or time.monotonic() >= self.deadline:
             self.closed = True
             raise WindowError("子会话已断开或心跳超时")
+        if not self._verified:
+            self._verify_session()
+
+    def _verify_session(self):
+        if not active_remote(self.sid):
+            self.closed = True
+            raise WindowError("子会话已断开")
+        self._verified = True
 
     def renew(self, deadline):
-        """只接受专用心跳线程续期，过期或断开后不可复活。"""
-        if self.deadline:
-            self.check_link()
-        elif self.closed or not active_remote(self.sid):
-            raise WindowError("子会话已断开")
+        """独立心跳每次续期时检查 WTS，过期或断开后不可复活。"""
+        previous = self.deadline
+        if self.closed or (previous and time.monotonic() >= previous):
+            self.closed = True
+            raise WindowError("子会话已断开或心跳超时")
+        self._verify_session()
+        if self.closed or time.monotonic() >= (previous or deadline):
+            self.closed = True
+            raise WindowError("子会话已断开或心跳超时")
         self.deadline = deadline
+
+    def _identity(self, hwnd):
+        """复用已验证的标题、类名和路径，每次仍核对窗口所属 PID。"""
+        binding = self._binding
+        if binding and hwnd == binding[0]:
+            pid = wintypes.DWORD()
+            self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == binding[1][2] and time.monotonic() < binding[2]:
+                return binding[1]
+            self._binding = None
+        return super()._identity(hwnd)
 
     def window_info(self, hwnd):
         self.check_link()
         info = super().window_info(hwnd)
-        if not info["valid"] or not info["process_id"] or session_id(info["process_id"]) != self.sid:
+        pid = info["process_id"]
+        if not info["valid"] or not pid:
+            self._binding = None
             raise WindowError("游戏窗口归属不匹配")
+        binding = self._binding
+        if not binding or binding[0] != hwnd or binding[1][2] != pid:
+            if session_id(pid) != self.sid:
+                self._binding = None
+                raise WindowError("游戏窗口归属不匹配")
+            identity = (info["title"], info["class"], pid, info["process_path"])
+            self._binding = (hwnd, identity, time.monotonic() + 2)
         return info
 
     def target(self):
+        """状态轮询优先复用绑定，定期重新确认窗口唯一性。"""
         self.check_link()
+        binding = self._binding
+        if binding and time.monotonic() < self._next_scan and self.user32.IsWindow(binding[0]):
+            return self.window_info(binding[0])
         windows = self.find_windows()
         if len(windows) != 1:
+            self._binding = None
             raise WindowError(f"子会话中找到 {len(windows)} 个游戏窗口")
-        return self.window_info(windows[0])
+        info = self.window_info(windows[0])
+        self._next_scan = time.monotonic() + 2
+        return info
 
     def capture(self, hwnd, width, height):
         info = self.window_info(hwnd)
