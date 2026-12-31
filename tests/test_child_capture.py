@@ -71,3 +71,16 @@ def test_background_capture_does_not_focus():
     assert platform.capture(1, 1, 1) == b"bgra"
     with pytest.raises(WindowError, match="最小化"):
         platform.capture(2, 1, 1)
+
+
+@pytest.mark.parametrize("build,cursor,border", [
+    (18362, None, None), (19041, False, None), (20347, False, None), (20348, False, False),
+])
+def test_window_capture_options(monkeypatch, build, cursor, border):
+    from unittest.mock import Mock
+
+    factory = Mock()
+    monkeypatch.setitem(capture.sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=factory))
+    monkeypatch.setattr(capture.sys, "getwindowsversion", lambda: SimpleNamespace(build=build), raising=False)
+    capture.WindowStream(None, 42, 1280, 720)
+    factory.assert_called_once_with(window_hwnd=42, cursor_capture=cursor, draw_border=border)

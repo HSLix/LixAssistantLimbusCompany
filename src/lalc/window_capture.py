@@ -36,8 +36,12 @@ class WindowStream:
         self.updated = 0
         self.closed = False
         self.result = None
-        cursor = False if sys.getwindowsversion().build >= 19041 else None
-        capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=cursor)
+        build = sys.getwindowsversion().build
+        capture = WindowsCapture(
+            window_hwnd=hwnd,
+            cursor_capture=False if build >= 19041 else None,
+            draw_border=False if build >= 20348 else None,
+        )
 
         @capture.event
         def on_frame_arrived(frame, control):
