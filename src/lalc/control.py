@@ -570,7 +570,11 @@ class InputSession:
             start = self._point(arguments["x"], arguments["y"])
             end = self._point(arguments["end_x"], arguments["end_y"]) if operation == "drag" else start
             duration = self._duration(arguments["seconds"]) if operation == "drag" else 0.08
-            self._touch(start, end, duration, operation)
+            pointer = getattr(self.backend, "pointer_action", None)
+            if pointer is None:
+                self._touch(start, end, duration, operation)
+            else:
+                pointer(self, start, end, duration, operation)
         else:
             raise ValueError(f"Unknown control operation: {operation}")
 

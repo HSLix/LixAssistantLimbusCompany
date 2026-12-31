@@ -134,35 +134,7 @@ class ChildPlatform(WindowsWindowPlatform):
         return pixels
 
     def create_input_backend(self):
-        from .windows_input import WindowsInputBackend
-
-        class ChildInput(WindowsInputBackend):
-            """所有键鼠和触摸操作前复核前台归属。"""
-            def guard(self):
-                info = self.platform.target()
-                if info["hwnd"] != self.monitor.target_hwnd or not info["foreground"]:
-                    raise WindowError("子会话游戏不在前台")
-
-            def key(self, virtual_key, up):
-                self.guard()
-                return super().key(virtual_key, up)
-
-            def move_cursor(self, x, y):
-                self.guard()
-                return super().move_cursor(x, y)
-
-            def park_cursor(self, hwnd):
-                self.guard()
-                return super().park_cursor(hwnd)
-
-            def wheel(self, delta):
-                self.guard()
-                return super().wheel(delta)
-
-            def touch(self, device, x, y, phase):
-                self.guard()
-                return super().touch(device, x, y, phase)
-
+        from .child_input import ChildInput
         return ChildInput(self)
 
     def open_game_process(self, pid):
@@ -316,6 +288,7 @@ def run_agent(expected_sid=None):
 
     from .child_heartbeat import Heartbeat, valid_pipe_name
     heartbeat = None
+    next_dialog_check = 0
     frames = []
     sampled = None
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="child-start")
@@ -339,6 +312,10 @@ def run_agent(expected_sid=None):
             if platform.closed or socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
                 break
             platform.check_link()
+            if time.monotonic() >= next_dialog_check:
+                from .child_input import dismiss_system_error
+                dismiss_system_error(platform)
+                next_dialog_check = time.monotonic() + 2
             for packet in receive(socket):
                 if packet.get("session") != sid:
                     raise WindowError("会话编号不匹配")
