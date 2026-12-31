@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lalc import child_capture as capture
+from lalc import window_capture as capture
 
 
 def test_crop_client():
@@ -35,14 +35,39 @@ def test_reuse_rebind_and_retry(monkeypatch):
             events.append("stop")
 
     monkeypatch.setattr(capture, "WindowStream", Stream)
-    reader = capture.ChildCapture(None)
+    reader = capture.WindowCapture(None)
     def read(hwnd):
-        return reader.read(hwnd, 1, 1, lambda *args: b"gdi!")
+        return reader.read(hwnd, 1, 1)
 
     assert read(1) == read(1) == read(2) == b"bgra"
     now[0] = 1
-    assert read(2) == read(2) == b"gdi!"
+    with pytest.raises(TimeoutError):
+        read(2)
     now[0] = 32
     assert read(2) == b"bgra"
     reader.close()
-    assert events == [1, "stop", 2, "stop", 2, "stop"]
+    assert events == [1, "stop", 2, "stop", 2, "stop", 2, "stop"]
+
+
+def test_static_frame_and_stale_stream(monkeypatch):
+    from threading import Condition
+    stream = object.__new__(capture.WindowStream)
+    stream.changed = Condition()
+    stream.closed = False
+    stream.updated = 1
+    stream.result = b"static"
+    monkeypatch.setattr(capture, "time", SimpleNamespace(monotonic=lambda: 1.1))
+    assert stream.read() == b"static"
+    stream.updated = .1
+    with pytest.raises(TimeoutError):
+        stream.read()
+
+
+def test_background_capture_does_not_focus():
+    from lalc.focused import WindowsWindowPlatform, WindowError
+    platform = object.__new__(WindowsWindowPlatform)
+    platform.user32 = SimpleNamespace(IsIconic=lambda hwnd: hwnd == 2, IsWindowVisible=lambda hwnd: True)
+    platform.frames = SimpleNamespace(read=lambda hwnd, w, h: b"bgra")
+    assert platform.capture(1, 1, 1) == b"bgra"
+    with pytest.raises(WindowError, match="最小化"):
+        platform.capture(2, 1, 1)

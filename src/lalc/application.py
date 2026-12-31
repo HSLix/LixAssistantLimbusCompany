@@ -639,9 +639,9 @@ class ApplicationService:
         assert self._input_session is not None
         if info["process_id"] != self._input_session.process.pid:
             raise WindowError("Target Window process changed during startup.")
-        if getattr(platform, "capture_backend", None) == "PrintWindow":
+        if getattr(platform, "capture_backend", None) == "WGC":
             self._emit("game_environment", {"width": info["width"], "height": info["height"],
-                                            "capture": "PrintWindow", "input": "SendInput"})
+                                            "capture": "WGC", "input": "SendInput"})
 
     def _prepare_game_window(self, hwnd: int, process_id: int) -> None:
         """连接或恢复后，核验窗口身份、前台和客户区尺寸。"""

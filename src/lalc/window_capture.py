@@ -1,9 +1,9 @@
-"""子会话专用的按需 WGC 取帧，输出客户区 BGRA。"""
+"""按窗口句柄进行 WGC 取帧，输出客户区 BGRA。"""
 
 import ctypes
 from ctypes import wintypes
 import logging
-from threading import Event, Lock
+from threading import Condition, Lock
 import time
 
 log = logging.getLogger(__name__)
@@ -23,21 +23,22 @@ def client_pixels(frame, width, height, origin, bounds):
 
 
 class WindowStream:
-    """连续捕获，仅在有请求时复制下一帧，不保留原生缓冲区。"""
+    """保留最近一次更新，静止窗口可能只在重绘时送帧。"""
 
     def __init__(self, user, hwnd, width, height):
         from windows_capture import WindowsCapture
 
-        self.ready = Event()
-        self.request = None
+        self.changed = Condition()
+        self.last_read = time.monotonic()
+        self.updated = 0
         self.closed = False
         self.result = None
         capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False)
 
         @capture.event
         def on_frame_arrived(frame, control):
-            request = self.request
-            if request is None:
+            arrived = time.monotonic()
+            if arrived - self.last_read > 1:
                 return
             try:
                 origin = wintypes.POINT()
@@ -54,42 +55,45 @@ class WindowStream:
                 result = client_pixels(frame, width, height, origin, bounds)
             except Exception as exc:
                 result = exc
-            if self.request is request:
+            with self.changed:
                 self.result = result
-                self.request = None
-                self.ready.set()
+                self.updated = arrived
+                self.changed.notify()
 
         @capture.event
         def on_closed():
-            self.closed = True
-            self.ready.set()
+            with self.changed:
+                self.closed = True
+                self.changed.notify()
 
         self.control = capture.start_free_threaded()
 
     def read(self):
-        self.ready.clear()
-        self.request = object()
-        if self.closed or not self.ready.wait(1.5) or self.closed:
-            raise TimeoutError("WGC 已关闭或没有新帧")
-        if isinstance(self.result, Exception):
-            raise self.result
-        return self.result
+        with self.changed:
+            self.last_read = time.monotonic()
+            # 动态画面优先等下一帧。静态画面允许使用刚刚送达的最后一帧。
+            wait = .08 if self.updated else 1.5
+            self.changed.wait_for(lambda: self.closed or self.updated >= self.last_read, wait)
+            if self.closed or not self.updated:
+                raise TimeoutError("WGC 已关闭或没有首帧")
+            if isinstance(self.result, Exception):
+                raise self.result
+            if time.monotonic() - self.updated > .5:
+                raise TimeoutError("WGC 没有新帧")
+            return self.result
 
     def close(self):
-        self.request = None
         if not self.control.is_finished():
             self.control.stop()
 
 
-class ChildCapture:
-    """窗口变化时重建流，故障期间短暂回退，之后自动恢复。"""
+class WindowCapture:
+    """主桌面和子会话各自持有捕获流，失效时重新绑定一次。"""
 
     def __init__(self, user):
         self.user = user
         self.lock = Lock()
         self.stream = self.target = None
-        self.retry_at = 0
-        self.backend = "WGC"
 
     def _stop(self):
         stream, self.stream = self.stream, None
@@ -97,32 +101,29 @@ class ChildCapture:
             try:
                 stream.close()
             except Exception:
-                log.warning("关闭子会话截图流失败", exc_info=True)
+                log.warning("关闭 WGC 流失败", exc_info=True)
 
     def close(self):
         with self.lock:
             self._stop()
 
-    def read(self, hwnd, width, height, fallback):
+    def read(self, hwnd, width, height):
         with self.lock:
             target = hwnd, width, height
             if self.target != target:
                 self._stop()
                 self.target = target
-                self.retry_at = 0
-            if time.monotonic() >= self.retry_at:
+            for attempt in range(2):
                 try:
                     if self.stream is None:
                         self.stream = WindowStream(self.user, *target)
-                        log.info("子会话 WGC 窗口 %s，客户区 %sx%s", *target)
+                        log.debug("WGC 窗口 %s，客户区 %sx%s", *target)
                     pixels = self.stream.read()
                     if len(pixels) != width * height * 4:
                         raise ValueError("WGC 帧大小异常")
-                    self.backend = "WGC"
                     return pixels
-                except Exception as exc:
+                except Exception:
                     self._stop()
-                    self.retry_at = time.monotonic() + 30
-                    log.warning("子会话 WGC 回退到 PrintWindow，30 秒后重试：%s", exc)
-            self.backend = "PrintWindow"
-            return fallback(*target)
+                    if attempt:
+                        raise
+                    log.debug("重建 WGC 流 %s", target, exc_info=True)

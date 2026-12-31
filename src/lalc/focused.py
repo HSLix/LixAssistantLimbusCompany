@@ -147,7 +147,7 @@ class FocusedAutomationSession:
                 pixels = self.platform.capture(info["hwnd"], info["width"], info["height"])
                 if type(pixels) is not bytes or len(pixels) != info["width"] * info["height"] * 4:
                     raise WindowError("Captured image has an invalid size.")
-                # PrintWindow 期间也可能丢失焦点，复核后才公开本次图像。
+                # WGC 期间也可能丢失焦点，复核后才公开本次图像。
                 current = self.check()
                 if (current["width"], current["height"]) != (info["width"], info["height"]):
                     raise WindowError("Target Window client area changed during capture.")
@@ -260,7 +260,7 @@ class WindowsWindowPlatform:
     TITLE = "LimbusCompany"
     CLASS = "UnityWndClass"
     EXECUTABLE = "limbuscompany.exe"
-    capture_backend = "PrintWindow"
+    capture_backend = "WGC"
 
     def create_input_backend(self):
         """延迟建立只读输入监测；纯连接诊断不安装输入钩子。"""
@@ -274,13 +274,16 @@ class WindowsWindowPlatform:
         if not hasattr(ctypes, "WinDLL"):
             raise WindowError("Windows observation is available only on Windows.")
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
-        self.gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        from .window_capture import WindowCapture
+        from weakref import finalize
+        self.frames = WindowCapture(self.user32)
+        finalize(self, self.frames.close)
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._configure()
         self._dpi_awareness()
 
     def _configure(self) -> None:
-        u, g, k = self.user32, self.gdi32, self.kernel32
+        u, k = self.user32, self.kernel32
         u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM), wintypes.LPARAM]
         u.EnumWindows.restype = wintypes.BOOL
         u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -320,8 +323,6 @@ class WindowsWindowPlatform:
         u.ScreenToClient.restype = wintypes.BOOL
         u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
         u.GetCursorPos.restype = wintypes.BOOL
-        u.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
-        u.PrintWindow.restype = wintypes.BOOL
         k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k.OpenProcess.restype = wintypes.HANDLE
         k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
@@ -332,17 +333,6 @@ class WindowsWindowPlatform:
         k.WaitForSingleObject.restype = wintypes.DWORD
         k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k.TerminateProcess.restype = wintypes.BOOL
-        g.CreateCompatibleDC.argtypes = [wintypes.HDC]
-        g.CreateCompatibleDC.restype = wintypes.HDC
-        g.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD]
-        g.CreateDIBSection.restype = wintypes.HBITMAP
-        g.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-        g.SelectObject.restype = wintypes.HGDIOBJ
-        g.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-        g.DeleteObject.restype = wintypes.BOOL
-        g.DeleteDC.argtypes = [wintypes.HDC]
-        g.DeleteDC.restype = wintypes.BOOL
-        g.GdiFlush.restype = wintypes.BOOL
 
     def _dpi_awareness(self) -> None:
         try:
@@ -629,39 +619,10 @@ class WindowsWindowPlatform:
         return point.x, point.y
 
     def capture(self, hwnd: int, width: int, height: int) -> bytes:
-        """PrintWindow 到顶部为第一行的 32 位 DIB，返回 BGRA 像素。"""
-
-        class BitmapInfoHeader(ctypes.Structure):
-            _fields_ = [
-                ("size", wintypes.DWORD), ("width", ctypes.c_long), ("height", ctypes.c_long),
-                ("planes", wintypes.WORD), ("bit_count", wintypes.WORD),
-                ("compression", wintypes.DWORD), ("image_size", wintypes.DWORD),
-                ("x_pixels_per_meter", ctypes.c_long), ("y_pixels_per_meter", ctypes.c_long),
-                ("colors_used", wintypes.DWORD), ("colors_important", wintypes.DWORD),
-            ]
-
-        header = BitmapInfoHeader(40, width, -height, 1, 32, 0, width * height * 4, 0, 0, 0, 0)
-        dc = self.gdi32.CreateCompatibleDC(None)
-        if not dc:
-            raise WindowError("CreateCompatibleDC failed.")
-        bitmap = None
-        previous = None
+        """按句柄截取客户区，允许后台遮挡。输入焦点由调用层单独管理。"""
+        if self.user32.IsIconic(hwnd) or not self.user32.IsWindowVisible(hwnd):
+            raise WindowError("WGC 需要游戏窗口保持显示，请勿最小化")
         try:
-            pixels = ctypes.c_void_p()
-            bitmap = self.gdi32.CreateDIBSection(None, ctypes.byref(header), 0, ctypes.byref(pixels), None, 0)
-            if not bitmap or not pixels.value:
-                raise WindowError("CreateDIBSection failed.")
-            previous = self.gdi32.SelectObject(dc, bitmap)
-            if not previous:
-                raise WindowError("SelectObject failed.")
-            if not self.user32.PrintWindow(hwnd, dc, 0x00000003):
-                raise WindowError("PrintWindow failed.")
-            if not self.gdi32.GdiFlush():
-                raise WindowError("GdiFlush failed.")
-            return ctypes.string_at(pixels, width * height * 4)
-        finally:
-            if previous:
-                self.gdi32.SelectObject(dc, previous)
-            if bitmap:
-                self.gdi32.DeleteObject(bitmap)
-            self.gdi32.DeleteDC(dc)
+            return self.frames.read(hwnd, width, height)
+        except Exception as exc:
+            raise WindowError(f"WGC 截图失败：{exc}") from exc
