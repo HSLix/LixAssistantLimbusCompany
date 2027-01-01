@@ -270,6 +270,11 @@ def connect(self):
     until = time.monotonic() + 15
     while not Path('release').exists() and time.monotonic() < until:
         time.sleep(.03)
+# 隔离真实 Steam、工具箱和网络；此测试只验证跨进程排队。
+from lalc import llc_gui
+llc_gui.find_toolbox = lambda saved: None
+llc_gui.observe_game_version = lambda root: None
+llc_gui.load_steam_root = lambda root: None
 ApplicationService._start_session = connect
 gui.default_data_root = lambda: Path.cwd() / 'data'
 gui.GuiCoordinator.start_ocr_check = lambda self: None

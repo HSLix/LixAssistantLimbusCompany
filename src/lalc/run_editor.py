@@ -190,7 +190,7 @@ class RunEditor(QWidget):
         self.stop.clicked.connect(lambda: self.child.stop_run() if self.child_busy else owner.service.stop())
         self.pause.hide()
         self.stop.hide()
-        row(outer, TitleLabel(label("运行", "Run")), self.sequence_btn, self.single_btn,
+        self.header = row(outer, TitleLabel(label("运行", "Run")), self.sequence_btn, self.single_btn,
             None, self.version, owner.warning_button, self.start, self.pause, self.stop)
         self.notice = BodyLabel()
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
@@ -620,7 +620,10 @@ class RunEditor(QWidget):
         self.add.setVisible(not self.single)
         self.items.setToolTip(label("点击编辑任务", "Select a task to edit") if self.single else
                               label("拖动步骤排序，点击编辑", "Drag to reorder, click to edit"))
-        self.start.setText(label("运行任务", "Run task") if self.single else label("开始执行", "Start"))
+        if hasattr(self.owner, "llc"):
+            self.owner.llc.render()
+        else:
+            self.start.setText(label("运行任务", "Run task") if self.single else label("开始执行", "Start"))
         for button, active in ((self.sequence_btn, not self.single), (self.single_btn, self.single)):
             button.setChecked(active)
         with QSignalBlocker(self.choice):

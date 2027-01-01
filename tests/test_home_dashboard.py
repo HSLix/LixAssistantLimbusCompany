@@ -122,3 +122,33 @@ def test_desktop_log_survives_finish(owner, app, monkeypatch):
     app.processEvents()
     assert user.editor.start.isEnabled() and user.editor.live.tree.topLevelItemCount()
     assert user.editor.pause.isHidden()
+
+
+@pytest.mark.parametrize("owner", ["mirror_ui"], indirect=True)
+def test_language_header(owner, app, monkeypatch, tmp_path):
+    from lalc import llc_gui
+    from PySide6.QtCore import QSettings
+    panel = owner.user.llc
+    panel.settings = QSettings(str(tmp_path / "llc.ini"), QSettings.Format.IniFormat)
+    assert panel.button.isHidden()
+    panel.game = tmp_path
+    monkeypatch.setattr(llc_gui, "check_target", lambda game, target: target == "en")
+    monkeypatch.setattr(llc_gui, "process_sessions", lambda *a, **kw: {("limbuscompany.exe", 9, 42)})
+    panel.select("en")
+    assert panel.request(False) == ("en", 42)
+    assert not panel.warning.isHidden()
+    panel.popup()
+    app.processEvents()
+    assert panel.menu.isVisible()
+    panel.menu._actions[1].trigger()
+    panel.menu.close()
+    assert panel.request(False) == ("zh_CN", None)
+    assert panel.warning.isHidden()
+    panel.select("keep")
+    assert panel.request(False) is None
+    panel.select("en")
+    monkeypatch.setattr(llc_gui, "process_sessions", lambda *a, **kw: {("limbuscompany.exe", 9, 70)})
+    with pytest.raises(ValueError):
+        panel.request(False)
+    panel.restart_pid = None
+    assert panel.request(True) == ("en", 70)

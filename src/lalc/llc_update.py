@@ -83,13 +83,13 @@ def extract(content, stage, version):
             relative = item.filename.removeprefix(PREFIX)
             parts = relative.split("/")
             total += item.file_size
+            if item.is_dir() and item.filename.startswith(PREFIX):
+                continue
             if (relative == item.filename or total > 128 * 1024 * 1024 or len(seen) >= 12000
                     or relative.casefold() in seen or parts[0].casefold() in {"font", "backupfont"}
                     or any(not part or part.endswith((" ", ".")) or "\\" in part or ":" in part
                            or Path(part).is_reserved() for part in parts)):
                 raise ValueError("汉化包路径或大小无效")
-            if item.is_dir():
-                continue
             if not relative.endswith(".json") and relative != "Info/LICENSE":
                 raise ValueError("汉化包含有非数据文件")
             seen.add(relative.casefold())
@@ -118,7 +118,7 @@ def install(game, current, version, content):
                 raise ValueError("汉化目录含有重定向文件")
         shutil.copytree(pack, stage, dirs_exist_ok=True)
         extract(content, stage, version)
-        with ProcessLock("game"):
+        with ProcessLock("game"), ProcessLock("llc-install"):
             if busy() or installed(game) != current:
                 return False
             backup = pack.with_name(".lalc-backup-" + uuid4().hex)

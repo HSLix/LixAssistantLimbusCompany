@@ -995,6 +995,8 @@ class UserWindow(MainWindow):
         disclaimer_title = run_label("软件声明", "Disclaimer")
         self.disclaimer_dialog = self.tool_dialog(disclaimer_title, disclaimer, 510, 210)
         self.editor = RunEditor(self)
+        from .llc_gui import LanguageControl
+        self.llc = LanguageControl(self)
         dash.addWidget(self.editor, 1)
         self.navigationInterface.addItemHeader(tr('GENERAL'))
         self.addSubInterface(dashboard, FluentIcon.HOME, run_label("运行", "Run"))
@@ -1248,6 +1250,7 @@ class UserWindow(MainWindow):
         llc_layout = QVBoxLayout(llc)
         llc_layout.setContentsMargins(16, 16, 16, 16)
         llc_layout.addWidget(SubtitleLabel(run_label("零协会汉化", "LLC localization")))
+        self.llc.add_settings(llc_layout)
         self.llc_info = QLabel(run_label("同步 LALC 的饰品和主题包中文名，不启动游戏。要安装游戏汉化，请使用工具箱。",
                                         "Sync Chinese gift and theme names in LALC without starting the game. Use Toolbox to install game files."))
         self.llc_info.setWordWrap(True)
@@ -1394,10 +1397,9 @@ class UserWindow(MainWindow):
                                         result["release"], len(result["gift_names"]), len(result["packs"])))
 
     def launch_llc(self):
-        from PySide6.QtCore import QProcess, QSettings
+        from PySide6.QtCore import QProcess
         from .run_editor import label
-        settings = QSettings("LALC", "LocalizeLimbusCompany")
-        path = Path(str(settings.value("toolbox", "")))
+        path = self.llc.toolbox or Path()
         if not path.is_file() or path.name.lower() != "llc_mod_toolbox.exe":
             selected, _ = QFileDialog.getOpenFileName(self, label("选择零协会工具箱", "Select LLC Toolbox"),
                                                       str(Path.home()), "LLC (LLC_MOD_Toolbox.exe)")
@@ -1419,7 +1421,7 @@ class UserWindow(MainWindow):
         proc.deleteLater()
         if not started:
             raise OSError(label("未能启动工具箱。", "Unable to start Toolbox."))
-        settings.setValue("toolbox", str(path))
+        self.llc.set_toolbox(path)
 
     def prompt_default_resources(self):
         """首次打开空白 User GUI 时，由用户确认导入随包资源。"""
@@ -1765,6 +1767,8 @@ class UserWindow(MainWindow):
                 self.close_timer.start()
             return
         super().closeEvent(event)
+        if event.isAccepted():
+            self.llc.timer.stop()
         if event.isAccepted() and self.editor.child:
             self.editor.child.shutdown()
         if event.isAccepted() and self.update_workspace is not None:
@@ -1772,6 +1776,7 @@ class UserWindow(MainWindow):
             self.update_workspace = None
 
     def shutdown(self):
+        self.llc.timer.stop()
         if self.editor.child:
             self.editor.child.shutdown()
         super().shutdown()
@@ -2032,6 +2037,7 @@ class UserWindow(MainWindow):
         from .game_version import save_steam_root
         directory = save_steam_root(self.service.data_root, self.steam_directory.text().strip())
         self.steam_directory.setText(directory)
+        self.llc.detect()
 
     def open_developer(self):
         self.coordinator.open_window(True)
@@ -2515,7 +2521,7 @@ class UserWindow(MainWindow):
         return dict(manifest_id=self.current_manifest_id, task_repetitions=repetitions, settings=settings,
                     use_saved_config=False, **kwargs)
 
-    def start_plan(self):
+    def start_plan(self, *, scheduled=False):
         if self.editor.child_busy:
             raise ValueError("子会话任务尚未结束")
         self.policy.resolve(starting=True)
@@ -2524,6 +2530,10 @@ class UserWindow(MainWindow):
             return
         self.running_sequence = (self.editor.plans[self.editor.index].get("schedule_id")
                                  if self.use_editor and not self.editor.single else None)
+        if self.use_editor:
+            request = self.llc.request(scheduled)
+            if request:
+                plan["_language_request"] = request
         if self.use_editor and self.editor.background:
             self.editor.run_child(plan)
             return
@@ -2562,8 +2572,9 @@ class UserWindow(MainWindow):
             if hasattr(self, "log_cleanup"):
                 self.log_cleanup.render_actions(busy or bool(self.jobs))
         if hasattr(self, "llc_sync"):
+            self.llc.set_busy(busy or bool(self.jobs))
             self.llc_sync.setEnabled(not busy and not self.jobs)
-            self.llc_toolbox.setEnabled(not busy and not self.jobs)
+            self.llc_toolbox.setEnabled(not busy and not self.jobs and not self.llc.checking)
         for button in getattr(self, "sharing_buttons", []):
             button.setEnabled(not busy and not self.jobs)
         if self.current_manifest_id != state["default_manifest_id"] or not hasattr(self, "_tasks_initialized"):
@@ -2665,6 +2676,7 @@ class GuiCoordinator:
         self.user = None
         self.developer = None
         self.initialize_user_window = initialize_user_window
+        self.check_llc = initialize_user_window
         self.resource_prompted = False
         self.reloading = False
         self.bridge = StateBridge(service, self.render_state)
@@ -2938,6 +2950,7 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
     log_timer.timeout.connect(service.maintain_logs)
     log_timer.start()
     coordinator = GuiCoordinator(service, lifecycle, initialize_user_window=not scheduled)
+    coordinator.check_llc = True
     from .schedule_queue import ScheduleQueue
     schedules = ScheduleQueue(coordinator, started=bool(scheduled))
     bridge = coordinator.bridge

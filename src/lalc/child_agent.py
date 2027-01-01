@@ -247,7 +247,7 @@ def steam_sessions():
         raise WindowError("无法核对 Steam 会话，请在子桌面手动启动游戏") from exc
 
 
-def process_sessions(names):
+def process_sessions(names, *, include_pid=False):
     """只读查询指定程序所在桌面，不读取命令行或跨桌面操作进程。"""
     class Process(ctypes.Structure):
         _fields_ = [("session", wintypes.DWORD), ("pid", wintypes.DWORD),
@@ -259,7 +259,8 @@ def process_sessions(names):
     if not wts.WTSEnumerateProcessesW(None, 0, 1, ctypes.byref(entries), ctypes.byref(count)):
         raise WindowError("无法枚举 Windows 会话进程")
     try:
-        return {(entries[i].name.lower(), entries[i].session) for i in range(count.value)
+        return {(entries[i].name.lower(), entries[i].session, entries[i].pid) if include_pid
+                else (entries[i].name.lower(), entries[i].session) for i in range(count.value)
                 if (entries[i].name or "").lower() in names}
     finally:
         wts.WTSFreeMemory(entries)
@@ -267,6 +268,12 @@ def process_sessions(names):
 
 def launch_limbus(platform, root, parent, target=None, restart_pid=None, cancelled=None):
     """只允许显式启动已安装的 Limbus，不接受管道传来的路径或命令。"""
+    from .process_lock import ProcessLock
+    with ProcessLock("llc-install"):
+        return _launch_limbus(platform, root, parent, target, restart_pid, cancelled)
+
+
+def _launch_limbus(platform, root, parent, target, restart_pid, cancelled):
     import subprocess
     from .game_version import APP_ID, installation, load_steam_root
 

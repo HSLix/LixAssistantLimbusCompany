@@ -85,7 +85,7 @@ class ScheduleQueue:
                 editor.single = False
                 editor.select_plan(index)
                 logger.info("定时启动序列 %s", identity)
-                user.start_plan()
+                user.start_plan(scheduled=True)
                 if editor.background:
                     self.target = (editor.child, editor.child.request_number)
                 elif user.owns_run:
