@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "Run 1060：奖励到账标题与确认按钮同时出现即可确认，无需日期格。适配圣诞签到板。",
+  "AdditionalMessage": "把 mirror 相关子流程的「同一分支连续命中上限」全部提高到至少 12 次（连续 12 次可执行，第 13 次在输入前抛 workflow_branch_limit）：sub_workflow.mirror_enter、mirror_exit、mirror_forfeit、mirror_gift_select、mirror_halt、mirror_pathfind、mirror_reward_card、mirror_reward_settlement、battle_till_end、mail_claim、stamina_convert（hit() 由 >3 改为 >12，消息改为「连续第13次命中分支」）；sub_workflow.event 的 MAX_BRANCH_REPEAT 7→12，与之对齐的 MAX_CHECK_ROUNDS 7→12。已是 12 的 task.mirror 与 15 的 mirror_shop／mirror_shop_fuse 不变；task.exp／task.thread 等不在 mirror 范围内的 3 次上限未改动。",
   "components": {
     "plan": {
       "component_id": "sha256:c1b7a125b0440e32cbada66d11c042e8d0bfc34f7f2f4657b67b4130f11e601a"
@@ -326,40 +326,40 @@
       "component_id": "sha256:5a661dd7cb7be7b39df31cd5b503670c1d44d8ce120e63d53b1ef4d370c3b3c8"
     },
     "sub_workflow.battle_till_end": {
-      "component_id": "sha256:bbd91163b5c73b4b48e0f622b5b07ff34f5e49ebe8d7a644f083d6ef7c4c9514"
+      "component_id": "sha256:b3be52bc3b208d9630f6831f24fb25eca956de5e9f4f9344914c69cb7cd560f4"
     },
     "sub_workflow.event": {
-      "component_id": "sha256:8cdca04699254d63e92aed91cc72820d2c640d364976bc07ab3e2516f1ef0fee"
+      "component_id": "sha256:7ab914016de3e5dbe9ef23ed5069d0952288e08a60328eb9529a86662310a713"
     },
     "sub_workflow.mail_claim": {
-      "component_id": "sha256:5564bdae8c3131f70ad552114c17bb85a73cbc1cfec05f87f739e4f33c8c343d"
+      "component_id": "sha256:64ad01171e42c01b927e4cc2e92c47c4a56e6d3732a0efa1483da7b18c351a5e"
     },
     "sub_workflow.mirror_enter": {
-      "component_id": "sha256:04666de2bdd125eea42edbc67adb891de19d06b97df45ba7d207d1c24670db21"
+      "component_id": "sha256:50e86e195392275c435202e9198972c2596eb25c30e2b1006cfac1655889f498"
     },
     "sub_workflow.mirror_exit": {
-      "component_id": "sha256:cb2b77d8cad6b6b08c1e5c82cb6aded63996f2a619991e661ffeb6c86c523096"
+      "component_id": "sha256:ec2c50d49ac302193d2acc52380693d128f375aeff5b8695b104108cefed5a23"
     },
     "sub_workflow.mirror_forfeit": {
-      "component_id": "sha256:468dbabd47476eef31392757e1f0efe7a83ec5f8217338ed59fddbf545251347"
+      "component_id": "sha256:6a1ca1f2e8453857a4d3c9ba772f3a6e9304f356ff5dafb61e7793c64567458d"
     },
     "sub_workflow.mirror_gift_select": {
-      "component_id": "sha256:be71dc3c7098192f3f125cfac427f764ca4f25b1d876c42890ff9f3fea8186f8"
+      "component_id": "sha256:c7de712bfb386f1aedc3d7bc613cc1dad83dcd898975bafb458a7febb32124f2"
     },
     "sub_workflow.mirror_halt": {
-      "component_id": "sha256:97c13a65d9f7b04a402c7433a6842405ed13c10d521d43bfb4395f542fcda0b5"
+      "component_id": "sha256:a4cb978844bb92ee53dbf1cd60412293e427f0b7d08dcce50b0d0aa231f51542"
     },
     "sub_workflow.mirror_pathfind": {
-      "component_id": "sha256:0973d279e04df19c603f4db2a26a6639c7a91cb2dd8eb675dded0cd521f0d754"
+      "component_id": "sha256:5d991ce592fd0a839867f526ca4fc31c8e8296c37f8d713c7cef315c22a03cb2"
     },
     "sub_workflow.mirror_prepare": {
       "component_id": "sha256:4b9504fabb706794c1c262e6480dd204573611bb0d269c8201a80f73dace3b08"
     },
     "sub_workflow.mirror_reward_card": {
-      "component_id": "sha256:5582c7343d7fbb6493bcd7ea4c60f93fcfb36901581201c284a22aca50975562"
+      "component_id": "sha256:e998be10ce6c99eb5f5c7e2f0d7ec26bf1d7211d2933ad6858189c067c1ee78c"
     },
     "sub_workflow.mirror_reward_settlement": {
-      "component_id": "sha256:d77453e61ad371122804ac40bce3308c27f09df817f0333da3a44ca2aca7fe80"
+      "component_id": "sha256:3916ce3b53d50176becf9742c79708f72a72ffcfb94f1b3acbfd0867d906160c"
     },
     "sub_workflow.mirror_sell_gift_maintain": {
       "component_id": "sha256:f6e1d11a8d363d32d949d0d11777841f61d9ab7ec53e045f85dd431c78b783c1"
@@ -374,10 +374,10 @@
       "component_id": "sha256:a9ea87e97ee468d307771dc9583a9fdff4915391c1bf1623b5269ce866e2b651"
     },
     "sub_workflow.stamina_convert": {
-      "component_id": "sha256:f88ab8618f77bea15f7185bec50f62cbd920e4e9baaa6bcd18cdf51fbe58e060"
+      "component_id": "sha256:7ecfb59535b7546cc75e43e6cd7d4d3a9888364dac2e2d2228d4726e791b0483"
     },
     "sub_workflow.team_list_drag_top": {
-      "component_id": "sha256:cbe16f3e7fc20fefabdc6aaf5fb3dc947179283bfe939bcf48bdfe9fdb1231ec"
+      "component_id": "sha256:37b9b7164b4aaee90cc986a51ad642775e0ba1d6449c07f060c5b9663e3f879f"
     },
     "task.check_game_ready": {
       "component_id": "sha256:f8ffa38423bcb4b3c9d10f42f4f0a97ea3aa13ac56a421ac75a5b9e853fb3c1c"
@@ -392,7 +392,7 @@
       "component_id": "sha256:231feccffd09d0d45f3b3676241a3cd456fdc5f44f0a34ad5d12034d18e74d03"
     },
     "task.mirror": {
-      "component_id": "sha256:9a5d89cfd0a8f4812d346447310c99d74a1e472da43052aee85b58c4a1b36078"
+      "component_id": "sha256:83b9f98b74f4b5f906e9a2e056c52d980a05c3f0396478cd29dd49daf9d95775"
     },
     "task.stamina": {
       "component_id": "sha256:c3bd442e7299422984fa72b9bdb6e95caf9b223b0b41e9dca7a56c1fecb61762"
@@ -401,8 +401,8 @@
       "component_id": "sha256:eae1178cfdd42d52782f0080aabe6cd8dc81fe05bc8c75411eebd0b25c17228b"
     }
   },
-  "manifest_id": "64256602-1358-407d-8bd1-122771f339d1",
-  "published_at": "2026-12-30T05:22:58.729733+00:00",
+  "manifest_id": "e1d81e48-63c4-4b11-8cf3-217178e9ae41",
+  "published_at": "2026-12-31T19:07:44.442179+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:bbe5c6965eb3e7fbe330039067e3cfd1b7947b30b0a44c11e806c78d3842d5a7"

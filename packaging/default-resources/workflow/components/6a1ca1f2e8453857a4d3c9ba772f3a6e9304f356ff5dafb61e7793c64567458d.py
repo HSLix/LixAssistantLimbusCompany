@@ -87,18 +87,18 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     step.mirror_forfeit（点 Forfeit 或点确认弹窗的 Confirm）；两者都不在但仍在寻路页时
     调一次 step.mirror_exit_open_settings 打开弹窗；既没有弹窗也不在寻路页时判定已离开，
     直接交回 task.mirror，由它按新画面（Defeat 结算页等）重新分派。
-    本层不判断结算是否完成，也不推进结算页；同一分支连续第四次命中或总轮数耗尽时失败。
+    本层不判断结算是否完成，也不推进结算页；同一分支连续超过 12 次命中或总轮数耗尽时失败。
     """
     previous_branch = ""
     consecutive_hits = 0
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     for round_index in range(1, MAX_ROUNDS + 1):
         meta = ctx.action("observe.capture_screen")

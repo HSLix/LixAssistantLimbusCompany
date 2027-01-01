@@ -134,7 +134,7 @@ def condition(
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str | bool]:
     """
-    优先等待正常过渡，再有界分派；同一分支连续第四次命中或总预算耗尽时失败。
+    优先等待正常过渡，再有界分派；同一分支连续超过 12 次命中或总预算耗尽时失败。
     不读 Selectable 的选卡计数：每轮先让 step.mirror_reward_card_pick 把当前能定位到的卡片
     按优先级从低到高各点一次（最后停在优先级最高的一张，覆盖前面的选择），再按一次 Enter 提交。
     提交后回到循环顶部重新观察：出现 E.G.O Gift GET! 弹窗算本页完成；
@@ -158,12 +158,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     confirm_started = 0.0
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     # 每轮最多消耗一次 1 秒级观察；confirming 阶段最多占 CONFIRM_WINDOW_SECONDS / CONFIRM_POLL_SECONDS 轮，
     # 再叠加最多 MAX_SUBMIT_CYCLES 次「选卡 → 提交」，30 轮不够用，放到 60 轮

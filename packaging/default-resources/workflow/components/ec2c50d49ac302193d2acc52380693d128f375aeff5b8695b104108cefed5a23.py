@@ -90,19 +90,19 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     流程：step.mirror_exit_open_settings（点齿轮并确认 Dungeon Progress 弹窗）→
     step.mirror_exit_leave_path（点 To Window 固定坐标、按 Enter、确认离开寻路界面）。
     停止信号：寻路界面标识消失且 Dungeon Progress 弹窗不在，直接返回上层主循环，由 Task 重新分派。
-    同一分支连续第四次命中或总轮数耗尽时失败。
+    同一分支连续超过 12 次命中或总轮数耗尽时失败。
     """
     started = False
     previous_branch = ""
     consecutive_hits = 0
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     for round_index in range(1, MAX_ROUNDS + 1):
         meta = ctx.action("observe.capture_screen")

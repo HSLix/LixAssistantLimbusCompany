@@ -86,17 +86,17 @@ MAX_INVALID = 3
 # 完整事件可能包含多段文本、判定、战斗等阶段，整体上限放宽到 100 轮
 MAX_ITERATIONS = 100
 # 同一分支允许连续命中的上限；再命中一次就在输入前失败，避免卡在画面上重复推进
-MAX_BRANCH_REPEAT = 7
+MAX_BRANCH_REPEAT = 12
 # 判定页（check_select）每轮交给 step.event_check_select 推进一次：未选人时点档次最高的罪人头像，
 # 并在同一次调用里重新截图复查右下角，读到亮色 Commence 就紧接着点一次确认判定，
 # 把「选人参与判定」和「点击右下角确认判定」合并到同一轮完成；只在这轮复查没读到时，
 # 才由下一轮的 Commence 分支补点。这里不再自己按 Enter：
 # Run 412 连续 4 轮停留在选人阶段就是选人后按 Enter 把已选中的罪人取消（Predicted 回到 ???）。
 # 连续 MAX_CHECK_ROUNDS 轮仍在判定页（含判定动画与结算）就在输入前失败，不重复同样的输入
-# 判定页连续轮次上限与同一分支上限（MAX_BRANCH_REPEAT=7）对齐：hit() 在超过 MAX_BRANCH_REPEAT
+# 判定页连续轮次上限与同一分支上限（MAX_BRANCH_REPEAT=12）对齐：hit() 在超过 MAX_BRANCH_REPEAT
 # 时先抛 workflow_branch_limit，若这里设成更大的值，专用的 workflow_check_stalled 永远到不了
 # （Run 1056 实际就在第 8 轮报了「连续第8次命中分支：check_select」）
-MAX_CHECK_ROUNDS = 7
+MAX_CHECK_ROUNDS = 12
 
 
 def _norm(text: str) -> str:
@@ -361,7 +361,7 @@ def execute(
     check_round = 0
 
     def hit(branch: str) -> None:
-        """同一分支前七次可执行，第八次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch

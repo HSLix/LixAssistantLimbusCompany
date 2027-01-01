@@ -7,9 +7,11 @@
 
 【重要】队伍名字不固定：TEAMS 列表里的行文字是玩家可以随意改名的队伍名，
 不能用 TEAMS #1 之类的固定文案判断是否到顶。本子流程只用「这一拖有没有让可检测的队伍名变化」：
-拖完等 1 秒，重新截图后做一次全屏 OCR，把同一份结果先交给 step.detect_normal_transition 做通用检测，
-再按列表区域筛出可见队伍名与上一次比较——变了就继续拖，没变就认为列表已夹在顶部，停止。
-第一次拖拽无条件执行（否则列表停在中间时永远拿不到「上一次」可比）。
+拖拽前先截图并做一次全屏 OCR，记录当前可见队伍名作为比较基准（开发者要求：拖拽前就记录名字），
+每次拖拽后等 1 秒，重新截图后做一次全屏 OCR，把同一份结果先交给 step.detect_normal_transition 做通用检测，
+再按列表区域筛出可见队伍名与上一次（第一次拖时就是拖拽前记录的基准）比较——
+变了就继续拖，没变就认为列表已夹在顶部，停止。
+这样列表原本已在顶部时，拖一次即可判定，不必先拖两次才拿得到比较对象。
 """
 import re
 
@@ -79,15 +81,36 @@ def _transition(ctx: RunContext, meta: dict, items: list[dict]) -> bool:
 @sub_workflow
 def execute(ctx: RunContext) -> dict[str, str]:
     """
-    有界上划：最多 DRAG_COUNT 次，第一次无条件拖拽；每次拖拽后等 1 秒，
+    有界上划：最多 DRAG_COUNT 次；拖拽前先截图做一次全屏 OCR 记录当前可见队伍名作为比较基准，
+    第一次拖拽就与这份基准比较。每次拖拽后等 1 秒，
     重新截图并做一次全屏 OCR，用同一份结果先做通用等待检测（命中加载／Could Not Load Notice
     就交 step.wait_normal_transition 处理），再按列表区域筛出可检测的队伍名：
-    - 与上一次相同：列表没有再动，认为已夹在顶部，停止；
+    - 与上一次（第 1 次是拖拽前的基准）相同：列表没有再动，认为已夹在顶部，停止；
     - 有变化：继续下一次拖拽。
     不按 TEAMS #1 之类的固定文案判断（队伍名由玩家随意命名，不固定）。
     六次拖完仍在变化时记 warning 并按次数停止，交上层重新截图分派；本子流程不点击队伍行。
     """
-    previous = None
+    # 拖拽前先记录一次可见队伍名作为比较基准：第一次拖拽后就与这份基准比对，
+    # 列表原本已在顶部时拖一次即可判定（不再需要先拖两次才拿得到「上一次」可比）。
+    # 基准观察同样先做通用等待检测，避免把加载／弹窗帧的 OCR 当成正常列表文字。
+    meta, items = _observe(ctx)
+    if _transition(ctx, meta, items):
+        ctx.log(
+            "拖拽前检测到加载／弹窗，交给通用等待处理后再记录队伍名基准",
+            level="warning",
+            screenshot=True,
+        )
+        ctx.call("step.wait_normal_transition")
+        meta, items = _observe(ctx)
+        if _transition(ctx, meta, items):
+            ctx.log(
+                "拖拽前的等待结束后仍有加载／弹窗，停止本次上划，交回上层",
+                level="warning",
+                screenshot=True,
+            )
+            return {"completed": "false", "drag_count": "0", "reason": "transition_not_cleared"}
+    previous = _row_names(items)
+    ctx.log(f"拖拽前可见队伍名（{len(previous)} 条）：{list(previous)}")
     drags = 0
     for index in range(1, DRAG_COUNT + 1):
         outcome = ctx.call("step.team_list_drag_once") or {}
@@ -126,8 +149,11 @@ def execute(ctx: RunContext) -> dict[str, str]:
 
         names = _row_names(items)
         ctx.log(f"第{index}次拖拽后可见队伍名（{len(names)} 条）：{list(names)}")
-        if previous is not None and names == previous:
-            ctx.log(f"第{index}次拖拽后可见队伍名与上次相同，列表没有再动，按已到顶停止")
+        if names == previous:
+            ctx.log(
+                f"第{index}次拖拽后可见队伍名与上一次记录相同"
+                f"（第1次是拖拽前的基准），列表没有再动，按已到顶停止"
+            )
             return {"completed": "true", "drag_count": str(index), "reason": "no_change"}
         previous = names
 

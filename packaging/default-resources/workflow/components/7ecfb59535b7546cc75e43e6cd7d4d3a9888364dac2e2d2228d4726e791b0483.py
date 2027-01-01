@@ -81,12 +81,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     confirmed = False
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     for round_index in range(1, MAX_ROUNDS + 1):
         frame_ocr.clear()

@@ -460,7 +460,7 @@ def _pick(
 MAX_ROUNDS = 999
 # 同一分支的连续命中上限：同一分支连续可执行 MAX_BRANCH_HITS 次，第 MAX_BRANCH_HITS+1 次连续命中时
 # 在输入前报 workflow_branch_limit，避免在一个画面上原地空转消耗整场预算。
-MAX_BRANCH_HITS = 6
+MAX_BRANCH_HITS = 12
 # 镜牢设置页（sinners.team_presets 保存每个队伍的罪人顺序；队伍顺序只存在页面资源 team_order）
 MIRROR_PAGE_ID = "mirror.settings"
 # 唯一的队伍顺序配置：页面资源 team_order。页面显示、页面保存、本场选队与轮换写回都只用这一份

@@ -156,7 +156,7 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     放弃先用 step.mirror_open_reward_popup 打开弹窗再下一轮处理。
     弹窗关闭即视为结算完成，记录刚完成状态并交回；领取分支在这一刻立即调一次
     step.mirror_team_rotate 把队伍顺序真实轮换一格（写页面 team_order 资源与本次 Run 的列表），
-    放弃分支不推进；同一分支连续第四次命中或总轮数耗尽时失败。
+    放弃分支不推进；同一分支连续超过 12 次命中或总轮数耗尽时失败。
     """
     if _settled(ctx):
         ctx.log("本场镜牢结算流程已执行过，不再重复点击")
@@ -174,12 +174,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     consecutive_hits = 0
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     for round_index in range(1, MAX_ROUNDS + 1):
         meta = ctx.action("observe.capture_screen")

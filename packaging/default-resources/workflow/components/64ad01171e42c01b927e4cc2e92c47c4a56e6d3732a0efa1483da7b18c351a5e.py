@@ -20,7 +20,7 @@ CLAIM_LABELS = frozenset({"claimall", "全部领取", "领取全部"})
 CLOSE_LABELS = frozenset({"close", "关闭"})
 DESIGN_WIDTH = 1280
 DESIGN_HEIGHT = 720
-# 预算：打开、领取、关闭、观察返回各留余量；同一分支连续第四次命中仍先报错
+# 预算：打开、领取、关闭、观察返回各留余量；同一分支连续超过 12 次命中仍先报错
 MAX_ROUNDS = 20
 WAIT_SECONDS = 1.0
 
@@ -86,12 +86,12 @@ def execute(ctx: RunContext) -> dict[str, str | bool]:
     consecutive_hits = 0
 
     def hit(branch: str) -> None:
-        """同一分支前三次可执行，第四次在输入前报错。"""
+        """同一分支前十二次可执行，第十三次在输入前报错。"""
         nonlocal previous_branch, consecutive_hits
         consecutive_hits = consecutive_hits + 1 if branch == previous_branch else 1
         previous_branch = branch
-        if consecutive_hits > 3:
-            raise ExecutionFailure("workflow_branch_limit", f"连续第四次命中分支：{branch}")
+        if consecutive_hits > 12:
+            raise ExecutionFailure("workflow_branch_limit", f"连续第13次命中分支：{branch}")
 
     for round_index in range(1, MAX_ROUNDS + 1):
         meta = ctx.action("observe.capture_screen")
