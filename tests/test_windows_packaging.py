@@ -78,12 +78,17 @@ def babel_archive(tmp_path, monkeypatch):
     return archive
 
 
+APPLICATION_RESOURCES = ("LALC.exe", "LALC-console.exe", "_internal/lalc/MagicAndWonder.ico", "_internal/lalc/mirror_chyan.png",
+                 "_internal/lalc/pi_probe.ts", "_internal/lalc/pi_context.ts", *[f"_internal/lalc/skills/{name}/SKILL.md" for name in build.DEFAULT_SKILL_NAMES],
+                 "_internal/lalc/translations/lalc_zh_CN.qm", "_internal/PySide6/translations/qtbase_zh_CN.qm",
+                 "_internal/PySide6/translations/qtbase_zh_TW.qm", "_internal/opencc/config/s2twp.json",
+                 "_internal/rapidocr/config.yaml", "_internal/rapidocr/default_models.yaml",
+                 "_internal/UnityPy/resources/lzma.tpk")
+
+
 def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, archive, monkeypatch, prepared_resources):
     app = tmp_path / "application"
-    for name in ("LALC.exe", "LALC-console.exe", "_internal/lalc/MagicAndWonder.ico", "_internal/lalc/mirror_chyan.png", "_internal/lalc/pi_probe.ts", "_internal/lalc/pi_context.ts", *[f"_internal/lalc/skills/{name}/SKILL.md" for name in build.DEFAULT_SKILL_NAMES],
-                 "_internal/lalc/translations/lalc_zh_CN.qm", "_internal/PySide6/translations/qtbase_zh_CN.qm",
-                 "_internal/rapidocr/config.yaml", "_internal/rapidocr/default_models.yaml",
-                 "_internal/UnityPy/resources/lzma.tpk",
+    for name in (*APPLICATION_RESOURCES,
                  *["_internal/rapidocr/models/" + name for name in build.MODEL_HASHES]):
         target = app / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -98,6 +103,8 @@ def test_two_archives_share_application_and_keep_complete_pi_runtime(tmp_path, a
     with zipfile.ZipFile(outputs[0]) as plain, zipfile.ZipFile(outputs[1]) as bundled:
         core = {name: plain.read(name) for name in plain.namelist()}
         assert core == {name: bundled.read(name) for name in bundled.namelist() if not name.startswith(("LALC/pi/", "LALC/agent/"))}
+        assert "LALC/_internal/PySide6/translations/qtbase_zh_TW.qm" in core
+        assert "LALC/_internal/opencc/config/s2twp.json" in core
         assert bundled.read("LALC/pi/native/win32/prebuilds/win32-x64/helper.dll") == b"test-runtime"
         assert b"MIT License" in bundled.read("LALC/pi/LICENSE.txt")
         assert not any("codesearch" in name or "MiniLM" in name for name in bundled.namelist())
@@ -248,12 +255,7 @@ def test_append_resource_keeps_existing_assets(monkeypatch, prepared_resources, 
 
 def test_tampered_ocr_model_prevents_replacing_archives(tmp_path, archive, monkeypatch):
     app = tmp_path / "application"
-    resources = ["LALC.exe", "LALC-console.exe", "_internal/lalc/MagicAndWonder.ico", "_internal/lalc/mirror_chyan.png",
-                 "_internal/lalc/pi_probe.ts", "_internal/lalc/pi_context.ts", *[f"_internal/lalc/skills/{name}/SKILL.md" for name in build.DEFAULT_SKILL_NAMES],
-                 "_internal/lalc/translations/lalc_zh_CN.qm", "_internal/PySide6/translations/qtbase_zh_CN.qm",
-                 "_internal/rapidocr/config.yaml", "_internal/rapidocr/default_models.yaml",
-                 "_internal/UnityPy/resources/lzma.tpk"]
-    for name in resources:
+    for name in APPLICATION_RESOURCES:
         path = app / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"test")
