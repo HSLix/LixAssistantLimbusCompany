@@ -42,6 +42,50 @@ def windows(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_home_restores_control_without_opening_tools(windows, monkeypatch):
+    """恢复传输、审批和首页的状态刷新不需要创建后台页面。"""
+    app, owner, user, _ = windows
+    remote = user.service.remote_mcp
+    calls = []
+    monkeypatch.setitem(remote.config, "transport", "stdio")
+    monkeypatch.setattr(remote, "open", calls.append)
+    monkeypatch.setattr(user, "launch", lambda start: start())
+    app.processEvents()
+    owner.refresh_agent()
+    owner.render_state(user.service.ui_snapshot())
+    assert calls == ["stdio"]
+    assert remote.on_feedback == user.mcp_controller.feedback_requested.emit
+    assert remote.on_page_preview == user.mcp_controller.page_preview_requested.emit
+    assert remote.on_manifest_switch == user.mcp_controller.manifest_switch_requested.emit
+    assert user.mcp_controller.stdio_toggle.isChecked()
+    assert not user.agent_forms()
+    assert all(page.widget() is None for page in (user.debug_page, user.general_settings, user.runtime_view))
+    assert not {"log_dialog", "cleanup_dialog", "capture_page", "runtime_settings"} & vars(user).keys()
+
+
+def test_user_pages_build_once_and_preserve_drafts(windows):
+    """首次进入同步当前状态，二次进入复用表单，打开日志不创建数据管理。"""
+    _, _, user, _ = windows
+    home = user.pages.currentWidget()
+    for page in (user.general_settings, user.runtime_view, user.debug_page):
+        assert page.widget() is None
+        user.switchTo(page)
+        content = page.widget()
+        assert content is not None
+        if page is user.general_settings:
+            user.steam_directory.setText("draft")
+        user.switchTo(home)
+        user.switchTo(page)
+        assert page.widget() is content
+    assert user.steam_directory.text() == "draft"
+    assert user.remote_mcp_page.controller is user.mcp_controller
+    assert user.agent_forms() == (user.runtime_settings,)
+    assert "log_dialog" not in vars(user)
+    user.open_log()
+    assert user.log_dialog.isVisible() and "cleanup_dialog" not in vars(user)
+    user.log_dialog.close()
+
+
 def test_general_settings_sharing_buttons_are_import_then_export_in_one_row(windows, monkeypatch):
     from PySide6.QtWidgets import QHBoxLayout
     from lalc.i18n import tr

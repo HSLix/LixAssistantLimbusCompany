@@ -271,6 +271,6 @@ class LanguageControl(QObject):
             self.path.setText(str(self.toolbox) if self.toolbox else label("未找到工具箱（可选）", "Toolbox not found (optional)"))
             self.retry.setEnabled(not self.checking and not self.locked)
             self.open.setEnabled(bool(self.toolbox) and not self.locked and not self.checking)
-            if hasattr(self.owner, "llc_toolbox"):
+            if "llc_toolbox" in vars(self.owner):
                 self.owner.llc_toolbox.setEnabled(not self.locked and not self.checking)
             self.browse.setEnabled(not self.locked and not self.checking)

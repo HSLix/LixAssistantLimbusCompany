@@ -254,7 +254,7 @@ def test_undeclared_tasks_and_no_manifest_show_neutral_empty_state(owner, monkey
     from lalc.user_pages import task_inputs
     user, manager = owner.user, owner.host.manager
     monkeypatch.setattr(manager, "load", lambda _: SimpleNamespace(ok=True, loaded=SimpleNamespace(
-        components={"plan": SimpleNamespace(role="automation_plan", supported_task_ids=())})))
+        components={"plan": SimpleNamespace(role="automation_plan", plan_tasks=(), supported_task_ids=())})))
     user.refresh_tasks()
     assert not user.task_rows
     assert user.task_warning.isHidden() and user.warning_button.isHidden()
@@ -270,7 +270,7 @@ def test_task_mismatch_shows_reason_and_resolved_history_is_neutral(owner, monke
     user, manager = owner.user, owner.host.manager
     supported = ["missing.task"]
     monkeypatch.setattr(manager, "load", lambda _: SimpleNamespace(ok=True, loaded=SimpleNamespace(
-        components={"plan": SimpleNamespace(role="automation_plan", supported_task_ids=tuple(supported))})))
+        components={"plan": SimpleNamespace(role="automation_plan", plan_tasks=(), supported_task_ids=tuple(supported))})))
     before = user.page_store.value.copy()
     user.refresh_tasks()
     assert not user.task_warning.isHidden()

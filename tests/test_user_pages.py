@@ -996,6 +996,7 @@ def test_localization_entry(owner, monkeypatch):
     """通用设置中的汉化同步只更新映射，不启动工具箱。"""
     user = owner.user
     mirror = next(p.widget for p in user.business_pages if p.page_id == "mirror.settings")
+    user.switchTo(user.general_settings)
     layout = user.general_settings.widget().layout()
     assert layout.indexOf(user.sharing_buttons[0].parentWidget()) < layout.indexOf(user.network_card)
     assert layout.indexOf(user.llc_sync.parentWidget()) > layout.indexOf(user.network_card)

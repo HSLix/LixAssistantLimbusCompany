@@ -359,7 +359,8 @@ class MainWindow(FluentWindow):
         from .developer_gui import SettingsPage
         from .run_editor import label
         service = self.service
-        self.runtime_view = QScrollArea()
+        if not hasattr(self, "runtime_view"):
+            self.runtime_view = QScrollArea()
         self.runtime_view.setWidgetResizable(True)
         from .agent_settings import settings_document
         self.agent_controls = CardWidget()
@@ -390,7 +391,9 @@ class MainWindow(FluentWindow):
         """调试工具由主窗口托管，远程控制与 Agent 会话的生命周期独立。"""
         from .developer_gui import CapturePage
         from .template_match_gui import RecognitionPage
-        from .remote_mcp_gui import RemoteMcpPage
+        from .remote_mcp_gui import RemoteMcpPage, RemoteMcpController
+        if not hasattr(self, "mcp_controller"):
+            self.mcp_controller = RemoteMcpController(self)
         self.capture_page = CapturePage(self)
         self.recognition_page = RecognitionPage(self)
         self.remote_mcp_page = RemoteMcpPage(self, local_in_settings=local_in_settings)
@@ -409,7 +412,7 @@ class MainWindow(FluentWindow):
         self.remote_mcp_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.navigationInterface.displayModeChanged.connect(
             lambda _: QTimer.singleShot(0, self, lambda: self.render_mcp_navigation(
-                self.remote_mcp_page.remote.snapshot())))
+                self.mcp_controller.remote.snapshot())))
 
     def open_agent_config(self):
         user = self.coordinator.open_window(False)
@@ -457,7 +460,7 @@ class MainWindow(FluentWindow):
         job.start()
 
     def cancel_operation(self):
-        if hasattr(self, "remote_mcp_page") and (remote := getattr(self.service, "_remote_mcp", None)) is not None:
+        if hasattr(self, "mcp_controller") and (remote := getattr(self.service, "_remote_mcp", None)) is not None:
             remote.cancel_active()
         for job in self.jobs:
             job.cancel()
@@ -465,7 +468,7 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         """退出等待取消、输入释放、日志和子进程清理，期间保持事件循环。"""
-        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "remote_mcp_page") else None
+        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "mcp_controller") else None
         owns_run = self.owns_run or bool(remote and remote.owner)
         active = bool(self.jobs) or (owns_run and self.service.status["phase"] == "running") or bool(remote and remote.active)
         if active:
@@ -494,10 +497,10 @@ class MainWindow(FluentWindow):
             self.coordinator.closed(self)
 
     def agent_forms(self):
-        return tuple(getattr(self, name) for name in ("settings_page", "runtime_settings") if hasattr(self, name))
+        return tuple(getattr(self, name) for name in ("settings_page", "runtime_settings") if name in vars(self))
 
     def _finish_close(self):
-        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "remote_mcp_page") else None
+        remote = getattr(self.service, "_remote_mcp", None) if hasattr(self, "mcp_controller") else None
         owns_run = self.owns_run or bool(remote and remote.owner)
         if not self.jobs and not (remote and remote.active) and (not owns_run or self.service._thread is None or not self.service._thread.is_alive()):
             self.close()
@@ -564,7 +567,7 @@ class MainWindow(FluentWindow):
     def render_state(self, state: dict) -> None:
         trial = bool((state.get("entry") or {}).get("developer_trial"))
         remote_trial = bool((state.get("entry") or {}).get("remote_operation_id"))
-        if remote_trial and hasattr(self, "remote_mcp_page") and state["phase"] == "running":
+        if remote_trial and hasattr(self, "mcp_controller") and state["phase"] == "running":
             self.owns_run = True
         if (trial or self.owns_run) and not remote_trial and state["phase"] == "running":
             self.owns_run = True
@@ -590,13 +593,18 @@ class MainWindow(FluentWindow):
         if hasattr(self, "settings_page"):
             self.settings_page.render(busy or controlled)
         self.repair_page.render(busy or controlled)
-        if hasattr(self, "runtime_settings"):
+        if "runtime_settings" in vars(self):
             self.runtime_settings.render(busy or controlled)
             self.user_enabled.setEnabled(not controlled)
         self.render_debug(state)
 
     def render_debug(self, state):
-        if not hasattr(self, "remote_mcp_page"):
+        if not hasattr(self, "mcp_controller"):
+            return
+        if "remote_mcp_page" not in vars(self):
+            snapshot = self.mcp_controller.remote.snapshot()
+            self.mcp_controller.refresh_local(snapshot)
+            self.render_mcp_navigation(snapshot)
             return
         busy = (state["phase"] == "running" or bool(state.get("activity")) or bool(self.jobs)
                 or self.closing or hasattr(self, "editor") and self.editor.child_busy)
@@ -616,7 +624,7 @@ class MainWindow(FluentWindow):
         self.remote_mcp_dot.setVisible(active and self.remote_mcp_nav.isCompacted)
         tooltip = f'{name} · {tr("Off")}'
         if active:
-            transport = self.remote_mcp_page.remote.transport
+            transport = self.mcp_controller.remote.transport
             state = tr('Connected') if snapshot['controller'] else tr('Standing by')
             tooltip = f'{name} · {("HTTP" if transport == "http" else "stdio")} · {state}'
         self.remote_mcp_nav.setToolTip(tooltip)
@@ -699,8 +707,69 @@ def resource_migration_dialog(operation):
     return worker.result
 
 
+class _DeferredControl:
+    """直接访问控件和点击导航共用构造入口，创建后由普通实例属性接管。"""
+
+    def __init__(self, build):
+        self.build = build
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, window, owner):
+        if window is None:
+            return self
+        getattr(window, self.build)()
+        return vars(window)[self.name]
+
+
 class UserWindow(MainWindow):
     """用户只选择 Default 并运行其唯一 Plan；普通配置不占用游戏。"""
+
+    debug_stack = _DeferredControl("_ensure_debug")
+    debug_tabs = _DeferredControl("_ensure_debug")
+    logs_button = _DeferredControl("_ensure_debug")
+    capture_page = _DeferredControl("_ensure_debug")
+    recognition_page = _DeferredControl("_ensure_debug")
+    remote_mcp_page = _DeferredControl("_ensure_debug")
+    runtime_settings = _DeferredControl("_ensure_repair")
+    agent_controls = _DeferredControl("_ensure_repair")
+    user_enabled = _DeferredControl("_ensure_repair")
+    agent_summary = _DeferredControl("_ensure_repair")
+    appearance_choice = _DeferredControl("_ensure_general")
+    language_choice = _DeferredControl("_ensure_general")
+    copy_local_mcp_prompt = _DeferredControl("_ensure_general")
+    capture_backend_choice = _DeferredControl("_ensure_general")
+    ocr_backend_choice = _DeferredControl("_ensure_general")
+    ocr_backend_status = _DeferredControl("_ensure_general")
+    input_idle_seconds = _DeferredControl("_ensure_general")
+    steam_directory = _DeferredControl("_ensure_general")
+    reload_button = _DeferredControl("_ensure_general")
+    mirror_cdk_row = _DeferredControl("_ensure_general")
+    mirror_cdk_status = _DeferredControl("_ensure_general")
+    set_cdk_button = _DeferredControl("_ensure_general")
+    clear_cdk_button = _DeferredControl("_ensure_general")
+    network_card = _DeferredControl("_ensure_general")
+    network_toggle = _DeferredControl("_ensure_general")
+    network_run = _DeferredControl("_ensure_general")
+    network_result = _DeferredControl("_ensure_general")
+    export_logs = _DeferredControl("_ensure_general")
+    limit_logs = _DeferredControl("_ensure_general")
+    cleanup_button = _DeferredControl("_ensure_general")
+    news_button = _DeferredControl("_ensure_general")
+    sharing_buttons = _DeferredControl("_ensure_general")
+    llc_info = _DeferredControl("_ensure_general")
+    llc_sync = _DeferredControl("_ensure_general")
+    llc_toolbox = _DeferredControl("_ensure_general")
+    data_maintenance = _DeferredControl("_ensure_cleanup")
+    cleanup_dialog = _DeferredControl("_ensure_cleanup")
+    log_page = _DeferredControl("_ensure_logs")
+    log_tabs = _DeferredControl("_ensure_logs")
+    log_stack = _DeferredControl("_ensure_logs")
+    log_cleanup = _DeferredControl("_ensure_logs")
+    log_dialog = _DeferredControl("_ensure_logs")
+    daily_viewer = _DeferredControl("_ensure_logs")
+    run_log_toggle = _DeferredControl("_ensure_logs")
 
     releases_checked = Signal(object)
     framework_download_progress = Signal(str, object, object)
@@ -1000,22 +1069,157 @@ class UserWindow(MainWindow):
         dash.addWidget(self.editor, 1)
         self.navigationInterface.addItemHeader(tr('GENERAL'))
         self.addSubInterface(dashboard, FluentIcon.HOME, run_label("运行", "Run"))
+        left.insertWidget(1, version)
+        self.version_summary = QLabel()
+        self.version_summary.setWordWrap(True)
+        self.settings_update = QPushButton(FluentIcon.SYNC, tr("Check for updates"))
+        self.settings_update.clicked.connect(self.settings_update_clicked)
+        from .home_version import VersionPolicy
+        self.policy = VersionPolicy(self)
+        self.inline_run = False
+        self.running_sequence = None
+        from .agent_settings import secret_path
+        from .framework_update import CDK_SECRET
+        self.mirror_cdk_saved = secret_path(service.data_root, CDK_SECRET).is_file()
+        self.show_mirror_cdk_state()
+        from .remote_mcp_gui import RemoteMcpController
+        self.mcp_controller = RemoteMcpController(self)
+        self.debug_page = QScrollArea()
+        self.debug_page.setObjectName("developer-debug")
+        self.debug_page.setWidgetResizable(True)
+        self.debug_page.setFrameShape(QFrame.Shape.NoFrame)
+        self.debug_title = run_label("开发调试", "Development and debugging")
+        self.remote_mcp_nav = self.addSubInterface(self.debug_page, FluentIcon.CODE, self.debug_title)
+        self.init_mcp_indicator()
+        self.runtime_view = QScrollArea()
+        self.runtime_view.setObjectName("runtime-settings")
+        self.general_settings = QScrollArea()
+        self.general_settings.setObjectName("general-settings")
+        self.agent_title = run_label("Agent（实验）", "Agent (experimental)")
+        self.agent_status.setText(self.agent_title)
+        self.agent_status.setParent(self.general_settings)
+        self.version_summary.setParent(self.general_settings)
+        self.settings_update.setParent(self.general_settings)
+        self.mcp_controller.stdio_toggle.setParent(self.general_settings)
+        self.mcp_controller.local_status.setParent(self.general_settings)
+        self.addSubInterface(self.runtime_view, FluentIcon.PLAY, run_label("AI 自动修复", "AI auto-repair"))
+        self.addSubInterface(self.general_settings, FluentIcon.SETTING, tr('General Settings'))
+        self.pages.currentChanged.connect(self._load_current_page)
+        self.navigationInterface.addSeparator()
+        self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
+        for page in self.business_pages:
+            page.widget.setObjectName(page.page_id)
+            if page.page_id in ("limbus.network", "luxcavation.settings"):
+                page.widget.hide()
+                continue
+            name = run_label("镜牢通用设置", "Mirror settings") if page.page_id == "mirror.settings" else page.name
+            self.addSubInterface(page.widget, page.icon or FluentIcon.APPLICATION, name)
+        for key, icon, title, action in (
+            ('release-news', FluentIcon.INFO, self.updates_title, self.open_updates),
+            ('disclaimer', FluentIcon.DOCUMENT, disclaimer_title, lambda: self.present(self.disclaimer_dialog)),
+        ):
+            self.navigationInterface.addItem(key, icon, title, onClick=action, selectable=False,
+                                             position=NavigationItemPosition.BOTTOM, tooltip=title)
+        self.news_item = self.navigationInterface.widget('release-news')
+        self.refresh_release_notice()
+        self.navigationInterface.addItem('easter-egg', FluentIcon.CERTIFICATE, tr('Easter egg'),
+                                         onClick=self.show_easter_egg, selectable=False,
+                                         position=NavigationItemPosition.BOTTOM, tooltip=tr('Easter egg'))
+        self.navigationInterface.addItem('discord', FluentIcon.CHAT, 'Discord',
+                                         onClick=lambda: QDesktopServices.openUrl(QUrl('https://discord.gg/bVzCuBU4bC')),
+                                         selectable=False, position=NavigationItemPosition.BOTTOM)
+        self.navigationInterface.addWidget('author-avatar', NavigationAvatarWidget('陆爻齐-LuYaoQi', str(Path(__file__).with_name('MagicGirl.png'))),
+                                           onClick=self.show_author_support, position=NavigationItemPosition.BOTTOM, tooltip=tr('Support the author'))
+        for error in self.page_errors:
+            self.add_warning(error)
+            self.notifications.notify(tr('External page failed to load'), self.clean_details(error))
+        self.navigationInterface.expand(useAni=False)
+        self.manifest_timer = QTimer(self)
+        self.manifest_timer.setInterval(2000)
+        self.manifest_timer.timeout.connect(self.refresh_manifest_card)
+        self.manifest_timer.start()
+        self.render_state(service.status)
+        state = service.status
+        if (self.latest_manifest_id and not state.get("remote_control") and not state.get("activity")
+                and state["phase"] != "running" and self.current_manifest_id != (self.policy.pin or self.latest_manifest_id)):
+            self._interact(self.policy.resolve)
+
+    def _load_current_page(self, index):
+        """导航保留稳定的路由和顺序，只在首次进入时创建内容。"""
+        page = self.pages.currentWidget()
+        if page is self.general_settings:
+            self._ensure_general()
+        elif page is self.debug_page:
+            self._ensure_debug()
+        elif page is self.runtime_view:
+            self._ensure_repair()
+
+    def _ensure_debug(self):
+        if self.debug_page.widget() is not None:
+            return
+        from .run_editor import label as run_label
+        debug_tools = self.debug_tools(local_in_settings=True)
+        content = QWidget()
+        self.debug_page.setWidget(content)
+        content.setAutoFillBackground(False)
+        debug = QVBoxLayout(content)
+        debug.setContentsMargins(20, 20, 20, 20)
+        debug_header = QHBoxLayout()
+        debug_header.addWidget(TitleLabel(self.debug_title), 1)
+        self.logs_button = QPushButton(FluentIcon.DOCUMENT, run_label("日志管理", "Log management"))
+        self.logs_button.clicked.connect(lambda: self.open_log())
+        debug_header.addWidget(self.logs_button)
+        debug.addLayout(debug_header)
+        self.debug_tabs = SegmentedWidget(content)
+        self.debug_stack = QStackedWidget()
+        debug.addWidget(self.debug_tabs)
+        debug.addWidget(self.debug_stack, 1)
+        for page, icon, title in debug_tools:
+            self.debug_stack.addWidget(page)
+            self.debug_tabs.addItem(page.objectName(), title,
+                                    onClick=lambda *_, page=page: self.debug_stack.setCurrentWidget(page))
+        self.debug_tabs.setCurrentItem(self.capture_page.objectName())
+        self.render_debug(self.service.status)
+
+    def _ensure_repair(self):
+        if self.runtime_view.widget() is not None:
+            return
+        self.build_repair_settings()
+        self.agent_summary.setText(getattr(self, "_agent_summary", ""))
+        self.render_state(self.service.status)
+
+    def _ensure_cleanup(self):
+        if "cleanup_dialog" in vars(self):
+            return
+        from .run_editor import label as run_label
+        from .data_maintenance_gui import DataMaintenancePage
+        self.data_maintenance = DataMaintenancePage(self, logs=False)
+        self.cleanup_dialog = self.tool_dialog(run_label("数据管理", "Data management"), self.data_maintenance, 1060, 740)
+        self.render_state(self.service.status)
+
+    def _ensure_logs(self):
+        if "log_dialog" in vars(self):
+            return
+        service = self.service
         from .run_log_gui import RunLogPage
         self.log_page = RunLogPage(service.data_root, self, list_manifests=self.host.manager.list_manifests)
+        self.build_log_center(load_application_settings(service.data_root))
+        self.render_state(service.status)
+
+    def _ensure_general(self):
+        if self.general_settings.widget() is not None:
+            return
+        from .run_editor import label as run_label
+        service = self.service
         settings = QWidget()
         settings.setObjectName("general-settings-content")
         options = QVBoxLayout(settings)
         options.setContentsMargins(20, 20, 20, 20)
         options.setSpacing(16)
         options.addWidget(TitleLabel(tr('General Settings')))
-        left.insertWidget(1, version)
         shortcuts = QHBoxLayout()
         version_row = QHBoxLayout()
-        self.version_summary = QLabel()
-        self.version_summary.setWordWrap(True)
         version_row.addWidget(self.version_summary, 1)
-        self.settings_update = QPushButton(FluentIcon.SYNC, tr("Check for updates"))
-        self.settings_update.clicked.connect(self.settings_update_clicked)
         version_row.addWidget(self.settings_update)
         self.news_button = QPushButton(run_label("查看公告", "View announcement"))
         version_row.addWidget(self.news_button)
@@ -1031,18 +1235,12 @@ class UserWindow(MainWindow):
         self.export_logs.clicked.connect(lambda: self._interact(lambda: export_for_user(self)))
         self.cleanup_button = QPushButton(FluentIcon.FOLDER, run_label("数据管理", "Data management"))
         self.cleanup_button.clicked.connect(lambda: self.present(self.cleanup_dialog))
-        self.agent_title = run_label("Agent（实验）", "Agent (experimental)")
-        self.agent_status.setText(self.agent_title)
         shortcuts.addWidget(self.export_logs)
         shortcuts.addWidget(self.limit_logs)
         shortcuts.addSpacing(12)
         shortcuts.addWidget(self.cleanup_button, 1)
         shortcuts.addWidget(self.agent_status, 1)
         options.addLayout(shortcuts)
-        from .home_version import VersionPolicy
-        self.policy = VersionPolicy(self)
-        self.inline_run = False
-        self.running_sequence = None
         self.network_card = CardWidget()
         network = QVBoxLayout(self.network_card)
         network.setContentsMargins(16, 16, 16, 16)
@@ -1108,9 +1306,8 @@ class UserWindow(MainWindow):
         language_note.setWordWrap(True)
         application_layout.addWidget(ApplicationSettingRow(language_label, self.language_choice, language_note))
         application_layout.addWidget(HorizontalSeparator())
-        debug_tools = self.debug_tools(local_in_settings=True)
         from .mcp_clients import local_agent_prompt
-        local_switch = self.remote_mcp_page.stdio_toggle
+        local_switch = self.mcp_controller.stdio_toggle
         local_controls = QWidget()
         controls = QHBoxLayout(local_controls)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -1134,7 +1331,7 @@ class UserWindow(MainWindow):
         button.clicked.connect(copy_prompt)
         local_switch.setAccessibleName(run_label("启用本地 MCP", "Enable local MCP"))
         application_layout.addWidget(ApplicationSettingRow(
-            local_switch.accessibleName(), local_controls, self.remote_mcp_page.local_status))
+            local_switch.accessibleName(), local_controls, self.mcp_controller.local_status))
         application_layout.addWidget(HorizontalSeparator())
         from .window_capture import select_backend
         capture_label = run_label("窗口截图方式", "Window capture")
@@ -1200,8 +1397,6 @@ class UserWindow(MainWindow):
         mirror.setObjectName("mirror-settings")
         mirror_layout = QVBoxLayout(mirror)
         mirror_layout.setContentsMargins(16, 16, 16, 16)
-        from .agent_settings import secret_path
-        from .framework_update import CDK_SECRET
         self.mirror_cdk_row = QWidget()
         self.mirror_cdk_row.setObjectName('mirror-cdk-settings')
         cdk_row = QHBoxLayout(self.mirror_cdk_row)
@@ -1239,7 +1434,6 @@ class UserWindow(MainWindow):
             notice.setWordWrap(True)
             support_layout.addWidget(notice)
         mirror_layout.addWidget(support)
-        self.mirror_cdk_saved = secret_path(service.data_root, CDK_SECRET).is_file()
         self.set_cdk_button.setEnabled(sys.platform == 'win32')
         if sys.platform != 'win32':
             self.set_cdk_button.setToolTip(tr('Saving a MirrorChyan CDK requires Windows'))
@@ -1264,86 +1458,14 @@ class UserWindow(MainWindow):
         actions.addWidget(toolbox)
         llc_layout.addLayout(actions)
         options.addWidget(llc)
-        self.debug_page = QScrollArea()
-        self.debug_page.setObjectName("developer-debug")
-        self.debug_page.setWidgetResizable(True)
-        self.debug_page.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        self.debug_page.setWidget(content)
-        content.setAutoFillBackground(False)
-        debug = QVBoxLayout(content)
-        debug.setContentsMargins(20, 20, 20, 20)
-        debug_title = run_label("开发调试", "Development and debugging")
-        debug_header = QHBoxLayout()
-        debug_header.addWidget(TitleLabel(debug_title), 1)
-        self.logs_button = QPushButton(FluentIcon.DOCUMENT, run_label("日志管理", "Log management"))
-        self.logs_button.clicked.connect(lambda: self.open_log())
-        debug_header.addWidget(self.logs_button)
-        debug.addLayout(debug_header)
-        self.debug_title = debug_title
-        self.debug_tabs = SegmentedWidget(content)
-        self.debug_stack = QStackedWidget()
-        debug.addWidget(self.debug_tabs)
-        debug.addWidget(self.debug_stack, 1)
-        for page, icon, title in debug_tools:
-            self.debug_stack.addWidget(page)
-            self.debug_tabs.addItem(page.objectName(), title,
-                                    onClick=lambda *_, page=page: self.debug_stack.setCurrentWidget(page))
-        self.debug_tabs.setCurrentItem(self.capture_page.objectName())
-        self.remote_mcp_nav = self.addSubInterface(self.debug_page, FluentIcon.CODE, debug_title)
-        self.init_mcp_indicator()
         options.addStretch()
-        scroll = QScrollArea()
+        scroll = self.general_settings
         scroll.setWidgetResizable(True)
         scroll.setWidget(settings)
         scroll.setStyleSheet("QScrollArea {border: none; background: transparent;} QWidget#general-settings-content {background: transparent;}")
-        scroll.setObjectName("general-settings")
-        self.general_settings = scroll
-        from .data_maintenance_gui import DataMaintenancePage
-        self.data_maintenance = DataMaintenancePage(self, logs=False)
-        self.cleanup_dialog = self.tool_dialog(run_label("数据管理", "Data management"), self.data_maintenance, 1060, 740)
-        self.build_log_center(local_settings)
-        self.build_repair_settings()
-        self.addSubInterface(self.runtime_view, FluentIcon.PLAY, run_label("AI 自动修复", "AI auto-repair"))
-        self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
-        self.navigationInterface.addSeparator()
-        self.navigationInterface.addItemHeader(tr('WORKFLOW SETTINGS'))
-        for page in self.business_pages:
-            page.widget.setObjectName(page.page_id)
-            if page.page_id in ("limbus.network", "luxcavation.settings"):
-                page.widget.hide()
-                continue
-            name = run_label("镜牢通用设置", "Mirror settings") if page.page_id == "mirror.settings" else page.name
-            self.addSubInterface(page.widget, page.icon or FluentIcon.APPLICATION, name)
-        for key, icon, title, action in (
-            ('release-news', FluentIcon.INFO, self.updates_title, self.open_updates),
-            ('disclaimer', FluentIcon.DOCUMENT, disclaimer_title, lambda: self.present(self.disclaimer_dialog)),
-        ):
-            self.navigationInterface.addItem(key, icon, title, onClick=action, selectable=False,
-                                             position=NavigationItemPosition.BOTTOM, tooltip=title)
-        self.news_item = self.navigationInterface.widget('release-news')
-        self.refresh_release_notice()
-        self.navigationInterface.addItem('easter-egg', FluentIcon.CERTIFICATE, tr('Easter egg'),
-                                         onClick=self.show_easter_egg, selectable=False,
-                                         position=NavigationItemPosition.BOTTOM, tooltip=tr('Easter egg'))
-        self.navigationInterface.addItem('discord', FluentIcon.CHAT, 'Discord',
-                                         onClick=lambda: QDesktopServices.openUrl(QUrl('https://discord.gg/bVzCuBU4bC')),
-                                         selectable=False, position=NavigationItemPosition.BOTTOM)
-        self.navigationInterface.addWidget('author-avatar', NavigationAvatarWidget('陆爻齐-LuYaoQi', str(Path(__file__).with_name('MagicGirl.png'))),
-                                           onClick=self.show_author_support, position=NavigationItemPosition.BOTTOM, tooltip=tr('Support the author'))
-        for error in self.page_errors:
-            self.add_warning(error)
-            self.notifications.notify(tr('External page failed to load'), self.clean_details(error))
-        self.navigationInterface.expand(useAni=False)
-        self.manifest_timer = QTimer(self)
-        self.manifest_timer.setInterval(2000)
-        self.manifest_timer.timeout.connect(self.refresh_manifest_card)
-        self.manifest_timer.start()
+        self.refresh_network_settings()
+        self.language_choice.setEnabled(self.coordinator.can_switch_language())
         self.render_state(service.status)
-        state = service.status
-        if (self.latest_manifest_id and not state.get("remote_control") and not state.get("activity")
-                and state["phase"] != "running" and self.current_manifest_id != (self.policy.pin or self.latest_manifest_id)):
-            self._interact(self.policy.resolve)
 
     @staticmethod
     def open_repository():
@@ -1459,12 +1581,14 @@ class UserWindow(MainWindow):
     def show_mirror_cdk_state(self):
         """将已保存状态同步到设置和首页，无需联网。"""
         status = tr('MirrorChyan CDK: set') if self.mirror_cdk_saved else tr('MirrorChyan CDK: not set')
-        self.mirror_cdk_status.setAccessibleName(status)
         self.mirror_settings_button.setToolTip(status)
         self.mirror_settings_button.setAccessibleName(status)
-        self.clear_cdk_button.setEnabled(sys.platform == 'win32' and self.mirror_cdk_saved)
         self.mirror_settings_button.setText(tr('MirrorChyan · CDK saved') if self.mirror_cdk_saved
                                             else tr('Set up MirrorChyan'))
+        if "mirror_cdk_status" not in vars(self):
+            return
+        self.mirror_cdk_status.setAccessibleName(status)
+        self.clear_cdk_button.setEnabled(sys.platform == 'win32' and self.mirror_cdk_saved)
         self.mirror_cdk_status.setText(tr('CDK saved') if self.mirror_cdk_saved else tr('CDK not set'))
         self.set_cdk_button.setText(tr('Change CDK') if self.mirror_cdk_saved else tr('Set CDK'))
 
@@ -2397,15 +2521,10 @@ class UserWindow(MainWindow):
 
     def refresh_editor(self):
         """Plan 独立任务和内置任务使用序列编辑器，纯外部页面旧工作流保留原生表单。"""
-        from .limbus_network import TASK_ID
         self.execution_card.setVisible(not self.use_editor)
         self.editor.setVisible(self.use_editor)
-        installed = any(p.page_id == TASK_ID and any(t["id"] == TASK_ID for t in p.tasks)
-                        for p in self.business_pages)
-        self.network_card.setVisible(installed)
-        if installed:
-            with QSignalBlocker(self.network_toggle):
-                self.network_toggle.setChecked(self.page_store.task_setting(TASK_ID)["enabled"])
+        if "network_card" in vars(self):
+            self.refresh_network_settings()
         mirror = self.task_pages.get("mirror")
         self.editor.bind_mirror(mirror)
         if self.use_editor:
@@ -2413,6 +2532,15 @@ class UserWindow(MainWindow):
         else:
             self.editor.keys = []
             self.editor.single = False
+
+    def refresh_network_settings(self):
+        from .limbus_network import TASK_ID
+        installed = any(p.page_id == TASK_ID and any(t["id"] == TASK_ID for t in p.tasks)
+                        for p in self.business_pages)
+        self.network_card.setVisible(installed)
+        if installed:
+            with QSignalBlocker(self.network_toggle):
+                self.network_toggle.setChecked(self.page_store.task_setting(TASK_ID)["enabled"])
 
     def save_network(self):
         """恢复授权保留现有受信动作的本机开关。"""
@@ -2494,7 +2622,8 @@ class UserWindow(MainWindow):
             raise ValueError(tr("Page settings were imported. Reload the application before running."))
         from .agent_settings import settings_document, load_settings, configuration_complete
         if settings_document(self.service.data_root)["user_enabled"]:
-            self.runtime_settings.submit()
+            if "runtime_settings" in vars(self):
+                self.runtime_settings.submit()
             value = load_settings(self.service.data_root, side="user", for_use=False)
             if not configuration_complete(value, temporary_keys=self.host.secrets):
                 self.prompt_repair_settings(value)
@@ -2564,24 +2693,24 @@ class UserWindow(MainWindow):
         self.sync_page_settings(state)
         local_busy = state["phase"] == "running" or bool(state.get("activity")) or bool(state.get("remote_control")) or self.closing
         busy = local_busy or self.editor.child_busy
-        if hasattr(self, "runtime_settings"):
+        if "runtime_settings" in vars(self):
             self.user_enabled.setEnabled(not state.get("remote_control"))
             self.runtime_settings.render(busy or bool(self.jobs))
-        if hasattr(self, "data_maintenance"):
+        if "data_maintenance" in vars(self):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
-            if hasattr(self, "log_cleanup"):
-                self.log_cleanup.render_actions(busy or bool(self.jobs))
-        if hasattr(self, "llc_sync"):
-            self.llc.set_busy(busy or bool(self.jobs))
+        if "log_cleanup" in vars(self):
+            self.log_cleanup.render_actions(busy or bool(self.jobs))
+        self.llc.set_busy(busy or bool(self.jobs))
+        if "llc_sync" in vars(self):
             self.llc_sync.setEnabled(not busy and not self.jobs)
             self.llc_toolbox.setEnabled(not busy and not self.jobs and not self.llc.checking)
-        for button in getattr(self, "sharing_buttons", []):
+        for button in vars(self).get("sharing_buttons", []):
             button.setEnabled(not busy and not self.jobs)
         if self.current_manifest_id != state["default_manifest_id"] or not hasattr(self, "_tasks_initialized"):
             self._tasks_initialized = True
             self.refresh_tasks()
         self.render_debug(state)
-        if hasattr(self, "reload_button"):
+        if "reload_button" in vars(self):
             self.reload_button.setEnabled(not busy and not self.jobs and not self.coordinator.reloading)
         identity = state["default_manifest_id"]
         if getattr(self, "_rendered_manifest_id", None) != identity or not hasattr(self, "latest_manifest_id"):
@@ -2606,7 +2735,8 @@ class UserWindow(MainWindow):
         self.editor.start.setToolTip(self.start_hint.text())
         self.editor.hint.setText(self.start_hint.text())
         self.editor.hint.setVisible(not ready)
-        self.network_card.setEnabled(not busy and not self.jobs and not settings_reload)
+        if "network_card" in vars(self):
+            self.network_card.setEnabled(not busy and not self.jobs and not settings_reload)
         self.latest_button.setEnabled(not controlled)
         for enabled, count in self.task_rows.values():
             enabled.setEnabled(not controlled)
@@ -2709,7 +2839,7 @@ class GuiCoordinator:
                 self.service, self.lifecycle, host=self.host, coordinator=self)
             setattr(self, name, window)
             if not developer:
-                QTimer.singleShot(0, window, window.remote_mcp_page.restore_control)
+                QTimer.singleShot(0, window, window.mcp_controller.restore_control)
             if not developer and self.initialize_user_window:
                 QTimer.singleShot(0, window, window.check_framework_releases)
                 if not self.resource_prompted:
@@ -2732,9 +2862,12 @@ class GuiCoordinator:
         status = (tr('Enabled') if document["user_enabled"] else tr('Disabled')) + " · " + (tr('Configured') if complete else tr('Needs configuration'))
         if not self.user:
             return
-        with QSignalBlocker(self.user.user_enabled):
-            self.user.user_enabled.setChecked(document["user_enabled"])
-        self.user.agent_summary.setText(status)
+        if "user_enabled" in vars(self.user):
+            with QSignalBlocker(self.user.user_enabled):
+                self.user.user_enabled.setChecked(document["user_enabled"])
+        self.user._agent_summary = status
+        if "agent_summary" in vars(self.user):
+            self.user.agent_summary.setText(status)
         self.user.agent_status.setToolTip(tr("User Agent: {0} · {1}").format(document['user_provider'], status))
         self.user._agent_ready = not document["user_enabled"] or complete
         self.user.render_state(self.service.status)
@@ -2749,7 +2882,7 @@ class GuiCoordinator:
 
     def refresh_language_choice(self):
         """后台检查和两个窗口的活动均会影响语言入口。"""
-        if self.user is not None:
+        if self.user is not None and "language_choice" in vars(self.user):
             self.user.language_choice.setEnabled(self.can_switch_language())
 
     def can_switch_language(self):
@@ -2810,13 +2943,15 @@ class GuiCoordinator:
                     self.page_state = (store, pages, errors)
                     self.warning_history = old_warnings.copy()
                     new_user = UserWindow(self.service, self.lifecycle, host=self.host, coordinator=self)
-                    with QSignalBlocker(new_user.language_choice):
-                        new_user.language_choice.setCurrentIndex(new_user.language_choice.findData(selection))
-                    new_user.steam_directory.setText(old_user.steam_directory.text())
+                    if "language_choice" in vars(old_user):
+                        with QSignalBlocker(new_user.language_choice):
+                            new_user.language_choice.setCurrentIndex(new_user.language_choice.findData(selection))
+                        new_user.steam_directory.setText(old_user.steam_directory.text())
                     new_user.restore_framework_update(old_user)
-                    index = old_user.debug_stack.currentIndex()
-                    new_user.debug_stack.setCurrentIndex(index)
-                    new_user.debug_tabs.setCurrentItem(new_user.debug_stack.currentWidget().objectName())
+                    if "debug_stack" in vars(old_user):
+                        index = old_user.debug_stack.currentIndex()
+                        new_user.debug_stack.setCurrentIndex(index)
+                        new_user.debug_tabs.setCurrentItem(new_user.debug_stack.currentWidget().objectName())
                 if old_developer is not None:
                     new_developer = MainWindow(self.service, self.lifecycle, host=self.host, coordinator=self)
                     new_developer.repair_page.restore_language_switch_draft(old_developer.repair_page)
@@ -2894,7 +3029,7 @@ class GuiCoordinator:
         for window in (self.user, self.developer):
             if window is not None:
                 window.render_state(state)
-        if self.user is not None:
+        if self.user is not None and "ocr_backend_choice" in vars(self.user):
             self.user.refresh_ocr_backend()
         self.refresh_language_choice()
 
