@@ -265,20 +265,20 @@ def process_sessions(names):
         wts.WTSFreeMemory(entries)
 
 
-def launch_limbus(platform, root, parent):
+def launch_limbus(platform, root, parent, target=None, restart_pid=None, cancelled=None):
     """只允许显式启动已安装的 Limbus，不接受管道传来的路径或命令。"""
     import subprocess
     from .game_version import APP_ID, installation, load_steam_root
 
     platform.check_link()
-    if platform.find_windows():
+    if platform.find_windows() and not target:
         return
     processes = steam_sessions()
     # 父会话由管道对端核验。允许 Steam 自行切换桌面，不向主客户端发送退出命令。
     if any(sid != platform.sid and (name, sid) != ("steam.exe", parent)
            for name, sid in processes):
         raise WindowError("其他桌面仍在运行游戏或第三个会话正在使用 Steam，已停止启动")
-    if ("limbuscompany.exe", platform.sid) in processes:
+    if ("limbuscompany.exe", platform.sid) in processes and not target:
         return
     steam = load_steam_root(root)
     if not steam:
@@ -288,9 +288,45 @@ def launch_limbus(platform, root, parent):
                 steam = winreg.QueryValueEx(key, "SteamPath")[0]
         except OSError as error:
             raise WindowError("请先在设置中选择 Steam 目录，或在子桌面手动启动游戏") from error
-    directory, _, _ = installation(steam)
-    platform.check_link()
-    subprocess.Popen([str(directory / "steam.exe"), "-applaunch", APP_ID], cwd=directory)
+    directory, game, _ = installation(steam)
+
+    def checkpoint():
+        platform.check_link()
+        if cancelled is not None and cancelled.is_set():
+            raise WindowError("子会话启动已取消")
+
+    def launch():
+        checkpoint()
+        subprocess.Popen([str(directory / "steam.exe"), "-applaunch", APP_ID], cwd=directory)
+
+    if not target:
+        return launch()
+    from .game_language import check_target, launch_with_language, request_close
+    mismatch = check_target(game, target)
+    if ("limbuscompany.exe", platform.sid) in processes:
+        if not mismatch:
+            return
+        info = platform.target()
+        if not restart_pid or info["process_id"] != restart_pid:
+            raise WindowError("子会话游戏已变化，请重新执行。")
+        process = platform.open_game_process(restart_pid)
+        try:
+            if process.path.resolve() != (game / "LimbusCompany.exe").resolve(strict=True):
+                raise WindowError("子会话游戏安装目录不匹配")
+            checkpoint()
+            request_close(platform, info["hwnd"], restart_pid)
+            deadline = time.monotonic() + 20
+            while not process.exited():
+                checkpoint()
+                if time.monotonic() >= deadline:
+                    raise WindowError("子会话游戏退出超时")
+                time.sleep(0.1)
+        finally:
+            process.close()
+    checkpoint()
+    if any(name == "limbuscompany.exe" or sid not in (platform.sid, parent) for name, sid in steam_sessions()):
+        raise WindowError("其他游戏或 Steam 实例正在运行，已取消切换。")
+    launch_with_language(game, target, launch)
 
 
 def visible_logs(records):
@@ -314,6 +350,11 @@ def start_child_plan(service, platform, packet):
     plan = packet["plan"]
     if not plan.get("_sequence") or plan.get("manifest_id") != service.manifest_manager.default_manifest_id():
         raise WindowError("需要当前默认工作流的有效执行序列")
+    if request := plan.get("_language_request"):
+        from .game_language import check_target
+        from pathlib import Path
+        if check_target(Path(platform.target()["process_path"]).parent, request[0]):
+            raise WindowError("子会话游戏语言已变化，请重新执行。")
     service.game_language = packet["language"]
     return service.start_plan(manifest_id=plan["manifest_id"], task_repetitions=plan["task_repetitions"],
                               settings=plan["settings"], use_saved_config=False, _sequence=plan["_sequence"],
@@ -455,7 +496,8 @@ def run_agent(expected_sid=None):
                         if cmd == "start":
                             preparing = pool.submit(start_child_plan, service, platform, packet)
                         else:
-                            preparing = pool.submit(launch_limbus, platform, service.data_root, parent)
+                            preparing = pool.submit(launch_limbus, platform, service.data_root, parent,
+                                                    packet.get("target"), packet.get("restart_pid"), cancelled)
                         send(socket, {"preparing": operation})
                         continue
                     elif cmd == "close_game":

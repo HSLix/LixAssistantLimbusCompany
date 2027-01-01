@@ -589,7 +589,8 @@ class RunEditor(QWidget):
     def run_child(self, plan):
         """只由主运行页发起，使用与主桌面相同的方案快照。"""
         child = self.ensure_child()
-        child.request_run(plan, self.owner.service.game_language)
+        request = plan.get("_language_request")
+        child.request_run(plan, request[0] if request else self.owner.service.game_language)
         self.live.begin(plan["manifest_id"])
 
     def snapshot(self):

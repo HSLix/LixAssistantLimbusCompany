@@ -319,7 +319,11 @@ class ChildDesktop(QWidget):
         self.close_deadline = 0
         self.message.setText("正在等待子桌面的游戏窗口…")
         self.buttons(False)
-        self.command("launch_game")
+        request = self.queued and self.queued["plan"].get("_language_request")
+        if request:
+            self.command("launch_game", target=request[0], restart_pid=request[1])
+        else:
+            self.command("launch_game")
 
     def request_run(self, plan, language):
         """主窗口提交快照。登录、代理和游戏就绪后只发送一次。"""
@@ -349,6 +353,14 @@ class ChildDesktop(QWidget):
         if not self.pid:
             self.launch_game()
             return
+        request = self.queued["plan"].get("_language_request")
+        if request and request[1] == self.pid:
+            self.stable_pid = None
+            self.game_deadline = time.monotonic() + 120
+            self.send_launch()
+            if self.queued:
+                self.queued["plan"] = dict(self.queued["plan"], _language_request=(request[0], None))
+            return
         values, self.queued = self.queued, None
         self.queue_deadline = 0
         self.start_deadline = time.monotonic() + 180
@@ -359,6 +371,8 @@ class ChildDesktop(QWidget):
 
     def stop_run(self):
         if self.queued is not None:
+            if self.game_deadline and self.socket and self.queued["plan"].get("_language_request"):
+                self.command("stop")
             self.finish_wait("已取消等待，未执行任务")
         elif self.pending or self.running:
             self.stopping = True

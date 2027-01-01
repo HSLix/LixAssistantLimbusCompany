@@ -567,3 +567,29 @@ def test_independent_child_preview(monkeypatch):
         main.close()
         app.processEvents()
     assert not preview.isVisible() and not preview.timer.isActive()
+
+
+def test_child_language_restart_is_bound_to_announced_pid(monkeypatch, tmp_path):
+    import subprocess
+    from lalc import game_language, game_version
+    path = tmp_path / "LimbusCompany.exe"
+    path.touch()
+    config = game_language.config_path(tmp_path)
+    config.parent.mkdir(parents=True)
+    config.write_text('{"lang":"LLC_zh-CN"}')
+    calls = []
+    process = SimpleNamespace(path=path, exited=lambda: True, close=lambda: None)
+    platform = SimpleNamespace(sid=6, check_link=lambda: None, find_windows=lambda: [32],
+                               target=lambda: dict(hwnd=32, process_id=8), open_game_process=lambda pid: process)
+    monkeypatch.setattr(game_version, "load_steam_root", lambda _: tmp_path)
+    monkeypatch.setattr(game_version, "installation", lambda _: (tmp_path, tmp_path, None))
+    monkeypatch.setattr(game_language, "native_english", lambda: True)
+    monkeypatch.setattr(game_language, "request_close", lambda p, hwnd, pid: calls.append(pid))
+    monkeypatch.setattr(agent, "steam_sessions", lambda: set() if calls else {("limbuscompany.exe", 6)})
+    monkeypatch.setattr(subprocess, "Popen", lambda args, cwd: calls.append(args[-1]))
+    with pytest.raises(WindowError, match="已变化"):
+        agent.launch_limbus(platform, tmp_path, 9, "en", 7)
+    assert calls == []
+    agent.launch_limbus(platform, tmp_path, 9, "en", 8)
+    assert calls == [8, "1973530"]
+    assert not game_language.check_target(tmp_path, "en")
