@@ -259,3 +259,22 @@ def test_agent_invocation_is_attributed_to_both_spans_but_counted_once(tmp_path:
     assert [record["agent_invocations"] for record in ledger.records] == [1, 1]
     assert application_event_totals(tmp_path)["agent_invocations"] == 1
     assert workflow_health(tmp_path)["task-id"]["agent_assisted_completion_rate"] == 1
+
+
+def test_disable_run_logging_keeps_live_progress_and_resumes_next_run(tmp_path, caplog):
+    from lalc.application_settings import save_application_setting
+    manager = _publish(tmp_path)
+    service = ApplicationService(tmp_path, manifest_manager=manager)
+    caplog.set_level("INFO", logger="lalc.run")
+    save_application_setting(tmp_path, "save_run_logs", False)
+    state = _finished(service, service.start("tasks.double", {"value": 1}))
+    assert state["result"]["status"] == "success"
+    assert service.ledger_records() and service.ui_snapshot()["log_records"][-1]["event"] == "run_finished"
+    assert not any(r.name == "lalc.run" for r in caplog.records)
+    for folder in ("traces", "runs", "ledger", "evidence"):
+        assert not list((tmp_path / folder).glob("*"))
+    save_application_setting(tmp_path, "save_run_logs", True)
+    state = _finished(service, service.start("tasks.double", {"value": 2}))
+    assert state["result"]["status"] == "success"
+    assert (tmp_path / "traces/2.jsonl").exists() and (tmp_path / "ledger/2.json").exists()
+    assert any(r.name == "lalc.run" for r in caplog.records)

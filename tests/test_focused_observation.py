@@ -121,7 +121,7 @@ def test_connect_cli_reports_saved_paths(tmp_path: Path, monkeypatch, capsys) ->
     assert "Connected: LimbusCompany (2x2)" in output
     assert "Screenshot: " in output and "Log: " in output
     assert len(list((tmp_path / "connections").glob("*.png"))) == 1
-    assert len(list((tmp_path / "connections").glob("*.log"))) == 1
+    assert len(list((tmp_path / "logs").glob("lalc-*.log"))) == 1
 
 
 def test_focus_waits_for_async_activation_on_repeated_connections(monkeypatch) -> None:
@@ -588,3 +588,18 @@ def test_avif_preserves_bgra_color_and_ignores_padding(tmp_path):
     with Image.open(path) as image:
         assert image.size == (32, 32)
         assert image.convert("RGB").getpixel((16, 16)) == pytest.approx((225, 80, 12), abs=5)
+
+
+def test_capture_stays_in_memory_when_run_logs_are_off(tmp_path):
+    from lalc.application_settings import save_application_setting
+    manager = ManifestManager(tmp_path)
+    published = manager.publish(FIXTURE / "manifest.json")
+    assert manager.set_default(published.loaded.manifest_id).ok
+    save_application_setting(tmp_path, "save_run_logs", False)
+    service = ApplicationService(tmp_path, manifest_manager=manager, window_platform=FakeWindowPlatform())
+    run_id = service.start("steps.capture_screen", {"save": True})
+    state = service.wait_for(lambda s: s["run_id"] == run_id and s["phase"] == "finished")
+    assert state["result"]["status"] == "success"
+    output = state["result"]["output"]
+    assert output["observation"] == 1 and "evidence_id" not in output and "evidence_path" not in output
+    assert not (tmp_path / "evidence").exists()

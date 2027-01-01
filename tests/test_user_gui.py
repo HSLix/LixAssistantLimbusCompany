@@ -400,8 +400,11 @@ def test_debug_and_tool_windows(windows):
     user.debug_tabs.widget("developer-remote-mcp").click()
     assert user.debug_stack.currentWidget() is user.remote_mcp_page
     user.switchTo(user.general_settings)
+    assert user.limit_logs.isChecked()
+    assert user.general_settings.isAncestorOf(user.export_logs)
+    assert user.debug_page.isAncestorOf(user.logs_button)
     user.logs_button.click()
-    assert user.log_dialog.isVisible() and user.pages.currentWidget() is user.general_settings
+    assert user.log_dialog.isVisible() and user.log_stack.currentWidget() is user.log_page
     user.log_dialog.close()
     user.navigationInterface.widget("disclaimer").clicked.emit(True)
     assert user.disclaimer_dialog.isVisible()
@@ -647,7 +650,7 @@ def test_data_maintenance_date_selection_and_confirmation(windows, monkeypatch):
     app, _, user, _ = windows
     root = user.service.data_root
     path = trace(root, 7, 'manifest', [])
-    page = user.data_maintenance
+    page = user.log_cleanup
     size_ready = Event()
     log_sizes = page.data.log_sizes
 
@@ -656,7 +659,8 @@ def test_data_maintenance_date_selection_and_confirmation(windows, monkeypatch):
         return log_sizes(rows, **options)
 
     monkeypatch.setattr(page.data, 'log_sizes', delayed_sizes)
-    user.cleanup_button.click()
+    user.logs_button.click()
+    user.log_tabs.widget("cleanup").click()
 
     def wait_until(test):
         deadline = time.monotonic() + 3
@@ -671,7 +675,8 @@ def test_data_maintenance_date_selection_and_confirmation(windows, monkeypatch):
     wait_until(lambda: user.log_page.selected_key == 7)
     assert user.log_dialog.isVisible()
     user.log_dialog.close()
-    user.cleanup_button.click()
+    user.logs_button.click()
+    user.log_tabs.widget("cleanup").click()
     wait_until(lambda: page.table.rowCount() == 1)
     day = QDate(datetime.fromisoformat('2026-11-11T12:00:00+00:00').astimezone().date())
     page.start.setDate(day.addDays(1))
@@ -705,7 +710,7 @@ def test_data_maintenance_cache_shortcuts_and_scroll(windows, monkeypatch):
     from lalc import data_maintenance_gui
 
     app, _, user, _ = windows
-    page = user.data_maintenance
+    page = user.log_cleanup
     now = datetime.now(UTC)
     recent, old = now - timedelta(hours=2), now - timedelta(days=4)
     boundary = now - timedelta(days=3)
@@ -749,7 +754,8 @@ def test_data_maintenance_cache_shortcuts_and_scroll(windows, monkeypatch):
 
     monkeypatch.setattr(page.data, 'inventory', inventory)
     monkeypatch.setattr(page.data, 'log_sizes', lambda rows, **_: {row['key']: 10 for row in rows})
-    user.cleanup_button.click()
+    user.logs_button.click()
+    user.log_tabs.widget("cleanup").click()
     assert page.loading_card.isVisible()
     assert '正在加载运行日志' in page.loading_title.text() and page.end.date == QDate.currentDate()
     assert not page.start.date.isValid()
@@ -1177,3 +1183,45 @@ def test_case_view_shows_historical_scenes_and_actions(windows, monkeypatch):
     assert "1.2" in page.summary.text() and "steps.total" in page.summary.text()
     page.steps.setCurrentIndex(1)
     assert "component_started" in page.detail.toPlainText() and "1.2" in page.detail.toPlainText()
+
+
+def test_run_log_toggle_default_persistence_and_rollback(windows, monkeypatch):
+    from lalc import gui
+    from lalc.application_settings import load_application_settings, save_application_setting
+    _, owner, user, _ = windows
+    root = owner.service.data_root
+    toggle = user.run_log_toggle
+    assert toggle.isChecked()
+    toggle.click()
+    assert load_application_settings(root)["save_run_logs"] is False
+    with pytest.raises(ValueError):
+        save_application_setting(root, "save_run_logs", 1)
+
+    def reject(*args):
+        raise OSError("write failed")
+
+    monkeypatch.setattr(gui, "save_application_setting", reject)
+    monkeypatch.setattr(user, "_interact", lambda operation: pytest.raises(OSError, operation))
+    toggle.click()
+    assert not toggle.isChecked()
+
+
+def test_daily_viewer_separates_imported_text_and_resource_management(windows, monkeypatch):
+    from uuid import uuid4
+    _, owner, user, _ = windows
+    root = owner.service.data_root
+    local = root / "logs/lalc-2026-12-31.log"
+    imported = root / "imported-daily-logs" / str(uuid4()) / local.name
+    for path, text in ((local, "local"), (imported, "<b>imported</b>")):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(text, encoding="utf8")
+    user.logs_button.click()
+    user.log_tabs.widget("daily").click()
+    view = user.daily_viewer
+    assert view.text.toPlainText() == "local" and not view.delete.isEnabled()
+    view.choice.setCurrentIndex(1)
+    assert view.text.toPlainText() == "<b>imported</b>" and view.delete.isEnabled()
+    view.delete.click()
+    assert not imported.exists() and local.exists()
+    assert user.data_maintenance.category == "manifests"
+    assert user.log_cleanup.category == "logs"

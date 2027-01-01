@@ -25,8 +25,8 @@ from lalc.user_pages import UserSettings, discover_pages, task_inputs
 from test_user_pages import app, owner
 
 
-@pytest.mark.parametrize("system, expected", [("zh_CN", "zh_CN"), ("zh_TW", "zh_CN"),
-                                               ("zh_HK", "zh_CN"), ("en_US", "en_US"), ("ja_JP", "en_US")])
+@pytest.mark.parametrize("system, expected", [("zh_CN", "zh_CN"), ("zh_TW", "zh_TW"),
+                                               ("zh_HK", "zh_TW"), ("zh_MO", "zh_TW"), ("zh_SG", "zh_CN"), ("en_US", "en_US"), ("ja_JP", "en_US")])
 def test_system_language_and_explicit_override(system, expected):
     assert resolve_language("system", QLocale(system)) == expected
     assert resolve_language("en_US", QLocale(system)) == "en_US"
@@ -423,3 +423,19 @@ def test_balance_error_in_live_chat_and_history(owner, app, language, expected):
     page.replay_history([row])
     page.chat.render()
     assert page.chat.toPlainText().splitlines().count(expected) == 1
+
+
+def test_traditional_gui_and_resources(app, tmp_path):
+    from lalc.i18n import display_name
+    from lalc.run_editor import label
+    original = current_language()
+    try:
+        save_language(tmp_path, "zh_TW")
+        install_translations(app, load_language(tmp_path))
+        assert current_language() == "zh_TW"
+        assert "設" in tr("General Settings")
+        assert "匯出" in label("导出日志", "Export logs")
+        assert display_name({"zh_CN": "测试", "en_US": "Test"}) == "測試"
+        assert display_name({}, "用户自定义") == "用户自定义"
+    finally:
+        install_translations(app, original)

@@ -241,6 +241,14 @@ class ChildPlatform(WindowsWindowPlatform):
 
 def steam_sessions():
     """只读枚举 Steam 和游戏进程，避免客户端把启动请求转交其他桌面。"""
+    try:
+        return process_sessions({"steam.exe", "limbuscompany.exe"})
+    except WindowError as exc:
+        raise WindowError("无法核对 Steam 会话，请在子桌面手动启动游戏") from exc
+
+
+def process_sessions(names):
+    """只读查询指定程序所在桌面，不读取命令行或跨桌面操作进程。"""
     class Process(ctypes.Structure):
         _fields_ = [("session", wintypes.DWORD), ("pid", wintypes.DWORD),
                     ("name", wintypes.LPWSTR), ("user", ctypes.c_void_p)]
@@ -249,10 +257,10 @@ def steam_sessions():
     entries = ctypes.POINTER(Process)()
     count = wintypes.DWORD()
     if not wts.WTSEnumerateProcessesW(None, 0, 1, ctypes.byref(entries), ctypes.byref(count)):
-        raise WindowError("无法核对 Steam 会话，请在子桌面手动启动游戏")
+        raise WindowError("无法枚举 Windows 会话进程")
     try:
         return {(entries[i].name.lower(), entries[i].session) for i in range(count.value)
-                if (entries[i].name or "").lower() in ("steam.exe", "limbuscompany.exe")}
+                if (entries[i].name or "").lower() in names}
     finally:
         wts.WTSFreeMemory(entries)
 

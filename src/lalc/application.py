@@ -94,6 +94,7 @@ class ApplicationService:
         self._gate: RunGate | None = None
         self._active_executor: WorkflowExecutor | None = None
         self._trace_path: Path | None = None
+        self.save_run_logs = True
         self._ledger: WorkflowRunLedger | None = None
         self.agent_secrets: dict[str, str] = {}
         self.on_runtime_feedback = None
@@ -281,7 +282,8 @@ class ApplicationService:
                 from .agent_settings import settings_document
                 options = (settings_document(self.data_root) if _agent_policy is None else
                            dict(_agent_policy.options))
-                idle_seconds = load_application_settings(self.data_root).get("input_idle_seconds")
+                local_settings = load_application_settings(self.data_root)
+                idle_seconds = local_settings.get("input_idle_seconds")
             except (InputValidationError, OSError, TypeError, ValueError) as error:
                 raise StartError("inputs_invalid", str(error)) from error
 
@@ -296,6 +298,8 @@ class ApplicationService:
             from .run_environment import collect
             environment = collect(options, _developer_trial, root=self.data_root)
             environment["game_language"] = self.game_language
+            # 每次启动读取一次，父窗口、子会话和 CLI 共用同一份设置。
+            self.save_run_logs = local_settings.get("save_run_logs", True)
             run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config, environment)
             self._agent_policy = _agent_policy
             self._run_idle_seconds = idle_seconds
@@ -341,12 +345,13 @@ class ApplicationService:
             image = session.capture()
             identity = uuid.uuid4().hex
             directory = self.data_root / "connections"
-            image_path = directory / f"{identity}.png"
-            log_path = directory / f"{identity}.log"
+            from .errors import append_daily
+            now = datetime.now()
+            image_path = directory / f"{now.date()}-{identity}.png"
             try:
                 session.save(image_path)
-                log_path.write_text(
-                    "\n".join((
+                log_path = append_daily(
+                    self.data_root, f"{now.isoformat()} INFO lalc.connection " + "\n".join((
                         f"recorded_at={datetime.now(UTC).isoformat()}",
                         f"hwnd={window['hwnd']}",
                         f"process_id={window['process_id']}",
@@ -356,11 +361,10 @@ class ApplicationService:
                         f"image_path={image_path}",
                         f"width={image['width']}",
                         f"height={image['height']}",
-                    )) + "\n", encoding="utf-8",
+                    )), now,
                 )
             except Exception:
                 image_path.unlink(missing_ok=True)
-                log_path.unlink(missing_ok=True)
                 raise
             return {"window": window, "image": image, "image_path": str(image_path), "log_path": str(log_path)}
 
@@ -414,7 +418,7 @@ class ApplicationService:
             if self._input_session is not None:
                 self._input_session.check()
             raise
-        if save:
+        if save and self.save_run_logs:
             self._capture_evidence = self._save_screenshot()
             result.update(self._capture_evidence)
         return result
@@ -424,6 +428,9 @@ class ApplicationService:
         session = self._focused_session
         if session is None or session.image is None:
             raise WindowError("No current screenshot to attach; capture explicitly first.")
+        if not self.save_run_logs:
+            session.check()
+            return {"observation": session.observation, "image_unavailable": True}
         while True:
             session.check()
             run_id = self._state["run_id"]
@@ -767,14 +774,14 @@ class ApplicationService:
         snapshot = _manifest_snapshot(manifest)
         gate = RunGate()
         trace_path = self.data_root / "traces" / f"{run_id}.jsonl"
-        if trace_path.exists():
+        if self.save_run_logs and trace_path.exists():
             raise StartError("trace_conflict", f"Trace already exists for Run {run_id}.")
         self._gate = gate
         self._run_window = None
         self._focused_session = None
         self._input_session = None
         self._trace_path = trace_path
-        self._ledger = WorkflowRunLedger(self.data_root, run_id)
+        self._ledger = WorkflowRunLedger(self.data_root, run_id, persist=self.save_run_logs)
         self._live_logs.clear()
         self._ocr_warnings.clear()
         self._mcp_logs.clear()
@@ -789,7 +796,7 @@ class ApplicationService:
         )
         try:
             self._persist_working_locked()
-            self._record_locked("run_started", {**entry, "environment": environment, "base_manifest_id": snapshot.manifest_id,
+            self._record_locked("run_started", {**entry, "daily_log": True, "environment": environment, "base_manifest_id": snapshot.manifest_id,
                                 "game_language": self.game_language, "inputs": deepcopy(inputs),
                                 "run_state": run_state.snapshot(), "use_saved_config": use_saved_config})
         except TraceWriteError as error:
@@ -1176,6 +1183,8 @@ class ApplicationService:
 
     def _persist_working_locked(self) -> None:
         """持久化当前与历史 Manifest ID，失败时阻止继续执行。"""
+        if not self.save_run_logs:
+            return
 
         try:
             atomic_write_json(
@@ -1199,14 +1208,27 @@ class ApplicationService:
             **fields,
         }
         try:
-            self._trace_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._trace_path.open("a", encoding="utf-8") as stream:
-                encoded = json.dumps(record, ensure_ascii=False, allow_nan=False)
-                stream.write(encoded + "\n")
+            encoded = json.dumps(record, ensure_ascii=False, allow_nan=False)
+            if self.save_run_logs:
+                self._trace_path.parent.mkdir(parents=True, exist_ok=True)
+                with self._trace_path.open("a", encoding="utf-8") as stream:
+                    stream.write(encoded + "\n")
             record = json.loads(encoded)
         except (OSError, TypeError, ValueError) as error:
             raise TraceWriteError(str(error)) from error
         self._state["trace"].append(record)
+        if self.save_run_logs and (is_live_log(record) or event in ACTION_ENDS or event == COMPONENT_TIMING_SUMMARY):
+            # 日志目录可直接交给用户查看，避免复制输入参数、原始按键和完整运行状态。
+            result = record.get("result")
+            status = result.get("status", "") if isinstance(result, dict) else ""
+            severity = "error" if event.endswith("_failed") else str(record.get("level", "info")).lower()
+            level = {"error": logging.ERROR, "warning": logging.WARNING}.get(severity, logging.INFO)
+            message = record.get("message", "")
+            if event == "run_finished" and isinstance(result, dict):
+                message = result.get("failure_message") or result.get("reason") or message
+            logging.getLogger("lalc.run").log(
+                level, "Run #%s [%s] %s %s %s", record["run_id"], event,
+                record.get("logical_name") or record.get("action", ""), status, message)
         if event == "component_log" or event in ACTION_ENDS:
             self._mcp_logs.append(record)
         if is_live_log(record):
@@ -1231,6 +1253,21 @@ class ApplicationService:
             message = "; ".join(error.message for error in result.errors) or "No Default Manifest."
             raise StartError("default_manifest_unavailable", message, errors=result.errors)
         return result.loaded
+
+    def maintain_logs(self):
+        """启动及跨日空闲时清理，忙碌则留待下一次检查。"""
+        today = datetime.now().date()
+        if getattr(self, "_logs_checked", None) == today:
+            return
+        from .data_maintenance import DataMaintenance
+        try:
+            DataMaintenance(self).expire_local_logs(today)
+        except StartError:
+            return
+        except Exception:
+            self.logger.warning("Daily log cleanup failed", exc_info=True)
+            return
+        self._logs_checked = today
 
     def _allocate_run_id(self) -> int:
         """为正式执行从共享编号序列预留一个 Run ID。"""

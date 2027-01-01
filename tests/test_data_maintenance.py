@@ -258,3 +258,115 @@ def test_component_cleanup_counts_references_by_hash_and_rechecks_before_commit(
     assert not (tmp_path / f"components/{orphan[7:]}.py").exists()
     assert (tmp_path / f"components/{shared[7:]}.py").is_file()
     assert (tmp_path / "traces/1.jsonl").is_file()
+
+
+def test_daily_cleanup_local_only(tmp_path):
+    from datetime import date
+    data = DataMaintenance(ApplicationService(tmp_path))
+    old = trace(tmp_path, 1, "version", [])
+    evidence = tmp_path / "evidence/1"
+    evidence.mkdir(parents=True)
+    (evidence / "1.png").write_bytes(b"evidence")
+    export_log(tmp_path, 1, tmp_path / "export.zip")
+    imported = import_log(tmp_path, tmp_path / "export.zip")
+    for key, day in ((2, 10), (3, 11), (4, 12), (5, 13)):
+        path = trace(tmp_path, key, "version", [])
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        records[0]["daily_log"] = True
+        for record in records:
+            record["recorded_at"] = datetime(2026, 11, day, 12).astimezone().isoformat()
+        if key == 3:
+            records[0]["recorded_at"] = datetime(2026, 11, 9, 12).astimezone().isoformat()
+            records[-1]["result"]["status"] = "failed"
+        path.write_text("".join(json.dumps(row) + "\n" for row in records))
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    for name in ("lalc.log", "child-agent.log", "mine.log", "lalc-2026-11-10.log", "lalc-2026-11-11.log"):
+        (folder / name).touch()
+    data.expire_local_logs(date(2026, 11, 13))
+    assert not old.exists() and not evidence.exists()
+    assert {row["key"] for row in data.inventory("logs")[0]} == {3, 4, 5, imported}
+    assert {item.name for item in folder.iterdir()} == {"mine.log", "lalc-2026-11-11.log"}
+    data.expire_local_logs(date(2026, 11, 14))
+    assert {row["key"] for row in data.inventory("logs")[0]} == {4, 5, imported}
+    data.execute(data.preview("logs", [imported]))
+    assert {row["key"] for row in data.inventory("logs")[0]} == {4, 5}
+
+
+def test_daily_cleanup_retries_busy_and_preserves_unknown_files(tmp_path):
+    service = ApplicationService(tmp_path)
+    trace(tmp_path, 1, "version", [])
+    folder = tmp_path / "connections"
+    folder.mkdir()
+    legacy = folder / (uuid.uuid4().hex + ".png")
+    legacy.touch()
+    custom = folder / "screenshot.png"
+    custom.touch()
+    with ProcessLock("game"):
+        service.maintain_logs()
+        assert legacy.exists()
+    service.maintain_logs()
+    assert not legacy.exists() and custom.exists()
+
+
+def test_daily_log_midnight_and_sources(tmp_path):
+    import logging
+    from lalc.errors import DailyHandler
+    handler = DailyHandler(tmp_path)
+    for day, name in ((11, "lalc.run"), (11, "lalc.child_agent"), (12, "lalc.application")):
+        record = logging.LogRecord(name, logging.INFO, "", 0, "message", (), None)
+        record.created = datetime(2026, 11, day).timestamp()
+        handler.handle(record)
+    first, second = sorted((tmp_path / "logs").glob("*.log"))
+    assert first.name == "lalc-2026-11-11.log" and second.name == "lalc-2026-11-12.log"
+    assert "lalc.run" in first.read_text() and "lalc.child_agent" in first.read_text()
+    assert "lalc.application" in second.read_text()
+
+
+
+def test_manual_daily_cleanup_only_deletes_previous_text(tmp_path):
+    from datetime import date
+    data = DataMaintenance(ApplicationService(tmp_path))
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    for name in ("lalc-2000-01-01.log", "lalc-2000-01-02.log", "unrelated.log"):
+        (folder / name).touch()
+    run = trace(tmp_path, 1, "v", [])
+    assert data.clear_previous_daily_logs(date(2000, 1, 2)) == 1
+    assert run.exists()
+    assert {item.name for item in folder.iterdir()} == {"lalc-2000-01-02.log", "unrelated.log"}
+
+
+def test_framework_and_run_share_daily_file(tmp_path, monkeypatch):
+    import logging
+    from lalc.errors import configure_logging
+    logger = logging.getLogger("lalc")
+    monkeypatch.setattr(logger, "handlers", [])
+    monkeypatch.setattr(logger, "level", logging.INFO)
+    configure_logging(tmp_path)
+    configure_logging(tmp_path)
+    service = ApplicationService(tmp_path)
+    service.logger.info("framework-ready")
+    service._state["run_id"] = 12
+    service._trace_path = tmp_path / "traces/12.jsonl"
+    service._emit("run_started", {"inputs": {"secret": "private-input"}})
+    service._emit("component_log", {"level": "warning", "message": "workflow-warning"})
+    service._emit("run_finished", {"result": {"status": "failed", "failure_message": "stopped"}})
+    path, = (tmp_path / "logs").glob("lalc-*.log")
+    text = path.read_text(encoding="utf8")
+    assert text.count("framework-ready") == text.count("workflow-warning") == 1
+    assert "Run #12" in text and "failed" in text and "stopped" in text
+    assert "private-input" not in text
+    assert "private-input" in service._trace_path.read_text(encoding="utf8")
+
+
+def test_daily_diagnostic_retention(tmp_path):
+    from datetime import date
+    from lalc.agent_repair import RepairLog
+    current = RepairLog(tmp_path, category="agent-diagnostics").root
+    legacy = current.parent / str(uuid.uuid4())
+    legacy.mkdir()
+    (legacy / "result.json").write_text("{}")
+    data = DataMaintenance(ApplicationService(tmp_path))
+    data.expire_local_logs(date.today())
+    assert current.exists() and not legacy.exists()

@@ -320,42 +320,29 @@ def test_gui_local_and_imported_show_numbers_and_manifests(log_page, tmp_path):
     assert app.clipboard().text() == page.run_title.text() + '\n' + page.run_metadata.text()
 
 
-@pytest.mark.parametrize('max_parts', [1, 4])
-def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch, max_parts):
-    from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
-    from qfluentwidgets import CheckBox, SpinBox
+@pytest.mark.parametrize('limited', [True, False])
+def test_gui_export_then_import_without_review(log_page, tmp_path, monkeypatch, limited):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from types import SimpleNamespace
     import lalc.sharing_gui as sharing_gui
-    app, page, path, until = log_page
-    destination = tmp_path / 'saved.zip'
-    order = []
-    def task(parent, operation):
-        order.append('progress')
-        return operation()
-    def save(*args):
-        assert order == ['progress']
-        order.append('save-dialog')
-        return str(destination), 'ZIP'
-    monkeypatch.setattr(sharing_gui, 'sharing_task', task)
-    def accept_options(dialog):
-        assert not dialog.findChild(CheckBox).isChecked()
-        count = dialog.findChild(SpinBox)
-        assert count.value() == 1
-        count.setValue(max_parts)
-        return QDialog.DialogCode.Accepted
-    monkeypatch.setattr(QDialog, 'exec', accept_options)
-    monkeypatch.setattr(QFileDialog, 'getSaveFileName', save)
-    confirmations = []
-    monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
-    page.export_zip()
-    assert destination.is_file()
-    assert confirmations[0][2] == 'Log exported successfully.'
-    assert order == ['progress', 'save-dialog', 'progress']
-    with zipfile.ZipFile(destination) as archive:
-        assert json.loads(archive.read('run.json'))['version'] == 3
-    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: ([str(destination)], 'ZIP'))
+    import lalc.log_center as center
+    _, page, _, until = log_page
+    folder = tmp_path / "Downloads"
+    opened = []
+    monkeypatch.setattr(center, "download_folder", lambda: folder)
+    monkeypatch.setattr(center.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
+    monkeypatch.setattr(sharing_gui, "sharing_task", lambda parent, operation, **kw: operation())
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: pytest.fail("unexpected picker"))
+    window = SimpleNamespace(service=SimpleNamespace(data_root=tmp_path),
+                             limit_logs=SimpleNamespace(isChecked=lambda: limited))
+    center.export_for_user(window)
+    destination, = folder.glob("*.zip")
+    assert opened == [folder]
+    assert not hasattr(page, "export_button")
+    monkeypatch.setattr(QMessageBox, "information", lambda *_: None)
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: ([str(destination)], "ZIP"))
     page.import_zip()
     until(lambda: page.runs.count() == 2)
-    assert len(confirmations) == 2
     assert len(list_logs(tmp_path)) == 2
 
 
@@ -368,17 +355,12 @@ def test_gui_saves_multiple_volumes_together_and_reopens_the_joined_log(log_page
     rng = random.Random(4)
     trace.write_text(''.join(json.dumps({'message': rng.randbytes(900).hex(), 'level': 'info'}) + '\n'
                              for _ in range(3)))
-    monkeypatch.setattr(page, 'export_options', lambda: 2)
-    monkeypatch.setattr(log_gui, 'export_log_parts', lambda *args, **kwargs: export_log_parts(*args, **kwargs, limit=1700))
     monkeypatch.setattr(sharing_gui, 'sharing_task', lambda parent, operation: operation())
     destination = tmp_path / 'log-1.zip'
-    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(destination), 'ZIP'))
-    confirmations = []
-    monkeypatch.setattr(QMessageBox, 'information', lambda *args: confirmations.append(args))
-    page.export_zip()
-    assert 'separate log ZIP files' in confirmations[0][2]
-    assert 'Discord one by one' in confirmations[0][2]
-    assert list(tmp_path.glob('*.zip')) == [destination]
+    parts = export_log_parts(tmp_path, 1, tmp_path, max_parts=2, limit=1700)
+    save_log_archive(parts, destination)
+    monkeypatch.setattr(QMessageBox, 'information', lambda *_: None)
+    assert destination.is_file()
     with zipfile.ZipFile(destination) as archive:
         assert archive.namelist() == ['part-0001.zip', 'part-0002.zip']
         assert all(info.compress_type == zipfile.ZIP_STORED and info.file_size < 1700
@@ -558,3 +540,87 @@ def test_run_log_transfers_report_overall_and_current_file_progress(tmp_path):
         import_log(tmp_path / 'target', original)
     assert events[-1].finished and events[-1].completed == events[-1].total
     assert any(event.name.startswith('evidence/') and event.file_finished for event in events)
+
+
+@pytest.mark.parametrize("limited", [True, False])
+def test_diagnostic_roundtrip(tmp_path, limited):
+    from lalc.diagnostic_bundle import export_bundle
+    root = tmp_path / "source"
+    root.mkdir()
+    path = package(root, tmp_path / "one.zip")
+    import_log(root, tmp_path / "one.zip")
+    (root / "logs").mkdir()
+    (root / "logs/lalc-2026-12-29.log").write_bytes(b"example\n")
+    (root / "logs/private.log").write_bytes(b"not exported")
+    (root / "traces/3.jsonl").write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+    archive = export_bundle(root, tmp_path / "out", limited=limited)
+    assert archive.stat().st_size < 20_000_000
+    with zipfile.ZipFile(archive) as saved:
+        assert saved.namelist() == ["lalc-2026-12-29.log", "run-3.zip", "run-1.zip"]
+    target = tmp_path / "target"
+    keys = import_logs(target, [archive])
+    assert len(keys) == 2
+    assert next((target / "imported-daily-logs").glob("*/*.log")).read_bytes() == b"example\n"
+    assert len(list((target / "imported-run-logs").glob("*/evidence/*/*.png"))) == 1
+
+
+def test_diagnostic_latest_text_and_invalid_member(tmp_path):
+    from lalc.diagnostic_bundle import MAGIC, export_bundle
+    import os
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs/lalc-2026-12-29.log").write_bytes(
+        b"".join(os.urandom(100).hex().encode() + b"\n" for _ in range(100)) + b"newest\n")
+    archive = export_bundle(tmp_path, tmp_path / "dest", limit=2048)
+    assert archive.stat().st_size < 2048
+    with zipfile.ZipFile(archive) as saved:
+        assert saved.read(saved.namelist()[0]).endswith(b"newest\n")
+    assert import_logs(tmp_path, [archive]) == []
+    with zipfile.ZipFile(archive, "w") as saved:
+        saved.comment = MAGIC
+        saved.writestr("../lalc-2026-12-29.log", "bad")
+    with pytest.raises(ValueError):
+        import_logs(tmp_path, [archive])
+
+
+def test_daily_log_cannot_crowd_out_last_screenshot(tmp_path):
+    from lalc.diagnostic_bundle import export_bundle, ScreenshotLimitError
+    import io
+    package(tmp_path, tmp_path / "example.zip")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    rng = random.Random(246)
+    (logs / "lalc-2026-12-29.log").write_bytes(
+        b"".join(rng.randbytes(120).hex().encode() + b"\n" for _ in range(300)) + b"newest\n")
+    result = export_bundle(tmp_path, tmp_path / "out", limit=4096)
+    assert result.stat().st_size < 4096
+    with zipfile.ZipFile(result) as outer:
+        assert outer.read("lalc-2026-12-29.log").endswith(b"newest\n")
+        with zipfile.ZipFile(io.BytesIO(outer.read("run-1.zip"))) as inner:
+            assert "evidence/1/1.png" in inner.namelist()
+    with pytest.raises(ScreenshotLimitError):
+        export_bundle(tmp_path, tmp_path / "out", limit=500)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_only_disk_full_prompts_and_retries_in_new_directory(tmp_path, monkeypatch, cancel):
+    import errno
+    from types import SimpleNamespace
+    from lalc import log_center, sharing_gui
+    first, second = tmp_path / "Downloads", tmp_path / "Other"
+    opened, tried = [], []
+    def save(root, folder, *, limited):
+        assert not limited
+        tried.append(folder)
+        if folder == first:
+            raise OSError(errno.ENOSPC, "full")
+        return folder / "logs.zip"
+    monkeypatch.setattr(log_center, "download_folder", lambda: first)
+    monkeypatch.setattr(log_center, "export_bundle", save)
+    monkeypatch.setattr(sharing_gui, "sharing_task", lambda parent, operation, **kw: operation())
+    monkeypatch.setattr(log_center.QFileDialog, "getExistingDirectory", lambda *_: "" if cancel else str(second))
+    monkeypatch.setattr(log_center.QDesktopServices, "openUrl", lambda u: opened.append(Path(u.toLocalFile())) or True)
+    window = SimpleNamespace(service=SimpleNamespace(data_root=tmp_path),
+                             limit_logs=SimpleNamespace(isChecked=lambda: False))
+    log_center.export_for_user(window)
+    assert tried == ([first] if cancel else [first, second])
+    assert opened == ([] if cancel else [second])

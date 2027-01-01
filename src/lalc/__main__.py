@@ -159,6 +159,7 @@ def _read_inputs(args: argparse.Namespace) -> dict[str, Any]:
 def _run(args: argparse.Namespace, manager: ManifestManager, data_root: Path) -> int:
     try:
         service = ApplicationService(data_root, manifest_manager=manager, game_language=args.language)
+        service.maintain_logs()
         if args.command == "run-plan":
             inputs = _read_inputs(args)
             if set(inputs) - {"task_repetitions", "settings"}:

@@ -53,7 +53,7 @@ def capture_screen(ctx, *, save: bool = True, auto_park_cursor: bool = True) -> 
         截图元数据字典，不包含原始像素：
             observation：当前窗口会话内递增的观察 ID；后续匹配和 OCR 返回同一帧的 ID。
             width、height：本次截图的完整客户区宽高，单位为原图像素。
-        仅当 save=True 时另含：
+        仅当 save=True 且应用启用保存运行日志时另含：
             evidence_path：已保存截图证据文件的路径。
             evidence_id：证据标识，格式为 Run ID/观察 ID。
             captured_at：该帧捕获时间的 UTC ISO 8601 字符串，不是文件保存时间。

@@ -451,7 +451,7 @@ wheels = [
 
 [[package]]
 name = "lix-assistant-limbus-company"
-version = "6.1.1"
+version = "6.2.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -467,6 +467,7 @@ automation = [
 ]
 gui = [
     { name = "comtypes", marker = "sys_platform == 'win32'" },
+    { name = "opencc-python-reimplemented" },
     { name = "pyside6" },
     { name = "pyside6-fluent-widgets" },
 ]
@@ -495,6 +496,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'automation'", specifier = ">=2.0,<3" },
     { name = "onnxruntime", marker = "(platform_machine != 'AMD64' and platform_machine != 'x86_64' and extra == 'automation') or (sys_platform != 'win32' and extra == 'automation')", specifier = "==1.31.1" },
     { name = "onnxruntime-directml", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'automation') or (platform_machine == 'x86_64' and sys_platform == 'win32' and extra == 'automation')", specifier = "==1.24.4" },
+    { name = "opencc-python-reimplemented", marker = "extra == 'gui'", specifier = "==0.1.7" },
     { name = "opencv-python-headless", marker = "extra == 'automation'", specifier = ">=4.10,<5" },
     { name = "pillow", marker = "extra == 'automation'", specifier = ">=13.0.0" },
     { name = "pyside6", marker = "extra == 'gui'", specifier = "==6.11.2" },
@@ -665,6 +667,15 @@ dependencies = [
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl", hash = "sha256:f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614", size = 25111930, upload-time = "2026-03-17T21:47:18.419Z" },
+]
+
+[[package]]
+name = "opencc-python-reimplemented"
+version = "0.1.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/6d/c6f37eed651dd6b752e50f80a93396cdaa42a6acc6ce05ad7452303ea511/opencc-python-reimplemented-0.1.7.tar.gz", hash = "sha256:4f777ea3461a25257a7b876112cfa90bb6acabc6dfb843bf4d11266e43579dee", size = 482566, upload-time = "2023-02-11T03:58:42.25Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/30/6b/055b7806f320cc8f2cdf23c5f70221c0dc1683fca9ffaf76dfc2ad4b91b6/opencc_python_reimplemented-0.1.7-py2.py3-none-any.whl", hash = "sha256:41b3b92943c7bed291f448e9c7fad4b577c8c2eae30fcfe5a74edf8818493aa6", size = 481813, upload-time = "2023-02-11T03:58:39.66Z" },
 ]
 
 [[package]]

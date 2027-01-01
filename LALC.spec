@@ -36,6 +36,9 @@ a = Analysis(
            (str(root / "src/lalc/translations/lalc_zh_CN.qm"), "lalc/translations"),
            (str(Path(QLibraryInfo.path(QLibraryInfo.TranslationsPath)) / "qtbase_zh_CN.qm"),
             "PySide6/translations" if sys.platform == "win32" else "PySide6/Qt/translations")]
+    + [(str(Path(QLibraryInfo.path(QLibraryInfo.TranslationsPath)) / "qtbase_zh_TW.qm"),
+        "PySide6/translations" if sys.platform == "win32" else "PySide6/Qt/translations")]
+    + collect_data_files("opencc") + copy_metadata("opencc-python-reimplemented")
     + collect_data_files("rapidocr", includes=["config.yaml", "default_models.yaml"])
     + collect_data_files("UnityPy", includes=["resources/*.tpk"])
     + copy_metadata("windows-capture")

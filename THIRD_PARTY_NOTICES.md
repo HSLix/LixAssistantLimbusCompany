@@ -49,4 +49,10 @@ https://github.com/earendil-works/pi/releases/tag/v1.4.0
 Bundled upstream dependencies retain their respective licenses. The plain LALC ZIP
 does not contain the pi runtime; this notice does not imply it is installed.
 
+
+### OpenCC
+
+Traditional Chinese UI conversion uses [opencc-python-reimplemented](https://github.com/yichen0831/opencc-python)
+and [OpenCC](https://github.com/BYVoid/OpenCC) dictionaries, distributed under the Apache License 2.0.
+
 - windows-capture 2.0.1 (MIT), Windows Graphics Capture for child sessions. See the bundled LICENCE.

@@ -173,16 +173,16 @@ class DataMaintenancePage(QWidget):
     PAGE_SIZE = 50
     CATEGORIES = ("logs", "manifests", "components", "assets")
 
-    def __init__(self, window):
+    def __init__(self, window, *, logs=False):
         super().__init__(window)
-        route = "data-maintenance"
+        route = "log-maintenance" if logs else "data-maintenance"
         business_routes = {page.page_id for page in window.business_pages}
         while route in business_routes:
             route += "-"
         self.setObjectName(route)
         self.window = window
         self.data = DataMaintenance(window.service)
-        self.category = "logs"
+        self.category = "logs" if logs else "manifests"
         self.rows, self.filtered, self.selected = [], [], set()
         self.eligible_keys = set()
         self.serial = 0
@@ -203,14 +203,24 @@ class DataMaintenancePage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 22, 28, 24)
         layout.setSpacing(14)
-        layout.addWidget(TitleLabel(tr("Data & Cleanup")))
+        from .run_editor import label
+        heading = QHBoxLayout()
+        heading.addWidget(TitleLabel(label("清理日志", "Log cleanup") if logs else label("数据管理", "Data management")), 1)
+        self.clear_daily = PushButton(label("删除往日文本日志…", "Delete previous daily logs…"))
+        self.clear_daily.clicked.connect(lambda: window._interact(self.confirm_daily))
+        heading.addWidget(self.clear_daily)
+        self.clear_daily.setVisible(logs)
+        layout.addLayout(heading)
         self.tabs = Pivot(self)
         self.titles = dict(zip(self.CATEGORIES, (tr("Run logs"), tr("Workflow versions"),
                                                tr("Components"), tr("Asset inventory"))))
         for key, title in self.titles.items():
+            if (key == "logs") != logs:
+                continue
             self.tabs.addItem(key, title, onClick=lambda *_, key=key: self.switch_category(key))
         self.tabs.setCurrentItem(self.category)
         layout.addWidget(self.tabs)
+        self.tabs.setVisible(not logs)
         self.totals = Totals(self)
         layout.addWidget(self.totals)
 
@@ -642,6 +652,20 @@ class DataMaintenancePage(QWidget):
                 self.table.item(index, 0).setCheckState(check)
         self.render_actions()
 
+    def confirm_daily(self):
+        """按确认时的日期删除往日共享文本，跨午夜也不扩大范围。"""
+        from PySide6.QtWidgets import QMessageBox
+        from .run_editor import label
+        today = datetime.now().date()
+        prompt = label("永久删除今天以前的每日文本日志？今天的日志、运行记录、截图和导入数据都会保留。",
+                       "Permanently delete daily text logs before today? Today's log, run records, screenshots and imports will stay.")
+        answer = QMessageBox.question(self, self.clear_daily.text(), prompt,
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            count = self.data.clear_previous_daily_logs(today)
+            self.note.setText(label(f"已删除 {count} 份往日文本日志。", f"Deleted {count} daily logs."))
+
     def toggle_all(self):
         self.set_selection(set() if self.eligible_keys == self.selected else self.eligible_keys.copy())
 
@@ -711,7 +735,7 @@ class DataMaintenancePage(QWidget):
                 if row["key"] in self.selected and row["name"]:
                     component_names.setdefault(row["key"], []).append(row["name"])
             component_names = {key: ", ".join(sorted(set(names))) for key, names in component_names.items()}
-        dialog = CleanupDialog(plan, dates, self.window.cleanup_dialog, component_names)
+        dialog = CleanupDialog(plan, dates, self.window.log_dialog if plan.category == "logs" else self.window.cleanup_dialog, component_names)
         if dialog.exec():
             self.window.launch(lambda: self.data.execute(plan), lambda retained: self.cleaned(plan.category, retained))
         dialog.deleteLater()
@@ -719,6 +743,8 @@ class DataMaintenancePage(QWidget):
     def cleaned(self, category, retained):
         if category == "logs":
             self.window.log_page.refresh_runs()
+            for key in ("manifests", "components"):
+                self.window.data_maintenance.invalidate_inventory(key)
         if category == "manifests":
             self.window.refresh_manifest_card()
         affected = {"manifests", "components"} if category == "manifests" else {category}

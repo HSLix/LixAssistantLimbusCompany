@@ -3,7 +3,7 @@
 import ast
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -135,7 +135,7 @@ class CleanupPlan:
 
 
 class DataMaintenance:
-    """仅供人工页面调用的只读盘点和排他清理，始终复核保护规则。"""
+    """数据盘点、日志保留和排他清理，始终复核保护规则。"""
 
     def __init__(self, service):
         self.service = service
@@ -421,22 +421,118 @@ class DataMaintenance:
             if current != plan:
                 raise ValueError("Selected data changed. Preview cleanup again.")
             if plan.category == "logs":
-                summaries = [(row["run_id"], _summary(self.root, row["run_id"]))
-                             for row in plan.rows if not row["imported"]]
-                directory = real_directory(self.root / "run-usage")
-                for identity, value in summaries:
-                    path = directory / f"{identity}.json"
-                    if path.exists() or path.is_symlink() or path.is_junction():
-                        _file_stat(path)
-                    directory.mkdir(exist_ok=True)
-                    with work_file(dir=directory, prefix=".summary-") as stream:
-                        stream.write(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                        staged = Path(stream.name)
-                        stream.close()
-                        staged.replace(path)
+                self._save_usage(plan.rows)
             return self._commit(plan.targets)
+
+    def _save_usage(self, rows):
+        summaries = [(row["run_id"], _summary(self.root, row["run_id"]))
+                     for row in rows if not row["imported"]]
+        directory = real_directory(self.root / "run-usage")
+        for identity, value in summaries:
+            path = directory / f"{identity}.json"
+            if path.exists() or path.is_symlink() or path.is_junction():
+                _file_stat(path)
+            directory.mkdir(exist_ok=True)
+            with work_file(dir=directory, prefix=".summary-") as stream:
+                stream.write(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+                stream.flush()
+                os.fsync(stream.fileno())
+                staged = Path(stream.name)
+                stream.close()
+                staged.replace(path)
+
+    def expire_local_logs(self, today):
+        """只处理本机生成的文件。与运行、手动删除共用排他锁和隔离提交。"""
+        cutoff = today - timedelta(days=2)
+        with self.service.activity(CLEANUP_ACTIVITY), self.manager.store_lock():
+            if next(real_directory(self.root).glob(".data-cleanup-pending-*"), None):
+                raise OSError("Interrupted cleanup needs review")
+            real_directory(self.root / "traces")
+            for identity in retained_runs(self.root):
+                try:
+                    first = next(trace_records(self.root, identity), None)
+                    if not first or first.get("event") != "run_started":
+                        continue
+                    if first.get("daily_log"):
+                        last = next(trace_records(self.root, identity, reverse=True), None)
+                        if not last or _datetime(last["recorded_at"]).astimezone().date() >= cutoff:
+                            continue
+                    row = {"run_id": identity, "imported": False}
+                    targets = self._log_targets(row)
+                    for target in targets:
+                        for _ in _tree(target):
+                            pass
+                    self._save_usage([row])
+                    self._remove_expired(targets)
+                except DATA_ERRORS:
+                    self.service.logger.warning("Could not expire Run #%s", identity, exc_info=True)
+                    if next(self.root.glob(".data-cleanup-pending-*"), None):
+                        raise
+            self._expire_files(cutoff)
+
+    def _remove_expired(self, targets):
+        retained = self._commit(targets)
+        if retained:
+            self.service.logger.warning("Cleanup retained files at %s", retained)
+
+    def clear_previous_daily_logs(self, before):
+        """手动清理仅针对往日共享文本，保留当前文件和单次运行详情。"""
+        with self.service.activity(CLEANUP_ACTIVITY), self.manager.store_lock():
+            if next(real_directory(self.root).glob(".data-cleanup-pending-*"), None):
+                raise OSError("Interrupted cleanup needs review")
+            targets = list(self._daily_files(min(before, date.today())))
+            if targets and self._commit(targets):
+                raise OSError("Cleanup retained files in the data directory")
+            return len(targets)
+
+    def _daily_files(self, cutoff):
+        directory = real_directory(self.root / "logs")
+        for path in directory.glob("lalc-????-??-??.log"):
+            try:
+                _file_stat(path)
+                if date.fromisoformat(path.stem[5:]) < cutoff:
+                    yield path
+            except DATA_ERRORS:
+                continue
+
+    def _expire_files(self, cutoff):
+        """白名单识别旧版文件与每日文件，保留其他文件和用户导入的副本。"""
+        targets = list(self._daily_files(cutoff))
+        for name in ("lalc.log", "child-agent.log"):
+            path = self.root / "logs" / name
+            try:
+                _file_stat(path)
+                targets.append(path)
+            except DATA_ERRORS:
+                continue
+        directory = real_directory(self.root / "connections")
+        for path in directory.iterdir() if directory.exists() else ():
+            legacy = re.fullmatch(r"[a-f0-9]{32}\.(log|png)", path.name)
+            match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-[a-f0-9]{32}\.png", path.name)
+            try:
+                if legacy or match and date.fromisoformat(match[1]) < cutoff:
+                    _file_stat(path)
+                    targets.append(path)
+            except DATA_ERRORS:
+                continue
+        directory = real_directory(self.root / "agent-diagnostics")
+        for day in directory.iterdir() if directory.exists() else ():
+            try:
+                date.fromisoformat(day.name)
+                for item in real_directory(day).iterdir():
+                    if str(uuid.UUID(item.name)) != item.name:
+                        continue
+                    real_directory(item)
+                    marker = item / ".daily"
+                    if marker.exists() and datetime.fromtimestamp(_file_stat(marker).st_mtime).date() >= cutoff:
+                        continue
+                    for _ in _tree(item):
+                        pass
+                    targets.append(item)
+            except DATA_ERRORS:
+                continue
+        if targets:
+            self._remove_expired(targets)
 
     def _commit(self, targets):
         """同盘隔离整批目标，移动失败按相反顺序恢复。"""

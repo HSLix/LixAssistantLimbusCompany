@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -101,9 +102,9 @@ def check_settings(data_root: Path, values: dict, *, key=None, check_model=False
     except Exception as error:
         result = {"ok": False, "error": error_details(error, "settings", context, log.keys)}
         result["message"] = result["error"]["message"]
-        import logging
         logging.getLogger("lalc").error("Agent Settings 检查失败：%s", result["error"])
     result = log.clean({**context, **result})
     log.save_json("result.json", result)
     log.record({"type": "settings_check", **result})
+    logging.getLogger(__name__).info("Agent %s ok=%s", context["operation"], result.get("ok"))
     return result

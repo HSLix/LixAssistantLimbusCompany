@@ -34,6 +34,8 @@ class RepairLog:
         existing = self.path.exists()
         self.path.mkdir(parents=True, exist_ok=path is not None)
         self.root = self.path
+        if category == "agent-diagnostics" and not existing:
+            (self.root / ".daily").touch()
         self.identity = identity or self.root.name
         self.store = LogStore(self.root)
         if not existing:

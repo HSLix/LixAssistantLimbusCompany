@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QStackedWidget
 from qfluentwidgets import (BodyLabel, TitleLabel, PushButton, PrimaryPushButton, PlainTextEdit,
                             CheckBox, SegmentedWidget, StrongBodyLabel, isDarkTheme, qconfig)
 
-from .i18n import current_language, tr
+from .i18n import current_language, display_name, tr
 from .developer_gui import Operation
 from .developer_session import saved_session_title
 from .file_content import (file_operation, image_preview, content_bytes, ResourceUnknown,
@@ -371,7 +371,7 @@ class SettingsTree(QTreeWidget):
                 parent.setFlags(parent.flags() | Qt.ItemFlag.ItemIsAutoTristate)
             parent.setCheckState(0, Qt.CheckState.Unchecked)
         for key, group in (groups or {None: None}).items():
-            item = QTreeWidgetItem(parent, [group["names"][current_language()]]) if group else parent
+            item = QTreeWidgetItem(parent, [display_name(group["names"])]) if group else parent
             item.setCheckState(0, Qt.CheckState.Checked if (identity, key) in selected else Qt.CheckState.Unchecked)
             self.leaves[identity, key] = item
         parent.setExpanded(True)
@@ -582,7 +582,7 @@ class ExportDialog(QDialog):
             self.settings_available = info
             for identity in names:
                 spec = info.get(identity, {})
-                widget.add_page(identity, spec.get("names", {}).get(current_language(), identity),
+                widget.add_page(identity, display_name(spec.get("names", {}), identity),
                                 spec.get("groups"), set())
         else:
             widget = asset_tree(names) if kind == "assets" else check_list(names, False)
@@ -678,7 +678,7 @@ class ExportDialog(QDialog):
             return
         spec = self.settings_available[identity]
         selected = spec["groups"][group]
-        self.settings_details.setPlainText(selected["names"][current_language()] + "\n\n" +
+        self.settings_details.setPlainText(display_name(selected["names"]) + "\n\n" +
             tr("Saved settings to export") + "\n\n" + settings_preview(spec["settings"], selected["fields"]))
 
     def advance(self):
@@ -1016,7 +1016,7 @@ class ImportDialog(QDialog):
             for obj in self.by_kind["page_settings"]:
                 number = obj["number"]
                 check = self.checks[number]
-                name = check.get("names", {}).get(current_language(), obj["id"])
+                name = display_name(check.get("names", {}), obj["id"])
                 self.page_settings.add_page(number, name, check.get("groups"), selected)
             self.page_settings.blockSignals(False)
             self.choose_settings()
@@ -1472,7 +1472,7 @@ class ImportDialog(QDialog):
                 settings_groups.setdefault(number, set()).add(key)
                 group = self.settings_change(self.checks[number]["groups"][key])
                 if group["conflict"]:
-                    overwrites.append(self.page_settings.leaves[number, key].parent().text(0) + " · " + group["names"][current_language()])
+                    overwrites.append(self.page_settings.leaves[number, key].parent().text(0) + " · " + display_name(group["names"]))
         if overwrites:
             confirmation = QMessageBox(QMessageBox.Icon.Question, tr("Confirm settings overwrites"), "",
                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
@@ -10,7 +11,7 @@ from qfluentwidgets import FluentTranslator
 from .runtime import atomic_write_json
 
 
-LANGUAGES = ("system", "zh_CN", "en_US")
+LANGUAGES = ("system", "zh_CN", "zh_TW", "en_US")
 
 
 def load_language(data_root: Path) -> str:
@@ -35,7 +36,14 @@ def resolve_language(selection: str, system: QLocale | None = None) -> str:
     if selection not in LANGUAGES:
         raise ValueError("Invalid GUI language selection.")
     if selection == "system":
-        return "zh_CN" if (system or QLocale.system()).language() == QLocale.Language.Chinese else "en_US"
+        locale = system or QLocale.system()
+        for tag in locale.uiLanguages():
+            preferred = QLocale(tag)
+            if preferred.language() == QLocale.Language.Chinese:
+                return "zh_TW" if preferred.script() == QLocale.Script.TraditionalHanScript else "zh_CN"
+            if preferred.language() == QLocale.Language.English:
+                return "en_US"
+        return "en_US"
     return selection
 
 
@@ -51,11 +59,15 @@ def change_translations(app, language: str):
     if language not in LANGUAGES[1:]:
         raise ValueError("GUI language must be resolved.")
     prepared = []
-    if language == "zh_CN":
+    if language in ("zh_CN", "zh_TW"):
         qt = QTranslator()
-        if not qt.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        if not qt.load("qtbase_" + language, QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
             raise RuntimeError("Qt Chinese translations are unavailable.")
         fluent = FluentTranslator(QLocale(language))
+        if language == "zh_TW":
+            _converter()
+            if fluent.isEmpty():
+                fluent = FluentTranslator(QLocale("zh_CN"))
         own = QTranslator()
         if not own.load(str(Path(__file__).with_name("translations") / "lalc_zh_CN.qm")):
             raise RuntimeError("LALC Chinese translations are unavailable.")
@@ -87,8 +99,37 @@ def current_language() -> str:
     return getattr(QCoreApplication.instance(), "_lalc_language", "en_US")
 
 
+@lru_cache(maxsize=1)
+def _converter():
+    """仅繁体界面需要 OpenCC，保留用户数据和游戏语言。"""
+    from opencc import OpenCC
+    return OpenCC("s2twp")
+
+
+@lru_cache(maxsize=2048)
+def traditional(text: str) -> str:
+    """转换界面文案，格式参数在转换后填入。"""
+    return _converter().convert(text)
+
+
+def bilingual(zh, en, language=None):
+    language = language or current_language()
+    if language == "zh_TW":
+        return traditional(zh)
+    return zh if language == "zh_CN" else en
+
+
+def display_name(names, fallback="", language=None):
+    """兼容资源包原有的中英文名称协议，未知的用户名称保持原样。"""
+    language = language or current_language()
+    if language == "zh_TW" and "zh_CN" in names:
+        return traditional(names["zh_CN"])
+    return names.get(language, fallback)
+
+
 def tr(source: str) -> str:
-    return QCoreApplication.translate("LALC", source)
+    value = QCoreApplication.translate("LALC", source)
+    return traditional(value) if current_language() == "zh_TW" and value != source else value
 
 
 def activity_text(name: str) -> str:

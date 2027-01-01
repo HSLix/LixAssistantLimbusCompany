@@ -26,7 +26,8 @@ _COUNTS = (
 class WorkflowRunLedger:
     """按 Run 保存紧凑记录；Task 与活跃 Subworkflow 共享事实事件。"""
 
-    def __init__(self, root: Path, run_id: int) -> None:
+    def __init__(self, root: Path, run_id: int, *, persist: bool = True) -> None:
+        self.persist = persist
         self.path = root / "ledger" / f"{run_id}.json"
         self.run_id = run_id
         self.records: list[dict[str, Any]] = []
@@ -35,6 +36,8 @@ class WorkflowRunLedger:
         self.item_index: int | None = None
 
     def _save(self) -> None:
+        if not self.persist:
+            return
         try:
             atomic_write_json(self.path, {"run_id": self.run_id, "records": self.records,
                                           "event_totals": self.event_totals})

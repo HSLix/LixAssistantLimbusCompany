@@ -118,6 +118,9 @@ class ChildInput(WindowsInputBackend):
         finally:
             session.holding = False
             session._release(lambda: self.button(True), "mouse")
+        if operation == "click":
+            # 留给游戏时间在原落点处理松开事件，避免下一次移鼠与松开落在同一帧。
+            session._wait(0.15)
 
 
 def activate_game(platform, hwnd, foreground, still_idle):

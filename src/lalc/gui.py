@@ -36,7 +36,7 @@ from qfluentwidgets import (
     ComboBox as QComboBox, SpinBox as QSpinBox, CheckBox as QCheckBox, LineEdit as QLineEdit,
 )
 
-from .i18n import tr
+from .i18n import display_name, tr
 from .appearance import DARK_SURFACE, DARK_WINDOW, apply_appearance
 from .application_settings import (DEFAULT_APPEARANCE, DEFAULT_IDLE_SECONDS, DEFAULT_OCR_BACKEND,
                                    MAX_IDLE_SECONDS, MIN_IDLE_SECONDS, load_application_settings,
@@ -1000,7 +1000,6 @@ class UserWindow(MainWindow):
         self.addSubInterface(dashboard, FluentIcon.HOME, run_label("运行", "Run"))
         from .run_log_gui import RunLogPage
         self.log_page = RunLogPage(service.data_root, self, list_manifests=self.host.manager.list_manifests)
-        self.log_dialog = self.tool_dialog(tr('Logs'), self.log_page, 1080, 760)
         settings = QWidget()
         settings.setObjectName("general-settings-content")
         options = QVBoxLayout(settings)
@@ -1020,14 +1019,23 @@ class UserWindow(MainWindow):
         version_row.addWidget(self.news_button)
         options.addLayout(version_row)
         self.news_button.clicked.connect(self.open_updates)
-        self.logs_button = QPushButton(FluentIcon.DOCUMENT, tr('Logs'))
-        self.logs_button.clicked.connect(lambda: self.open_log())
-        self.cleanup_button = QPushButton(FluentIcon.DELETE, tr('Data & Cleanup').replace('&', '&&'))
+        from .log_center import export_for_user
+        self.export_logs = QPushButton(FluentIcon.DOWNLOAD, run_label("导出日志", "Export logs"))
+        self.limit_logs = QCheckBox(run_label("小于 20 MB", "Under 20 MB"))
+        self.limit_logs.setChecked(True)
+        self.export_logs.setToolTip(run_label(
+            "自动保存到下载目录，包含本地应用日志、运行记录和关联截图。分享前请检查敏感信息。",
+            "Save local application logs, runs and associated screenshots to Downloads. Check for private data before sharing."))
+        self.export_logs.clicked.connect(lambda: self._interact(lambda: export_for_user(self)))
+        self.cleanup_button = QPushButton(FluentIcon.FOLDER, run_label("数据管理", "Data management"))
         self.cleanup_button.clicked.connect(lambda: self.present(self.cleanup_dialog))
         self.agent_title = run_label("Agent（实验）", "Agent (experimental)")
         self.agent_status.setText(self.agent_title)
-        for button in (self.logs_button, self.cleanup_button, self.agent_status):
-            shortcuts.addWidget(button, 1)
+        shortcuts.addWidget(self.export_logs)
+        shortcuts.addWidget(self.limit_logs)
+        shortcuts.addSpacing(12)
+        shortcuts.addWidget(self.cleanup_button, 1)
+        shortcuts.addWidget(self.agent_status, 1)
         options.addLayout(shortcuts)
         from .home_version import VersionPolicy
         self.policy = VersionPolicy(self)
@@ -1088,14 +1096,17 @@ class UserWindow(MainWindow):
         language_label = tr("Interface language")
         self.language_choice = QComboBox()
         self.language_choice.setAccessibleName(language_label)
-        for label, language in ((tr("Follow system"), "system"), ("简体中文", "zh_CN"), ("English", "en_US")):
+        for label, language in ((tr("Follow system"), "system"), ("简体中文", "zh_CN"), ("繁體中文", "zh_TW"), ("English", "en_US")):
             self.language_choice.addItem(label, userData=language)
         self.language_choice.setCurrentIndex(self.language_choice.findData(load_language(service.data_root)))
         self.language_choice.currentIndexChanged.connect(lambda: self._interact(self.save_gui_language))
-        application_layout.addWidget(ApplicationSettingRow(language_label, self.language_choice))
+        from .i18n import current_language
+        language_note = CaptionLabel("繁體中文由 OpenCC 支援自動轉換" if current_language() == "zh_TW" else
+                                     run_label("繁体中文由 OpenCC 支持自动转换", "Traditional Chinese is converted automatically by OpenCC."))
+        language_note.setWordWrap(True)
+        application_layout.addWidget(ApplicationSettingRow(language_label, self.language_choice, language_note))
         application_layout.addWidget(HorizontalSeparator())
         debug_tools = self.debug_tools(local_in_settings=True)
-        from .i18n import current_language
         from .mcp_clients import local_agent_prompt
         local_switch = self.remote_mcp_page.stdio_toggle
         local_controls = QWidget()
@@ -1114,7 +1125,7 @@ class UserWindow(MainWindow):
 
         def copy_prompt():
             """只复制本机连接说明，不改变服务开关。"""
-            QApplication.clipboard().setText(local_agent_prompt(english=current_language() != "zh_CN"))
+            QApplication.clipboard().setText(local_agent_prompt(english=current_language() == "en_US"))
             button.setIcon(FluentIcon.ACCEPT)
             reset_icon.start(1500)
 
@@ -1181,13 +1192,6 @@ class UserWindow(MainWindow):
         self.reload_button = QPushButton(tr('Save and reload the entire application'))
         self.reload_button.clicked.connect(lambda: self._interact(self.coordinator.request_reload))
         application_layout.addWidget(self.reload_button)
-        log_actions = QHBoxLayout()
-        for title, path in ((tr('Open application log directory'), service.data_root / "logs"),
-                            (tr('Open Agent check log directory'), service.data_root / "agent-diagnostics")):
-            entry = QPushButton(title)
-            entry.clicked.connect(lambda _, path=path: self.open_directory(path))
-            log_actions.addWidget(entry, 1)
-        application_layout.addLayout(log_actions)
         options.addWidget(application)
         options.addWidget(sharing)
         mirror = CardWidget()
@@ -1267,7 +1271,12 @@ class UserWindow(MainWindow):
         debug = QVBoxLayout(content)
         debug.setContentsMargins(20, 20, 20, 20)
         debug_title = run_label("开发调试", "Development and debugging")
-        debug.addWidget(TitleLabel(debug_title))
+        debug_header = QHBoxLayout()
+        debug_header.addWidget(TitleLabel(debug_title), 1)
+        self.logs_button = QPushButton(FluentIcon.DOCUMENT, run_label("日志管理", "Log management"))
+        self.logs_button.clicked.connect(lambda: self.open_log())
+        debug_header.addWidget(self.logs_button)
+        debug.addLayout(debug_header)
         self.debug_title = debug_title
         self.debug_tabs = SegmentedWidget(content)
         self.debug_stack = QStackedWidget()
@@ -1288,8 +1297,9 @@ class UserWindow(MainWindow):
         scroll.setObjectName("general-settings")
         self.general_settings = scroll
         from .data_maintenance_gui import DataMaintenancePage
-        self.data_maintenance = DataMaintenancePage(self)
-        self.cleanup_dialog = self.tool_dialog(tr('Data & Cleanup'), self.data_maintenance, 1060, 740)
+        self.data_maintenance = DataMaintenancePage(self, logs=False)
+        self.cleanup_dialog = self.tool_dialog(run_label("数据管理", "Data management"), self.data_maintenance, 1060, 740)
+        self.build_log_center(local_settings)
         self.build_repair_settings()
         self.addSubInterface(self.runtime_view, FluentIcon.PLAY, run_label("AI 自动修复", "AI auto-repair"))
         self.addSubInterface(scroll, FluentIcon.SETTING, tr('General Settings'))
@@ -1788,8 +1798,56 @@ class UserWindow(MainWindow):
         dialog.raise_()
         dialog.activateWindow()
 
+    def build_log_center(self, local_settings):
+        """开发调试工具集中查看、导入和维护日志。"""
+        from .run_editor import label
+        from .data_maintenance_gui import DataMaintenancePage
+        from .log_center import DailyViewer
+        from qfluentwidgets import SegmentedWidget
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        self.log_tabs = SegmentedWidget()
+        self.log_stack = QStackedWidget()
+        layout.addWidget(self.log_tabs)
+        layout.addWidget(self.log_stack, 1)
+        self.daily_viewer = DailyViewer(self)
+        self.log_cleanup = DataMaintenancePage(self, logs=True)
+        options = QWidget()
+        prefs = QVBoxLayout(options)
+        self.run_log_toggle = QCheckBox(label("保存运行日志和截图", "Save run logs and screenshots"))
+        self.run_log_toggle.setChecked(local_settings.get("save_run_logs", True))
+        self.run_log_toggle.toggled.connect(lambda _: self._interact(self.save_run_log_setting))
+        prefs.addWidget(self.run_log_toggle)
+        note = QLabel(label(
+            "下次运行生效。关闭后仍显示实时进度，保留框架日志，不保存运行详情、截图和统计。"
+            "本地日志保留今天及前两天，导入记录需手动删除。",
+            "Applies to the next run. Live progress and framework logs stay on. Local logs are kept for three calendar days. "
+            "Imported logs are kept until manually deleted."))
+        note.setWordWrap(True)
+        prefs.addWidget(note)
+        prefs.addStretch()
+        for key, title, page in (
+            ("runs", label("运行记录", "Runs"), self.log_page),
+            ("daily", label("应用日志", "Application logs"), self.daily_viewer),
+            ("cleanup", label("清理日志", "Cleanup"), self.log_cleanup),
+            ("settings", label("日志设置", "Settings"), options),
+        ):
+            self.log_stack.addWidget(page)
+            self.log_tabs.addItem(key, title, onClick=lambda *_, p=page: self.log_stack.setCurrentWidget(p))
+        self.log_tabs.setCurrentItem("runs")
+        self.log_dialog = self.tool_dialog(label("日志管理", "Log management"), panel, 1120, 790)
+        self.log_page.imported.connect(self.logs_imported)
+
+    def logs_imported(self, has_runs):
+        self.log_cleanup.invalidate_inventory("logs")
+        if not has_runs:
+            self.log_tabs.setCurrentItem("daily")
+            self.log_stack.setCurrentWidget(self.daily_viewer)
+
     def open_log(self, key=None):
-        """从设置、运行页或清理列表打开同一个日志窗口。"""
+        """从开发调试和清理列表打开对应的日志。"""
+        self.log_tabs.setCurrentItem("runs")
+        self.log_stack.setCurrentWidget(self.log_page)
         self.present(self.log_dialog)
         if key is not None:
             self.log_page.open_log(key)
@@ -1878,6 +1936,16 @@ class UserWindow(MainWindow):
         except Exception:
             with QSignalBlocker(self.language_choice):
                 self.language_choice.setCurrentIndex(self.language_choice.findData(previous))
+            raise
+
+    def save_run_log_setting(self):
+        """写入失败时还原复选框，不触发重复提交。"""
+        enabled = self.run_log_toggle.isChecked()
+        try:
+            save_application_setting(self.service.data_root, "save_run_logs", enabled)
+        except Exception:
+            with QSignalBlocker(self.run_log_toggle):
+                self.run_log_toggle.setChecked(not enabled)
             raise
 
     def save_appearance(self):
@@ -2269,7 +2337,7 @@ class UserWindow(MainWindow):
             row = QWidget()
             layout = FlowLayout(row)
             layout.setContentsMargins(9, 9, 9, 9)
-            enabled = QCheckBox(task.get("names", {}).get(current_language(), task["name"]))
+            enabled = QCheckBox(display_name(task.get("names", {}), task["name"]))
             enabled.setToolTip(enabled.text())
             count = TaskCountSpinBox() if task["show_task_count"] else None
             enabled.setChecked(saved["enabled"])
@@ -2462,7 +2530,8 @@ class UserWindow(MainWindow):
         self.service.start_plan(**plan)
         self.inline_run = self.use_editor
         if self.inline_run:
-            self.editor.live.begin(plan["manifest_id"], self.service.status.get("run_id"))
+            run_id = self.service.status.get("run_id")
+            self.editor.live.begin(plan["manifest_id"], run_id)
         self.owns_run = True
         self.render_state(self.service.status)
 
@@ -2490,6 +2559,8 @@ class UserWindow(MainWindow):
             self.runtime_settings.render(busy or bool(self.jobs))
         if hasattr(self, "data_maintenance"):
             self.data_maintenance.render_actions(busy or bool(self.jobs))
+            if hasattr(self, "log_cleanup"):
+                self.log_cleanup.render_actions(busy or bool(self.jobs))
         if hasattr(self, "llc_sync"):
             self.llc_sync.setEnabled(not busy and not self.jobs)
             self.llc_toolbox.setEnabled(not busy and not self.jobs)
@@ -2861,6 +2932,11 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
     if instance.forward(developer, scheduled):
         return 0
     service = ApplicationService(default_data_root())
+    service.maintain_logs()
+    log_timer = QTimer(app)
+    log_timer.setInterval(60_000)
+    log_timer.timeout.connect(service.maintain_logs)
+    log_timer.start()
     coordinator = GuiCoordinator(service, lifecycle, initialize_user_window=not scheduled)
     from .schedule_queue import ScheduleQueue
     schedules = ScheduleQueue(coordinator, started=bool(scheduled))
@@ -2912,6 +2988,8 @@ def run_gui(lifecycle: ApplicationLifecycle | None = None, *, developer=False, r
         QTimer.singleShot(0, coordinator.start_ocr_check)
         return app.exec()
     finally:
+        log_timer.stop()
+        log_timer.deleteLater()
         schedules.timer.stop()
         interrupt_timer.stop()
         interrupt_timer.deleteLater()

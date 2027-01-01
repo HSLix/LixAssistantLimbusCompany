@@ -20,10 +20,8 @@ def main():
     if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
         raise ctypes.WinError()
     expected = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    log = Path(os.environ["LOCALAPPDATA"]) / "LALC" / "logs" / "child-agent.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=log, encoding="utf-8", level=logging.INFO,
-                        format="%(asctime)s pid=%(process)d %(message)s")
+    from lalc.errors import configure_logging
+    configure_logging(Path(os.environ["LOCALAPPDATA"]) / "LALC")
     logger = logging.getLogger("lalc.child_boot")
     logger.info("启动代理，实际会话=%s，目标会话=%s", sid.value, expected)
     try:

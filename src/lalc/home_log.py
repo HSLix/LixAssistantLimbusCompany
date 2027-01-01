@@ -1,4 +1,4 @@
-"""运行首页共用的实时日志，完整历史仍由日志页负责。"""
+"""运行首页仅展示实时进度，历史记录由开发调试子窗口管理。"""
 import json
 from datetime import datetime
 from time import monotonic
@@ -16,7 +16,7 @@ from .run_logs import image_path
 
 
 class HomeLog(QWidget):
-    """保留最近 300 条业务记录，回看时只更新未读数量。"""
+    """将当前运行的进度显示在首页。"""
 
     def __init__(self, editor):
         super().__init__()
@@ -30,16 +30,13 @@ class HomeLog(QWidget):
         box.setContentsMargins(0, 4, 0, 0)
         self.status = BodyLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.full = PushButton(label("完整日志", "Full log"))
-        self.full.setToolTip(label("首页显示最近 300 条记录，点击查看完整日志", "View all entries beyond the latest 300"))
-        self.full.clicked.connect(self.open_history)
         self.zoom = ToolButton(FluentIcon.ZOOM_IN)
         self.zoom.setToolTip(label("放大 / 还原", "Expand / restore"))
         self.zoom.clicked.connect(self.toggle_focus)
         self.fold = ToolButton(FluentIcon.CHEVRON_DOWN_MED)
         self.fold.clicked.connect(lambda: self.expand(self.content.isHidden()))
-        row(box, StrongBodyLabel(label("运行日志", "Run log")), self.status, None,
-            self.full, self.zoom, self.fold)
+        row(box, StrongBodyLabel(label("运行进度", "Run progress")), self.status, None,
+            self.zoom, self.fold)
         self.ai_status = BodyLabel()
         self.ai_status.setTextFormat(Qt.TextFormat.PlainText)
         self.ai_status.setWordWrap(True)
@@ -78,7 +75,8 @@ class HomeLog(QWidget):
         self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.tree.setMinimumHeight(76)
         self.tree.setStyleSheet("QTreeWidget{background:transparent;border:0;font-size:14px;}"
-                                "QTreeWidget::item{padding:5px 3px;border-bottom:1px solid rgba(128,128,128,32);}")
+                                "QTreeWidget::item{padding:5px 3px;border-bottom:1px solid rgba(128,128,128,32);}"
+                                "QTreeWidget::item:selected{background:#006C75;color:#FFFFFF;}")
         self.tree.currentItemChanged.connect(self.selection)
         self.tree.verticalScrollBar().valueChanged.connect(self.scrolled)
         layout.addWidget(self.tree, 1)
@@ -100,7 +98,6 @@ class HomeLog(QWidget):
         self.picture.hide()
         self.copy.setEnabled(False)
         self.run_id = run_id
-        self.full.setVisible(bool(run_id))
         self.sequence = self.unread = 0
         self.summary = label("运行中", "Running") + "  ·  " + identity[:8]
         self.started = monotonic()
@@ -117,10 +114,6 @@ class HomeLog(QWidget):
         self.clock.stop()
         self.summary = text
         self.tick()
-
-    def open_history(self):
-        owner = self.editor.owner
-        owner.open_log(self.run_id)
 
     def expand(self, value):
         if self.focused and not value:

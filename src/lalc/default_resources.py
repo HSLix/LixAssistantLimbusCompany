@@ -68,7 +68,11 @@ def official_names(package, language):
         files = package.files(obj)
         if GROUPED_SETTINGS_FILE in files:
             groups = page_settings_groups(obj["id"], files)["groups"]
-            names.extend(group["names"].get(language, key) for key, group in groups.items())
+            if language == "zh_TW":
+                from .i18n import display_name
+                names.extend(display_name(group["names"], key, language) for key, group in groups.items())
+            else:
+                names.extend(group["names"].get(language, key) for key, group in groups.items())
         else:
             names.append(obj["id"])
     return list(dict.fromkeys(names))

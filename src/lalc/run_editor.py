@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QGr
 from qfluentwidgets import (BodyLabel, CardWidget, CheckBox, ComboBox, FluentIcon, ListWidget,
                             PrimaryPushButton, PushButton, SubtitleLabel, TitleLabel, ToolButton)
 
-from .i18n import current_language
+from .i18n import bilingual, display_name
 from .sequences import Sequences
 
 
 def label(zh, en):
-    return zh if current_language() == "zh_CN" else en
+    return bilingual(zh, en)
 
 
 def row(layout, *items):
@@ -444,7 +444,7 @@ class RunEditor(QWidget):
         names = {"mirror": label("镜牢", "Mirror Dungeon"), "exp": label("经验采光", "EXP"),
                  "thread": label("纺锤采光", "Thread")}
         task = self.owner.run_tasks[key]
-        title = task.get("names", {}).get(current_language(), task["name"])
+        title = display_name(task.get("names", {}), task["name"])
         return names.get(key, title) if self.owner.task_pages.get(key) else title
 
     def mode(self, single):

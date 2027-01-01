@@ -11,9 +11,13 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout
 from .child_agent import LIMIT, peer_session, pipe_name, receive, send, session_id, session_active
-from .child_agent import steam_sessions
+from .child_agent import process_sessions, steam_sessions
 from .focused import WindowsWindowPlatform, WindowError
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton
+
+
+NEW_DESKTOP_DELAY = 3
+AGENT_CONNECT_TIMEOUT = 20
 
 
 def close_parent_game(parent, child):
@@ -134,6 +138,8 @@ class ChildDesktop(QWidget):
         self.heartbeat = None
         self.connect_deadline = 0
         self.last_connection = None
+        self.previous_child = None
+        self.ready_since = self.retry_sid = None
         self.poll_deadline = 0
         self.launch_deadline = 0
         self.pending = False
@@ -239,18 +245,22 @@ class ChildDesktop(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(500)
 
-    def launch_agent(self):
+    def launch_agent(self, *, retry_sid=None):
         """系统拒绝指定会话时保留手动启动方式，不在父桌面执行。"""
         if self.socket or not self.rdp or self.rdp.Connected != 1 or self.launch_deadline:
             return
         try:
-            launch_agent(child_id())
-            self.launch_deadline = time.monotonic() + 12
+            sid = child_id() if retry_sid is None else retry_sid
+            self.auto_launch = 0
+            launch_agent(sid)
+            logging.getLogger(__name__).info("子会话 %s 已提交代理启动请求，等待 %s 秒", sid, AGENT_CONNECT_TIMEOUT)
+            self.launch_deadline = time.monotonic() + AGENT_CONNECT_TIMEOUT
             self.launch.setEnabled(False)
-            self.message.setText("正在等待子会话代理连接…")
+            self.message.setText("正在重新启动子会话代理…" if retry_sid else "正在等待子会话代理连接…")
             self.changed.emit()
         except Exception as exc:
             self.advanced.setChecked(True)
+            logging.getLogger(__name__).exception("子会话代理启动请求失败")
             self.finish_wait(f"启动代理失败，可手动启动。{exc}")
 
     def copy_path(self):
@@ -278,6 +288,8 @@ class ChildDesktop(QWidget):
 
     def finish_wait(self, reason):
         """撤销尚未下发的快照，迟到的心跳不能重新启动任务。"""
+        self.retry_sid = None
+        self.auto_launch = 0
         self.queued = None
         self.queue_deadline = self.game_deadline = 0
         self.close_deadline = 0
@@ -378,6 +390,7 @@ class ChildDesktop(QWidget):
         if self.close_deadline:
             self.close_deadline = self.game_deadline = 0
         self.auto_launch = 0
+        self.retry_sid = self.ready_since = None
         if not keep_waiting:
             self.queued = None
             self.game_deadline = self.queue_deadline = 0
@@ -417,6 +430,8 @@ class ChildDesktop(QWidget):
             from .child_heartbeat import Heartbeat
             self.heartbeat = Heartbeat(sock, sid).begin()
             self.socket, self.sid = sock, sid
+            self.retry_sid = None
+            logging.getLogger(__name__).info("子会话 %s 代理已接入", sid)
             self.auto_launch = 0
             self.launch_deadline = 0
             self.launch.setEnabled(False)
@@ -602,8 +617,10 @@ class ChildDesktop(QWidget):
                 from .child_login import apply_login
                 from .child_settings import selection
                 apply_login(self.rdp)
-                self.creating_child = child_id() is None
-                if self.creating_child and selection():
+                self.previous_child = child_id()
+                self.creating_child = self.previous_child is None
+                self.ready_since = self.retry_sid = None
+                if not self.previous_child and selection():
                     self.guard.begin(selection())
                 self.retried = False
                 self.auto_launch = time.monotonic() + 1
@@ -629,6 +646,42 @@ class ChildDesktop(QWidget):
         super().resizeEvent(event)
         self.resize_control()
 
+    def desktop_ready(self, sid, now):
+        """新桌面从首次活动开始等待，避免连接过程耗尽登录缓冲时间。"""
+        if sid == self.previous_child:
+            return True
+        if self.ready_since is None:
+            self.ready_since = now
+            self.message.setText("Windows 正在准备新桌面，稍后自动启动代理…")
+        elapsed = now - self.ready_since
+        if elapsed < NEW_DESKTOP_DELAY:
+            return False
+        # 替代桌面或无枚举权限时也不能无限等待。
+        if elapsed >= 10:
+            return True
+        try:
+            return ("explorer.exe", sid) in process_sessions({"explorer.exe"})
+        except WindowError:
+            return False
+
+    def launch_timeout(self, sid, ready):
+        """只补启动同一桌面上未出现的代理，不重发游戏任务。"""
+        self.launch_deadline = 0
+        retry, self.retry_sid = self.retry_sid, None
+        logger = logging.getLogger(__name__)
+        logger.warning("子会话 %s 代理连接超时，首次启动会话=%s", sid, retry)
+        if ready and sid == retry and not self.socket:
+            try:
+                if ("pythonw.exe", sid) not in process_sessions({"pythonw.exe"}):
+                    logger.info("子会话 %s 未发现代理进程，自动重试一次", sid)
+                    self.launch_agent(retry_sid=sid)
+                    return
+                logger.warning("子会话 %s 仍有 pythonw 进程，跳过重复启动", sid)
+            except WindowError:
+                logger.warning("无法核对代理进程，跳过重复启动", exc_info=True)
+        self.advanced.setChecked(True)
+        self.finish_wait("代理连接超时，请查看高级诊断或当天的应用日志。")
+
     def poll_status(self, now):
         """心跳只表示连接存活，业务循环和准备线程分别限时。"""
         if self.pending and now >= self.start_deadline:
@@ -648,6 +701,7 @@ class ChildDesktop(QWidget):
             now = time.monotonic()
             if (state, sid) != self.last_connection:
                 logging.getLogger(__name__).info("子桌面 RDP 状态=%s，会话=%s", state, sid)
+                self.ready_since = None
                 self.last_connection = (state, sid)
             # Connect 异步返回，首次轮询可能仍为 0。已建立的连接不享受宽限期。
             if state == 1 or self.socket:
@@ -661,12 +715,6 @@ class ChildDesktop(QWidget):
                     self.finish_wait("子桌面连接失败，请检查登录状态后重试")
                     self.guard.restore()
                 self.connect_deadline = self.auto_launch = 0
-            if state != 1:
-                self.launch_deadline = 0
-            if self.launch_deadline and time.monotonic() >= self.launch_deadline:
-                self.launch_deadline = 0
-                self.advanced.setChecked(True)
-                self.finish_wait("代理连接超时，请查看高级诊断或 child-agent.log。")
             ready = state == 1 and session_active(sid) and sid != session_id()
             if ready and self.creating_child:
                 self.owned_sid = sid
@@ -675,8 +723,17 @@ class ChildDesktop(QWidget):
                 self.creating_child = False
             if not state or (self.owned_sid and sid and self.owned_sid != sid):
                 self.owned_sid = None
-            if ready and self.auto_launch and now >= self.auto_launch and not self.socket:
+            if not ready:
+                self.ready_since = self.retry_sid = None
+            if state != 1:
+                self.launch_deadline = 0
+            if self.launch_deadline and now >= self.launch_deadline:
+                self.launch_timeout(sid, ready)
+            if (ready and self.auto_launch and now >= self.auto_launch and not self.socket
+                    and self.desktop_ready(sid, now)):
                 self.auto_launch = 0
+                self.retry_sid = sid if sid != self.previous_child and not self.retried else None
+                self.previous_child = sid
                 self.launch_agent()
             if self.queue_deadline and now >= self.queue_deadline:
                 self.finish_wait("等待子会话超时，请检查登录状态")

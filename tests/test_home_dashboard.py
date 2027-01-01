@@ -54,10 +54,7 @@ def test_docked_log(owner, app, monkeypatch):
     panel.fold.click()
     panel.finish("完成")
     assert "重试成功" in panel.toPlainText() and not panel.clock.isActive()
-    calls = []
-    monkeypatch.setattr(user.log_page, "open_log", calls.append)
-    panel.full.click()
-    assert calls == [31]
+    assert not hasattr(panel, "full")
 
 
 @pytest.mark.parametrize("owner", ["plans"], indirect=True)

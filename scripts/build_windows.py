@@ -101,6 +101,7 @@ def assemble(application: Path, archive: Path, destination: Path, info: dict, *,
                      "_internal/lalc/mirror_chyan.png", "_internal/lalc/pi_probe.ts", "_internal/lalc/pi_context.ts",
                      *[f"_internal/lalc/skills/{name}/SKILL.md" for name in DEFAULT_SKILL_NAMES],
                      "_internal/lalc/translations/lalc_zh_CN.qm", "_internal/PySide6/translations/qtbase_zh_CN.qm",
+                     "_internal/PySide6/translations/qtbase_zh_TW.qm", "_internal/opencc/config/s2twp.json",
                      "_internal/rapidocr/config.yaml", "_internal/rapidocr/default_models.yaml",
                      "_internal/UnityPy/resources/lzma.tpk"):
         if not (application / relative).is_file():

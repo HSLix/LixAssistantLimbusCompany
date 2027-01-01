@@ -11,20 +11,19 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPointF, QRunnable, QRectF,
                             QSize, Qt, QThreadPool, QTimer, QSignalBlocker, QEvent, Signal, Slot)
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTextCharFormat, QTextLayout, QTextOption, QShortcut, QKeySequence
-from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QListView, QListWidget,
+from PySide6.QtWidgets import (QApplication, QAbstractItemView, QDialog, QHBoxLayout, QListView, QListWidget,
                                QListWidgetItem, QFileDialog, QMessageBox, QSizePolicy, QStyle, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
-from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget, SpinBox,
+from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PushButton, SegmentedWidget, CardWidget,
                             IndeterminateProgressRing, isDarkTheme, qconfig, setCustomStyleSheet)
 
-from .work_files import WorkDirectory
 from .appearance import DARK_ACCENT
 from .file_content import FileContent, image_preview
 from .i18n import tr
 from .image_annotations import action_annotations, paint_annotations
 from .manifest_source_gui import ManifestSourceBox
 from .run_logs import image_metadata, read_page, run_manifest_ids, snapshot
-from .run_log_sharing import list_logs, export_log, export_log_parts, import_logs, save_log_archive
+from .run_log_sharing import list_logs, import_logs
 
 
 LOG_WINDOW = 40
@@ -418,10 +417,6 @@ class RunLogPage(QWidget):
         self.copy_run_id.clicked.connect(lambda: QApplication.clipboard().setText(str(self.run_id)))
         self.copy_run_id.hide()
         header.addWidget(self.copy_run_id)
-        self.export_button = PushButton(tr('Export'))
-        self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self.export_zip)
-        header.addWidget(self.export_button)
         details.addLayout(header)
         self.run_metadata = BodyLabel()
         self.run_metadata.setTextFormat(Qt.TextFormat.PlainText)
@@ -653,7 +648,6 @@ class RunLogPage(QWidget):
             self.details_toggle.hide()
             self.copy_details.hide()
             self.copy_run_id.hide()
-            self.export_button.setEnabled(False)
             self.status.setText(tr('No run logs for this startup version') if identity else tr('No run logs'))
 
     def runs_scrolled(self, value):
@@ -733,6 +727,8 @@ class RunLogPage(QWidget):
         """复制日志标题和完整元数据，允许在折叠状态下复制。"""
         QApplication.clipboard().setText(self.run_title.text() + '\n' + self.run_metadata.text())
 
+    imported = Signal(bool)
+
     def import_zip(self):
         """选择后直接检查并导入，取消或失败不留下半成品。"""
         from .sharing_gui import sharing_task
@@ -741,74 +737,14 @@ class RunLogPage(QWidget):
             return
         try:
             keys = sharing_task(self, lambda: import_logs(self.root, paths))
-            self.open_log(keys[0])
+            if keys:
+                self.open_log(keys[0])
+            self.imported.emit(bool(keys))
             QMessageBox.information(self, tr('Import log'), tr('Log imported successfully'))
         except InterruptedError:
             pass
         except Exception as error:
             QMessageBox.warning(self, tr('Import log'), str(error))
-
-    def export_options(self):
-        """返回局部导出的最大卷数，完整导出用 0 表示。"""
-        dialog = QDialog(self)
-        dialog.setWindowTitle(tr('Export log'))
-        layout = QVBoxLayout(dialog)
-        full = CheckBox(tr('Export full log'), dialog)
-        layout.addWidget(full)
-        hint = BodyLabel(tr('Partial export starts with the newest records. Each volume is smaller than 20 MB.'), dialog)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        row = QHBoxLayout()
-        label = BodyLabel(tr('Maximum volumes'), dialog)
-        count = SpinBox(dialog)
-        count.setRange(1, 2_147_483_647)
-        label.setBuddy(count)
-        count.setAccessibleName(label.text())
-        row.addWidget(label)
-        row.addWidget(count)
-        layout.addLayout(row)
-        full.toggled.connect(hint.setDisabled)
-        full.toggled.connect(label.setDisabled)
-        full.toggled.connect(count.setDisabled)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return None
-        return 0 if full.isChecked() else count.value()
-
-    def export_zip(self):
-        """先生成固定快照，再把结果保存为一个 ZIP。"""
-        from .sharing_gui import sharing_task
-        if self.run_id is None:
-            return
-        max_parts = self.export_options()
-        if max_parts is None:
-            return
-        root, identity = self.read_root, self.trace_run_id
-        local_id = self.run_id
-        try:
-            boundary = snapshot(root, identity)
-            with WorkDirectory() as directory:
-                archive = Path(directory) / 'log.zip'
-                if max_parts:
-                    archives = sharing_task(self, lambda: export_log_parts(root, identity, directory, boundary,
-                                                                           max_parts=max_parts))
-                else:
-                    sharing_task(self, lambda: export_log(root, identity, archive, boundary))
-                    archives = [archive]
-                destination, _ = QFileDialog.getSaveFileName(self, tr('Export log'), f'log-{local_id}.zip', 'ZIP (*.zip)')
-                if destination:
-                    sharing_task(self, lambda: save_log_archive(archives, destination))
-                    QMessageBox.information(
-                        self, tr('Export log'),
-                        tr('Log exported successfully. The ZIP contains separate log ZIP files. Extract it and send the files to Discord one by one to stay under the file size limit.')
-                        if len(archives) > 1 else tr('Log exported successfully.'))
-        except InterruptedError:
-            pass
-        except Exception as error:
-            QMessageBox.warning(self, tr('Export log'), tr(str(error)))
 
     def select_run(self, item):
         """选择运行才检查文件；当前快照有追加时等待用户接受。"""
@@ -829,7 +765,6 @@ class RunLogPage(QWidget):
         self.details_toggle.show()
         self.copy_details.show()
         self.copy_run_id.setVisible(entry['imported'])
-        self.export_button.setEnabled(True)
         restart_filter = self.filtering and not changed
         if changed:
             self.search_origin = None

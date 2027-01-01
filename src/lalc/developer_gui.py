@@ -888,7 +888,7 @@ class SettingsPage(QWidget):
         self.dirty = False
         self.revision = 0
         layout = QVBoxLayout(self)
-        from .i18n import current_language
+        from .i18n import bilingual
         self.global_controls = {}
         from .run_editor import label as localized
         main_layout = layout
@@ -918,10 +918,9 @@ class SettingsPage(QWidget):
         if side in {"user", "developer"}:
             layout.addWidget(QLabel(tr('Context compaction')))
             self.context_labels = {}
-            self.auto_context_hint = QLabel(
-                "按服务端报告的上下文窗口自动调整，未报告时按 64K 估算。用到 80% 时压缩，目标比例只用于扣除系统提示和工具后的历史空间。"
-                if current_language() == "zh_CN" else
-                "Compaction starts at 80% of the reported window (64K fallback). The target percentage applies to history space after system and tool costs.")
+            self.auto_context_hint = QLabel(bilingual(
+                "按服务端报告的上下文窗口自动调整，未报告时按 64K 估算。用到 80% 时压缩，目标比例只用于扣除系统提示和工具后的历史空间。",
+                "Compaction starts at 80% of the reported window (64K fallback). The target percentage applies to history space after system and tool costs."))
             self.auto_context_hint.setWordWrap(True)
             layout.addWidget(self.auto_context_hint)
             mode = QComboBox()
@@ -935,7 +934,7 @@ class SettingsPage(QWidget):
                 ("context_compaction_tokens", tr('Target total tokens'), 1, 2147483647),
                 ("context_summary_min_tokens", tr('Minimum summary space (tokens)'), 1, 2147483647),
                 ("context_deepseek_limit", tr('DeepSeek compaction threshold (tokens)'), 1, 2147483647),
-                ("context_llama_limit", ("llama.cpp 压缩触发值（token）" if current_language() == "zh_CN" else "llama.cpp compaction threshold (tokens)"), 1, 2147483647),
+                ("context_llama_limit", bilingual("llama.cpp 压缩触发值（token）", "llama.cpp compaction threshold (tokens)"), 1, 2147483647),
                 ("context_image_limit", tr('Recent images per message'), 1, 2147483647),
             ):
                 self.context_labels[name] = QLabel(label)

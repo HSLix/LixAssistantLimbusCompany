@@ -363,6 +363,13 @@ def _part_fits(source, run_id, part, start, end, images, records, limit):
     image_bytes = sum(sizes.values())
     if image_bytes >= limit:
         return False
+    return _part_size(source, run_id, part, start, end, sizes) < limit
+
+
+def _part_size(source, run_id, part, start, end, images):
+    """按实际 ZIP 结构计算一段 Trace 及其关联原图的归档字节数。"""
+    sizes = dict(images)
+    image_bytes = sum(sizes.values())
     trace = f'traces/{run_id}.jsonl'
     sizes[trace] = end - start
     index = {name: dict(size=size, sha256='0' * 64) for name, size in sizes.items()}
@@ -376,7 +383,7 @@ def _part_fits(source, run_id, part, start, end, images, records, limit):
             checkpoint()
             with archive.open(zipfile.ZipInfo(name), 'w', force_zip64=True):
                 pass
-    return target.tell() + image_bytes < limit
+    return target.tell() + image_bytes
 
 
 def export_log_parts(root, run_id, directory, boundary=None, *, max_parts=1, limit=LOG_PART_LIMIT):
@@ -670,33 +677,51 @@ def import_logs(root, archive_paths):
     folder.mkdir(parents=True, exist_ok=True)
     with WorkDirectory(prefix='.pending-', dir=folder) as directory:
         work = Path(directory)
-        entries = []
+        from .diagnostic_bundle import unpack_bundle
+        entries, daily = [], []
+        progress = None
         for number, path in enumerate(archive_paths):
             stage = work / f'input-{number}'
             stage.mkdir()
-            for target, metadata, progress in _extract_logs(stage, path):
-                entries.append((target, metadata))
-        if not entries:
+            runs, texts = unpack_bundle(path, stage)
+            if texts:
+                daily.append(texts)
+            for index, item in enumerate(runs):
+                sub = stage / f'run-{index}'
+                sub.mkdir()
+                for target, metadata, progress in _extract_logs(sub, item):
+                    entries.append((target, metadata))
+        if not entries and not daily:
             return []
         pending = [(stage, metadata) for stage, metadata in entries if 'part' not in metadata]
         for number, group in enumerate(_part_groups(entries)):
             pending.append(_join_parts(group, work / f'joined-{number}'))
         checkpoint()
         committed = []
-        progress.update(phase='Finishing…')
+        if progress:
+            progress.update(phase='Finishing…')
         with run_id_lock(root):
             try:
-                for (stage, metadata), local_id in zip(pending, reserve_run_ids(root, len(pending))):
+                if daily:
+                    imported = real_directory(root / "imported-daily-logs")
+                    imported.mkdir(exist_ok=True)
+                    for texts in daily:
+                        target = imported / str(uuid.uuid4())
+                        texts.rename(target)
+                        committed.append((texts, target))
+                ids = reserve_run_ids(root, len(pending)) if pending else ()
+                for (stage, metadata), local_id in zip(pending, ids):
                     target = folder / str(uuid.uuid4())
                     (stage / 'run.json').write_bytes(json_bytes({**metadata, 'local_run_id': local_id}))
                     stage.rename(target)
                     committed.append((stage, target))
-            except OSError:
+            except Exception:
                 for stage, target in reversed(committed):
                     target.rename(stage)
                 raise
-    progress.update(finished=True)
-    return [target.name for _, target in committed]
+    if progress:
+        progress.update(finished=True)
+    return [target.name for _, target in committed if target.parent == folder]
 
 
 def import_log(root, archive_path):

@@ -113,7 +113,8 @@ class PageContext:
 
     def translate(self, chinese: str, english: str) -> str:
         """使用创建此页面实例时的语言。"""
-        return chinese if self.language == "zh_CN" else english
+        from .i18n import bilingual
+        return bilingual(chinese, english, self.language)
 
     def load(self, defaults: dict | None = None) -> dict:
         if not self.requires_reload:
@@ -242,7 +243,8 @@ def create_business_page(path, module, page_id, name, tasks, store, *, previous_
     if (type(names) is not dict or any(key not in {"zh_CN", "en_US"} or
             type(value) is not str or not value.strip() for key, value in names.items())):
         raise ValueError("PAGE_NAMES must map zh_CN/en_US to non-empty display names.")
-    name = names.get(context.language, name)
+    from .i18n import display_name
+    name = display_name(names, name, context.language)
     widget = module.create_page(context)
     if not isinstance(widget, QWidget) or not callable(getattr(widget, "submit", None)):
         raise ValueError("create_page 必须返回提供 submit() -> dict 的 QWidget。")

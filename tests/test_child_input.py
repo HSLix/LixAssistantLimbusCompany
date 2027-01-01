@@ -9,6 +9,22 @@ import pytest
 from lalc.child_input import ChildInput, WindowError, system_error
 
 
+def test_click_waits_at_release_point_before_next_move():
+    backend = object.__new__(ChildInput)
+    events = []
+    backend.land = lambda session, pos: events.append(pos)
+    backend.button = lambda up: events.append("up" if up else "down")
+    session = SimpleNamespace(check=Mock(), emit=Mock(),
+                              _release=lambda release, kind: release(),
+                              _wait=lambda seconds, move=None: events.append((seconds, move)))
+    for point in [(10, 10), (20, 30)]:
+        backend.pointer_action(session, point, point, .08, "click")
+    assert events == [
+        (10, 10), "down", (.08, None), "up", (.15, None),
+        (20, 30), "down", (.08, None), "up", (.15, None),
+    ]
+
+
 def test_known_dialog_only(monkeypatch):
     monkeypatch.setenv("SystemRoot", r"C:\Windows")
     assert system_error(r"C:\Windows\SystemApps\Shell\CrossDeviceResume.exe")

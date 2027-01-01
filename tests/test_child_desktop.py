@@ -57,6 +57,7 @@ def test_reconnect_initial_zero(monkeypatch):
     monkeypatch.setattr(desktop, "child_id", lambda: 7)
     monkeypatch.setattr(desktop, "session_id", lambda: 1)
     monkeypatch.setattr(desktop, "session_active", lambda sid: True)
+    panel.previous_child = 7
     launches = []
     monkeypatch.setattr(panel, "launch_agent", lambda: launches.append(7))
 
@@ -82,6 +83,68 @@ def test_reconnect_initial_zero(monkeypatch):
     panel.rdp.Connected = 0
     panel.refresh()
     assert not panel.busy and "断开" in panel.outcome
+    panel.shutdown()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+@pytest.mark.parametrize("case", ["retry", "running", "changed", "cancel", "slow_shell", "unknown"])
+def test_new_desktop_launch(monkeypatch, case):
+    """模拟登录滞后，只有新桌面首次启动且确认代理缺失时允许补启动。"""
+    from PySide6.QtWidgets import QApplication
+    from lalc import child_desktop as desktop
+    from lalc import child_login
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(child_login.StartupGuard, "restore", lambda self: None)
+    panel = desktop.ChildDesktop()
+    panel.timer.stop()
+    panel.rdp = SimpleNamespace(Connected=1, Disconnect=lambda: None)
+    now, sid = 100, 7
+    launches = []
+    processes = {("explorer.exe", 1)}
+    monkeypatch.setattr(desktop, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(desktop, "child_id", lambda: sid)
+    monkeypatch.setattr(desktop, "session_id", lambda: 1)
+    monkeypatch.setattr(desktop, "session_active", lambda value: True)
+    monkeypatch.setattr(desktop, "process_sessions", lambda names: processes)
+    monkeypatch.setattr(desktop, "launch_agent", launches.append)
+    panel.request_run({"_sequence": [[{"id": "mirror"}], {}]}, "zh_CN")
+    now += 6
+    panel.refresh()
+    if case != "slow_shell":
+        processes.add(("explorer.exe", sid))
+    now += 2
+    panel.refresh()
+    assert not launches
+    now += 1
+    panel.refresh()
+    if case == "slow_shell":
+        assert not launches
+        now += 7
+        panel.refresh()
+    assert launches == [7] and panel.queued
+    now += 19
+    panel.refresh()
+    assert launches == [7] and panel.queued
+    if case == "running":
+        processes.add(("pythonw.exe", sid))
+    elif case == "changed":
+        sid = 8
+    elif case == "cancel":
+        panel.stop_run()
+    elif case == "unknown":
+        def unavailable(names):
+            raise WindowError("模拟无法枚举进程")
+        monkeypatch.setattr(desktop, "process_sessions", unavailable)
+    now += 1
+    panel.refresh()
+    if case in ("retry", "slow_shell"):
+        assert launches == [7, 7] and panel.queued
+        now += 20
+        panel.refresh()
+        assert launches == [7, 7]
+    else:
+        assert launches == [7]
+    assert not panel.busy and not panel.pending
     panel.shutdown()
 
 
