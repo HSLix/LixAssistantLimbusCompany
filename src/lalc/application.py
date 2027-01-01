@@ -606,7 +606,7 @@ class ApplicationService:
         else:
             self._input_session.execute(operation, arguments)
 
-    def _start_session(self) -> None:
+    def _start_session(self, *, language_request=None) -> None:
         """受控恢复并置前游戏窗口，在执行业务步骤前核验客户区尺寸。"""
 
         assert self._gate is not None
@@ -614,11 +614,19 @@ class ApplicationService:
         self._focused_session = FocusedAutomationSession(self._window_platform(), self._emit)
         platform = self._focused_session.platform
 
+        expected_pid = None
+        if language_request:
+            from .game_language import prepare_language
+            expected_pid = prepare_language(self.data_root, platform, *language_request,
+                                            self._gate.checkpoint, self._emit)
+
         def activate(hwnd):
             info = platform.window_info(hwnd)
             if not info["valid"]:
                 raise MissingTargetWindow("Target Window disappeared before startup.")
             process_id = info["process_id"]
+            if expected_pid is not None and process_id != expected_pid:
+                raise WindowError("游戏语言初始化后进程发生变化。")
             inputs = self._input_session = self._new_input_session(process_id=process_id)
 
             def startup_checkpoint():
@@ -953,10 +961,7 @@ class ApplicationService:
         try:
             try:
                 if language_request:
-                    from .game_restart import start_localized
-                    self._focused_session = FocusedAutomationSession(self._window_platform(), self._emit)
-                    self._input_session = self._new_input_session(bind_process=False)
-                    start_localized(self.data_root, self._input_session, self._prepare_game_window, *language_request)
+                    self._start_session(language_request=language_request)
                 else:
                     self._start_session()
             except MissingTargetWindow as error:

@@ -641,13 +641,18 @@ def test_language_switch_requires_announced_process(environment, monkeypatch, ap
     monkeypatch.setattr(game_language, "native_english", lambda: True)
     monkeypatch.setattr(game_language, "request_close",
                         lambda platform, hwnd, pid: setattr(platform.processes[pid], "dead", True))
+    def prepare():
+        return game_language.prepare_language(env.root, env.platform, "en", approved, lambda: None, env.inputs.emit)
+
+    monkeypatch.setattr(env.platform, "focus", lambda *a, **kw: pytest.fail("不应聚焦窗口"))
     if not approved:
         with pytest.raises(WindowError, match="重新执行"):
-            game_restart.start_localized(env.root, env.inputs, None, "en", approved)
+            prepare()
         assert not env.inputs.process.dead and not env.platform.launches
         return
-    game_restart.start_localized(env.root, env.inputs, None, "en", approved)
-    assert env.platform.launches == 1 and env.inputs.process.pid == 8
+    assert prepare() == 8
+    assert env.platform.launches == 1
+    assert prepare() == 8 and env.platform.launches == 1
     assert json.loads(path.read_text()) == {"lang": "-", "font": 42}
 
 
