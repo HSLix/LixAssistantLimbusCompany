@@ -152,7 +152,7 @@ class LoginSettings(QDialog):
         layout.addWidget(self.auto_mute)
         layout.addSpacing(6)
         label("登录时跳过启动", True)
-        label("勾选后，新建子会话时临时停用 45 秒。计划任务和所有用户项可能影响同期其他登录，不关闭已运行的程序。")
+        label("新建子会话时尝试停用勾选项 45 秒。权限不足的项会跳过，停用失败仍会连接。计划任务和所有用户项可能影响同期其他登录，不关闭已运行的程序。")
         tools = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索应用、来源或状态")
@@ -241,7 +241,13 @@ class LoginSettings(QDialog):
                 self.selected.discard(item.name)
                 self.selected.add(item.uid)
             name = "SyncTrayzor（Syncthing）" if item.name == "SyncTrayzor" else item.name
-            row = QListWidgetItem(f"{name}    ·    {item.source}    ·    {item.status}")
+            hint = ""
+            if item.status == "已启用":
+                if item.writable is False:
+                    hint = " · 权限不足，将跳过"
+                elif item.writable is None:
+                    hint = " · 权限未确认，可能无法停用"
+            row = QListWidgetItem(f"{name}    ·    {item.source}    ·    {item.status}{hint}")
             row.setData(Qt.ItemDataRole.UserRole, item.uid)
             row.setToolTip(row.text())
             row.setCheckState(Qt.CheckState.Checked if item.uid in self.selected else Qt.CheckState.Unchecked)
@@ -271,7 +277,7 @@ class LoginSettings(QDialog):
     def save(self):
         try:
             machine = [a.name for a in self.entries.values()
-                       if a.scope == "machine" and a.uid in self.selected and a.status == "已启用"]
+                       if a.scope == "machine" and a.writable is not False and a.uid in self.selected and a.status == "已启用"]
             if machine and QMessageBox.question(self, "确认所有用户启动项",
                     "以下项目会在新建子会话的 45 秒内影响所有用户登录，是否保存？\n" + "、".join(machine),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

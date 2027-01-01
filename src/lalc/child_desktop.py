@@ -607,7 +607,7 @@ class ChildDesktop(QWidget):
                 self.release_control()
                 if cancelling:
                     self.drop()
-                    self.guard.restore()
+                    self.restore_startup()
                     self.finish_wait("已取消连接")
                     self.status.setText("桌面  ·  未连接")
                     self.button.setText("连接本机子会话")
@@ -626,7 +626,7 @@ class ChildDesktop(QWidget):
                 self.creating_child = False
                 self.drop()
                 self.rdp.Disconnect()
-                self.guard.restore()
+                self.restore_startup()
             else:
                 from .child_login import apply_login
                 from .child_settings import selection
@@ -634,11 +634,21 @@ class ChildDesktop(QWidget):
                 self.previous_child = child_id()
                 self.creating_child = self.previous_child is None
                 self.ready_since = self.retry_sid = None
-                if not self.previous_child and selection():
-                    self.guard.begin(selection())
+                notice = ""
+                if not self.previous_child:
+                    try:
+                        selected = selection()
+                        skipped = self.guard.begin(selected) if selected else []
+                        if skipped:
+                            logging.getLogger(__name__).warning("权限不足，跳过启动项：%s", "、".join(skipped))
+                            notice = f"权限不足，已跳过 {len(skipped)} 个启动项。"
+                    except Exception:
+                        logging.getLogger(__name__).exception("临时停用启动项失败，继续连接子会话")
+                        notice = "临时停用启动项失败，仍将连接。请检查启动项状态。"
+
                 self.retried = False
                 self.auto_launch = time.monotonic() + 1
-                self.message.setText("连接后会自动启动代理。如需手动登录，请先取消勾选只读模式。")
+                self.message.setText(notice + "连接后会自动启动代理。如需手动登录，请先取消勾选只读模式。")
                 self.connect_deadline = time.monotonic() + 5
                 self.rdp.Connect()
                 self.buttons(False)
@@ -727,7 +737,7 @@ class ChildDesktop(QWidget):
             if not state:
                 if self.connect_deadline:
                     self.finish_wait("子桌面连接失败，请检查登录状态后重试")
-                    self.guard.restore()
+                    self.restore_startup()
                 self.connect_deadline = self.auto_launch = 0
             ready = state == 1 and session_active(sid) and sid != session_id()
             if ready and self.creating_child:
@@ -785,7 +795,7 @@ class ChildDesktop(QWidget):
         """恢复失败时保留记录并提示，仍允许释放连接与控件。"""
         try:
             self.guard.restore()
-        except OSError as exc:
+        except Exception as exc:
             logging.getLogger(__name__).exception("子会话启动项恢复失败")
             self.message.setText(f"启动项恢复失败，将在下次打开时重试。{exc}")
             return False

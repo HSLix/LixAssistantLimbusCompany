@@ -9,6 +9,36 @@ import pytest
 from lalc import child_login as login
 
 
+@pytest.mark.parametrize("failure, expected", [(PermissionError, False), (FileNotFoundError, None), (None, True)])
+def test_startup_preflight(monkeypatch, failure, expected):
+    """备份键也需检查，探测不创建键。"""
+    from contextlib import nullcontext
+    def open_key(root, path, reserved, access):
+        if path == login.BACKUP and failure:
+            raise failure
+        return nullcontext()
+    registry = SimpleNamespace(HKEY_LOCAL_MACHINE=1, KEY_READ=1, KEY_SET_VALUE=2,
+                               KEY_CREATE_SUB_KEY=4, OpenKey=open_key)
+    monkeypatch.setitem(sys.modules, "winreg", registry)
+    assert login.startup_writable("machine", "Run") is expected
+
+
+def test_optional_startup_failure_still_connects(monkeypatch):
+    """批量保护意外失败不重试，不阻断 RDP。"""
+    from unittest.mock import Mock
+    from lalc import child_desktop, child_settings
+    monkeypatch.setattr(login, "apply_login", Mock())
+    monkeypatch.setattr(child_desktop, "child_id", lambda: None)
+    monkeypatch.setattr(child_settings, "selection", lambda: ["machine:Run:Everything"])
+    panel = Mock(socket=None, connect_deadline=0)
+    panel.rdp.Connected = 0
+    panel.guard.begin.side_effect = PermissionError()
+    child_desktop.ChildDesktop.toggle(panel)
+    panel.guard.begin.assert_called_once()
+    panel.rdp.Connect.assert_called_once()
+    assert "停用启动项失败" in panel.message.setText.call_args.args[0]
+
+
 def test_only_localhost(monkeypatch):
     rdp = SimpleNamespace(Server="example.invalid", AdvancedSettings9=SimpleNamespace())
     monkeypatch.setattr(login, "vault", lambda cmd: ("example\\user", "fake"))
@@ -70,11 +100,14 @@ def test_startup_recovery(monkeypatch):
                                SetValueEx=lambda key, name, reserved, kind, value: key.update({name: value}))
     monkeypatch.setitem(sys.modules, "winreg", registry)
     rows = [login.StartupItem("user", "Run", n) for n in ("SyncTrayzor", "WallpaperEngine", "QQNT")]
-    rows.append(login.StartupItem("machine", "StartupFolder", "New.lnk"))
+    blocked = login.StartupItem("machine", "Run", "Everything", writable=False)
+    rows.extend([blocked, login.StartupItem("machine", "StartupFolder", "New.lnk")])
     monkeypatch.setattr(login, "startup_apps", lambda: {a.uid: a for a in rows})
     guard = login.StartupGuard()
     try:
-        guard.begin(["SyncTrayzor", "WallpaperEngine", "QQNT", "unrelated", rows[-1].uid])
+        selected = ["SyncTrayzor", "WallpaperEngine", "QQNT", "unrelated", rows[-1].uid, blocked.uid]
+        assert guard.begin(selected) == ["Everything"]
+        assert (1, login.APPROVAL) not in keys and (1, login.BACKUP) not in keys
         machine = keys[1, login.approval_path("StartupFolder")]
         assert machine["New.lnk"][0] == 3
         rows.pop()
@@ -166,9 +199,11 @@ def test_default_account_and_refresh(monkeypatch):
     assert dialog.user.text() == "PC\\test"
     checked = ui.Qt.CheckState.Checked
     assert dialog.apps[rows[0].uid].checkState() == checked
-    rows.extend([login.StartupItem("machine", "Run", "SyncTrayzor"),
+    rows.extend([login.StartupItem("machine", "Run", "SyncTrayzor", writable=False),
                  login.StartupItem("user", "StartupFolder", "Future.lnk")])
     dialog.reload_apps()
+    assert "权限不足" in dialog.apps[rows[1].uid].text()
+    assert "权限未确认" in dialog.apps[rows[2].uid].text()
     assert dialog.apps[rows[1].uid].checkState() != checked
     dialog.apps[rows[2].uid].setCheckState(checked)
     dialog.search.setText("future")

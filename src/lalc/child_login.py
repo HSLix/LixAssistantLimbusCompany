@@ -108,6 +108,7 @@ class StartupItem:
     kind: str
     name: str
     status: str = "已启用"
+    writable: bool | None = None
 
     @property
     def uid(self):
@@ -126,6 +127,29 @@ def values(key):
 
 def approval_path(kind):
     return APPROVAL.rsplit("\\", 1)[0] + "\\" + kind
+
+
+def startup_writable(scope, kind):
+    """只申请打开权限。键不存在时检查最近父键的创建权限，不写入探测值。"""
+    import winreg
+    root, approval, recovery = StartupGuard.location(scope, kind)
+    result = True
+    for path in (approval, recovery):
+        access = winreg.KEY_READ | winreg.KEY_SET_VALUE
+        while path:
+            try:
+                with winreg.OpenKey(root, path, 0, access):
+                    break
+            except FileNotFoundError:
+                path = path.rpartition("\\")[0]
+                access = winreg.KEY_CREATE_SUB_KEY
+                result = None
+            except PermissionError:
+                return False
+            except OSError:
+                result = None
+                break
+    return result
 
 
 def startup_apps():
@@ -156,6 +180,7 @@ def startup_apps():
                         flags = {n.casefold(): v for n, v, _ in values(key)}
                 except FileNotFoundError:
                     pass
+                writable = startup_writable(scope, kind) if rows else None
                 for name, command in rows:
                     old = flags.get(name.casefold())
                     status = "已启用"
@@ -165,7 +190,7 @@ def startup_apps():
                         "securityhealth", "windows defender", "antivirus", "kaspersky", "avpui",
                         "endpoint security", "secure client", "msmpeng", "malwarebytes")):
                         status = "系统保护"
-                    item = StartupItem(scope, kind, name, status)
+                    item = StartupItem(scope, kind, name, status, writable)
                     entries[item.uid] = item
             except (FileNotFoundError, PermissionError):
                 continue
@@ -201,8 +226,10 @@ class StartupGuard:
         tasks = [uid[len(child_tasks.PREFIX):] for uid in selected if uid.startswith(child_tasks.PREFIX)]
         apps = [item for item in startup_apps().values() if item.status == "已启用" and
                 (item.uid in selected or (item.scope == "user" and item.kind == "Run" and item.name in selected))]
+        skipped = [item.name for item in apps if item.writable is False]
+        apps = [item for item in apps if item.writable is not False]
         if not apps and not tasks:
-            return
+            return skipped
         access = winreg.KEY_READ | winreg.KEY_SET_VALUE
         with self.lock:
             self.restore()
@@ -223,6 +250,7 @@ class StartupGuard:
                 self.timer = threading.Timer(45, self.restore)
                 self.timer.daemon = True
                 self.timer.start()
+                return skipped
             except Exception:
                 self.restore()
                 raise
