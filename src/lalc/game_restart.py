@@ -25,7 +25,23 @@ def start_game(data_root: Path, inputs, *, prepare_window) -> None:
     _transition_game(data_root, inputs, restart=False, prepare_window=prepare_window)
 
 
-def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=None) -> None:
+def start_localized(data_root, inputs, prepare_window, target, restart_pid):
+    """沿用启动流程核对路径和窗口；只允许重启首页已经提示的实例。"""
+    from .game_language import check_target
+    try:
+        _transition_game(data_root, inputs, restart=False, prepare_window=prepare_window, language=target)
+        game = inputs.process.path.parent
+        if check_target(game, target):
+            if inputs.process.pid != restart_pid:
+                raise WindowError("游戏语言或进程已变化，请确认重启提示后重新执行。")
+            _transition_game(data_root, inputs, restart=True, prepare_window=prepare_window, language=target)
+            if check_target(game, target):
+                raise WindowError("游戏语言切换未生效。")
+    except ValueError as exc:
+        raise WindowError("游戏语言配置无效。") from exc
+
+
+def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=None, language=None) -> None:
     """启动与重启共享控制权、等待时限、Steam 身份验证和窗口绑定。"""
     window, platform = inputs.window, inputs.window.platform
     action = "control.restart_game" if restart else "control.start_game"
@@ -98,7 +114,7 @@ def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=N
         checkpoint()
         log("核验游戏窗口和进程身份。" if not restart else "验证已保存的 Steam 路径与 Limbus 可执行文件。")
         root = load_steam_root(data_root)
-        if restart and root is None:
+        if (restart or language) and root is None:
             raise ValueError("No saved Steam client directory; configure it before starting or restarting the game.")
         process = inputs.process
         executable = None
@@ -120,9 +136,16 @@ def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=N
         if restart and not process.exited():
             stage = "terminate"
             checkpoint()
-            log("强制终止原游戏进程。", level="warning", process_id=process.pid)
-            process.terminate()
-            if not wait_until(process.exited, TERMINATE_SECONDS, "强制终止完成"):
+            if language:
+                from .game_language import request_close
+                if platform.find_game_processes() != [process.pid]:
+                    raise WindowError("存在其他游戏实例，取消语言切换。")
+                log("切换游戏语言，正在请求原游戏退出。", process_id=process.pid)
+                request_close(platform, window.hwnd, process.pid)
+            else:
+                log("强制终止原游戏进程。", level="warning", process_id=process.pid)
+                process.terminate()
+            if not wait_until(process.exited, 20 if language else TERMINATE_SECONDS, "原游戏退出" if language else "强制终止完成"):
                 raise TimeoutError("Game process did not exit after termination.")
         if restart:
             log("已确认原游戏进程退出。", process_id=process.pid)
@@ -135,7 +158,14 @@ def _transition_game(data_root: Path, inputs, *, restart: bool, prepare_window=N
             if executable is None:
                 raise ValueError("No saved Steam client directory; configure it before starting the game.")
             log("启动游戏应用。", executable=str(executable))
-            launched = platform.start_game(executable)
+            if language:
+                from .game_language import launch_with_language
+                if platform.find_game_processes():
+                    raise WindowError("启动前检测到其他游戏实例。")
+                log(f"按指定语言启动游戏：{language}")
+                launched = launch_with_language(executable.parent, language, lambda: platform.start_game(executable))
+            else:
+                launched = platform.start_game(executable)
             log("已发起游戏启动。", process_id=launched.pid)
 
         if restart:

@@ -223,6 +223,7 @@ class ApplicationService:
         _developer_trial: bool = False, _trial_session_id: str | None = None,
         use_saved_config: bool = True, task_repetitions: dict[str, int] | None = None,
         settings: dict[str, Any] | None = None, _agent_policy=None, _sequence=None, _draft=None, _single_task=False,
+        _language_request=None,
     ) -> int:
         """同步校验启动请求，再在单一后台线程执行已捕获的 Manifest。"""
 
@@ -297,7 +298,8 @@ class ApplicationService:
                 entry["remote_operation_id"] = remote.operation_id
             from .run_environment import collect
             environment = collect(options, _developer_trial, root=self.data_root)
-            environment["game_language"] = self.game_language
+            options["_language_request"] = _language_request
+            environment["game_language"] = _language_request[0] if _language_request else self.game_language
             # 每次启动读取一次，父窗口、子会话和 CLI 共用同一份设置。
             self.save_run_logs = local_settings.get("save_run_logs", True)
             run_id, snapshot, gate = self._begin_run(manifest, entry, normalized_inputs, run_state, use_saved_config, environment)
@@ -327,11 +329,11 @@ class ApplicationService:
         task_repetitions: dict[str, int] | None = None,
         settings: dict[str, Any] | None = None, _developer_trial: bool = False,
         use_saved_config: bool = True, _trial_session_id: str | None = None, _agent_policy=None, _sequence=None,
-        _single_task=False,
+        _single_task=False, _language_request=None,
     ) -> int:
         """只启动已发布 Manifest 的唯一 Python Plan，冻结两份输入快照。"""
         return self.start(None, {}, task_repetitions=task_repetitions, settings=settings, _sequence=_sequence,
-                          _single_task=_single_task,
+                          _single_task=_single_task, _language_request=_language_request,
                           use_saved_config=use_saved_config,
                           manifest_id=manifest_id, _developer_trial=_developer_trial,
                           _trial_session_id=_trial_session_id, _agent_policy=_agent_policy)
@@ -797,7 +799,7 @@ class ApplicationService:
         try:
             self._persist_working_locked()
             self._record_locked("run_started", {**entry, "daily_log": True, "environment": environment, "base_manifest_id": snapshot.manifest_id,
-                                "game_language": self.game_language, "inputs": deepcopy(inputs),
+                                "game_language": (environment or {}).get("game_language", self.game_language), "inputs": deepcopy(inputs),
                                 "run_state": run_state.snapshot(), "use_saved_config": use_saved_config})
         except TraceWriteError as error:
             self._state.update(phase="idle", base_manifest_id=None, working_manifest_id=None, attempted_manifest_ids=[], run_id=None, entry=None, trace=[])
@@ -923,6 +925,7 @@ class ApplicationService:
     ) -> dict[str, Any]:
         component = manifest.components[logical_name]
         assert component.component_id == component_id
+        language_request = options.get("_language_request")
         executor = WorkflowExecutor(
             manifest, gate, self._emit,
             capture_screen=self._capture_screen, save_screenshot=self._save_screenshot,
@@ -934,7 +937,7 @@ class ApplicationService:
             manifest_manager=self.manifest_manager,
             choose_manifest=self.recovery_choice,
             select_manifest=self._select_working_manifest,
-            game_language=self.game_language, match_asset=self._match_asset, crop_asset=self._crop_asset,
+            game_language=language_request[0] if language_request else self.game_language, match_asset=self._match_asset, crop_asset=self._crop_asset,
             stage_asset_crop=self._stage_asset_crop, finish_asset_crop=self._finish_asset_crop,
             asset_metadata=self._asset_metadata,
             color_ratio=self._color_ratio,
@@ -949,7 +952,13 @@ class ApplicationService:
         started_at = datetime.now(UTC).isoformat()
         try:
             try:
-                self._start_session()
+                if language_request:
+                    from .game_restart import start_localized
+                    self._focused_session = FocusedAutomationSession(self._window_platform(), self._emit)
+                    self._input_session = self._new_input_session(bind_process=False)
+                    start_localized(self.data_root, self._input_session, self._prepare_game_window, *language_request)
+                else:
+                    self._start_session()
             except MissingTargetWindow as error:
                 if not executor.has_game_window_recovery():
                     raise

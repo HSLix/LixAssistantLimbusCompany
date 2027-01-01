@@ -628,3 +628,43 @@ def test_pause_during_focus_activity_wait_resumes_without_relaunch(environment, 
     finally:
         env.inputs.gate.stop()
         worker.join(2)
+
+
+@pytest.mark.parametrize("approved", [None, 7])
+def test_language_switch_requires_announced_process(environment, monkeypatch, approved):
+    from lalc import game_language
+    env = environment
+    game = env.platform.executable.parent
+    path = game_language.config_path(game)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"lang":"LLC_zh-CN","font":42}')
+    monkeypatch.setattr(game_language, "native_english", lambda: True)
+    monkeypatch.setattr(game_language, "request_close",
+                        lambda platform, hwnd, pid: setattr(platform.processes[pid], "dead", True))
+    if not approved:
+        with pytest.raises(WindowError, match="重新执行"):
+            game_restart.start_localized(env.root, env.inputs, None, "en", approved)
+        assert not env.inputs.process.dead and not env.platform.launches
+        return
+    game_restart.start_localized(env.root, env.inputs, None, "en", approved)
+    assert env.platform.launches == 1 and env.inputs.process.pid == 8
+    assert json.loads(path.read_text()) == {"lang": "-", "font": 42}
+
+
+def test_language_launch_rollback_and_missing_font(tmp_path, monkeypatch):
+    from lalc import game_language
+    path = game_language.config_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    raw = b'{"lang": "LLC_zh-CN", "font":42}'
+    path.write_bytes(raw)
+    monkeypatch.setattr(game_language, "native_english", lambda: True)
+
+    def failed():
+        assert json.loads(path.read_bytes())["lang"] == "-"
+        raise OSError("failed")
+
+    with pytest.raises(OSError):
+        game_language.launch_with_language(tmp_path, "en", failed)
+    assert path.read_bytes() == raw
+    with pytest.raises(WindowError, match="字体"):
+        game_language.check_target(tmp_path, "zh_CN")
