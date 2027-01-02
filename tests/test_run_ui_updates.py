@@ -7,7 +7,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_run_ui_update
 import json
 import threading
 
-from lalc.application import ApplicationService
+from lalc.application import TRACE_MEMORY_LIMIT, ApplicationService
 from test_workflow import _publish, _finished
 
 
@@ -23,7 +23,9 @@ def test_snapshot_and_notifications_never_copy_historical_trace(tmp_path):
     assert len(notifications) == 10350
     assert len(service._live_logs) == 100
     saved = [json.loads(line) for line in service._trace_path.read_text(encoding="utf-8").splitlines()]
-    assert saved == service.state["trace"]
+    # 磁盘保留完整历史，内存只留近期；编号不随内存淘汰而重复。
+    assert [record["sequence"] for record in saved] == list(range(1, 10351))
+    assert service.state["trace"] == saved[-TRACE_MEMORY_LIMIT:]
 
     class NoCopyTrace(list):
         """禁止快照悄悄恢复为全历史复制，也禁止从头扫描历史。"""
