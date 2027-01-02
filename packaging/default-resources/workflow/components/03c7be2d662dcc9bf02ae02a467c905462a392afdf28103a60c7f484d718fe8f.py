@@ -553,10 +553,12 @@ SHOP_PHASE_KEY = "shop_phase"
 SHOP_FUSE_SWITCH_KEY = "shop_fuse_gifts"
 # 商店设置的「饰品自维护」时点（mirror.settings: shop_gift_maintain_timing，默认融合后）：
 # 融合前＝购买循环结束、融合开始前先跑一次 Sell 饰品自维护；融合后＝融合结束、离开商店前自维护。
+# 关闭＝两个时点都跳过，不打开 Sell 弹窗、不收录新饰品。
 # 旧配置里的布尔键 shop_fuse_maintain_gifts 仍按兼容读取（True→融合前、False→融合后）。
 SHOP_MAINTAIN_TIMING_KEY = "shop_gift_maintain_timing"
 SHOP_MAINTAIN_BEFORE_FUSE = "before_fuse"
 SHOP_MAINTAIN_AFTER_FUSE = "after_fuse"
+SHOP_MAINTAIN_OFF = "off"
 SHOP_FUSE_MAINTAIN_LEGACY_KEY = "shop_fuse_maintain_gifts"
 
 
@@ -733,7 +735,8 @@ def _shop_steps(ctx: RunContext) -> None:
             return
         ctx.log(f"商店购买结束：{result.get('reason')}")
         if not _shop_fuse_enabled(ctx):
-            phase = _advance_shop(ctx, "maintain_after")
+            off = _shop_maintain_timing(ctx) == SHOP_MAINTAIN_OFF
+            phase = _advance_shop(ctx, "leave" if off else "maintain_after")
         elif _shop_maintain_timing(ctx) == SHOP_MAINTAIN_BEFORE_FUSE:
             phase = _advance_shop(ctx, "maintain_before")
         else:
@@ -760,7 +763,7 @@ def _shop_fuse_enabled(ctx: RunContext) -> bool:
 
 
 def _shop_maintain_timing(ctx: RunContext) -> str:
-    """读取镜牢设置页「商店设置」的「饰品自维护」时点：融合前／融合后。
+    """读取镜牢设置页「商店设置」的「饰品自维护」时点：融合前／融合后／关闭。
 
     新键 shop_gift_maintain_timing 优先；缺失或不是已知取值时回退旧开关
     shop_fuse_maintain_gifts（True→融合前、False→融合后）；两者都没有时按融合后处理
@@ -771,7 +774,7 @@ def _shop_maintain_timing(ctx: RunContext) -> str:
         return SHOP_MAINTAIN_AFTER_FUSE
     raw = page.get(SHOP_MAINTAIN_TIMING_KEY)
     value = str(raw or "").strip().casefold()
-    if value in (SHOP_MAINTAIN_BEFORE_FUSE, SHOP_MAINTAIN_AFTER_FUSE):
+    if value in (SHOP_MAINTAIN_BEFORE_FUSE, SHOP_MAINTAIN_AFTER_FUSE, SHOP_MAINTAIN_OFF):
         return value
     legacy = page.get(SHOP_FUSE_MAINTAIN_LEGACY_KEY)
     if isinstance(legacy, bool):
