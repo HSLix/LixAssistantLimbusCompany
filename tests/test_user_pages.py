@@ -921,12 +921,9 @@ def test_dashboard_mirror_overview(owner, app, monkeypatch):
     user.switchTo(editor.parentWidget())
     app.processEvents()
     combo = page._shop_maintain_combo
-<<<<<<< HEAD
     assert combo.currentData() == "off"
     combo.setCurrentIndex(combo.findData("after_fuse"))
     assert page.submit()["shop_gift_maintain_timing"] == "after_fuse"
-=======
->>>>>>> 6293b1de3d96b4ab01c589187d8183d903331324
     combo.setCurrentIndex(combo.findData("off"))
     assert page.submit()["shop_gift_maintain_timing"] == "off"
     assert "饰品自维护: 关闭" in page._summaries["shop"].text()
