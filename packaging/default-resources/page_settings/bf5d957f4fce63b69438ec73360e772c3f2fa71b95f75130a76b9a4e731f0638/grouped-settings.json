@@ -2733,6 +2733,7 @@
           "official": "9311",
           "asset": "mirror/gift/g9311",
           "names": {
+            "zh_CN": "蛇鳞围巾",
             "en": "Snakeskin Scarf"
           },
           "archetype": "poise",
@@ -2742,6 +2743,7 @@
           "official": "9312",
           "asset": "mirror/gift/g9312",
           "names": {
+            "zh_CN": "清酒酒壶",
             "en": "Bottle of Clear Wine"
           },
           "archetype": "poise",
