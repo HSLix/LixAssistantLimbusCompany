@@ -310,3 +310,15 @@ assert GuiInstance().forward(False, sys.argv[2])
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 子会话")
+def test_packaged_child_controls(request, monkeypatch):
+    """打包版可切换运行桌面，预览使用成品命令。"""
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    editor = request.getfixturevalue("owner").user.editor
+    assert not editor.child_button.isHidden()
+    editor.child_button.click()
+    assert editor.background and not editor.preview.isHidden()
+    assert "--child-agent" in editor.ensure_child().path.text()
+    editor.desktop_button.click()
+    assert not editor.background and editor.preview.isHidden()

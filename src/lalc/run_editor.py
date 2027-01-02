@@ -200,7 +200,7 @@ class RunEditor(QWidget):
         import sys
         self.child = None
         self.background = False
-        if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        if sys.platform == "win32":
             self.desktop_button = TogglePushButton(label("主桌面", "Desktop"))
             self.child_button = TogglePushButton(label("子会话 (后台)", "Child session (background)"))
             self.desktop_button.clicked.connect(lambda: self.select_target(False))

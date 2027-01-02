@@ -593,3 +593,22 @@ def test_child_language_restart_is_bound_to_announced_pid(monkeypatch, tmp_path)
     agent.launch_limbus(platform, tmp_path, 9, "en", 8)
     assert calls == [8, "1973530"]
     assert not game_language.check_target(tmp_path, "en")
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 子会话")
+def test_packaged_agent_command(tmp_path, monkeypatch):
+    """自动与手动启动都使用成品入口，非法会话不能退回手动模式。"""
+    from lalc import child_boot, child_desktop
+    from lalc.__main__ import main
+
+    folder = tmp_path / "LALC 安装"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(folder / "LALC-console.exe"))
+    calls = []
+    monkeypatch.setattr(child_boot, "start_agent", lambda sid=None: calls.append(sid) or 0)
+    for sid in (None, 7):
+        exe, args, cwd = child_desktop.agent_command(sid)
+        assert exe == folder / "LALC.exe" and cwd == folder
+        assert main(args.split()) == 0
+    for invalid in ("0", "-1", "4294967295", "bad"):
+        assert main(["--child-agent", invalid]) == 2
+    assert calls == [None, 7]

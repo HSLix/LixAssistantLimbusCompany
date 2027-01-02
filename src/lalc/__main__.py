@@ -323,6 +323,15 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--child-agent"]:
+        if sys.platform != "win32" or len(args) > 2:
+            return 2
+        from .child_boot import start_agent
+        if len(args) == 1:
+            return start_agent()
+        if not args[1].isdecimal() or len(args[1]) > 10 or not 0 < int(args[1]) < 0xffffffff:
+            return 2
+        return start_agent(int(args[1]))
     if len(args) == 2 and args[0] == "--scheduled-sequence":
         from .sequence_schedule import valid_id
         if not valid_id(args[1]):

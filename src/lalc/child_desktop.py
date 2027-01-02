@@ -4,7 +4,7 @@ import ctypes
 import logging
 from ctypes import wintypes
 import os
-
+import sys
 from pathlib import Path
 import time
 from PySide6.QtCore import QTimer, Qt, Signal
@@ -63,13 +63,20 @@ def logoff_child(sid):
 
 def agent_command(sid=None):
     """手动与计划任务共用同一个无终端入口，路径允许包含空格。"""
-    root = Path(__file__).resolve().parents[2]
-    python = root / ".venv" / "Scripts" / "pythonw.exe"
-    script = root / "scripts" / "start_child_agent.pyw"
-    arguments = f'-B "{script}"'
+    if getattr(sys, "frozen", False):
+        executable = Path(sys.executable)
+        if executable.name.lower() == "lalc-console.exe":
+            executable = executable.with_name("LALC.exe")
+        cwd = executable.parent
+        arguments = "--child-agent"
+    else:
+        cwd = Path(__file__).resolve().parents[2]
+        executable = cwd / ".venv" / "Scripts" / "pythonw.exe"
+        script = cwd / "scripts" / "start_child_agent.pyw"
+        arguments = f'-B "{script}"'
     if sid is not None:
         arguments += f" {sid}"
-    return python, arguments
+    return executable, arguments, cwd
 
 
 def launch_agent(sid):
@@ -81,9 +88,9 @@ def launch_agent(sid):
         raise RuntimeError("无法确认子会话")
     if not session_active(sid):
         raise RuntimeError("子桌面尚未就绪，请完成 Windows 登录后重试")
-    python, arguments = agent_command(sid)
-    if not python.is_file():
-        raise RuntimeError("未找到项目虚拟环境")
+    executable, arguments, cwd = agent_command(sid)
+    if not executable.is_file():
+        raise RuntimeError(f"未找到子会话代理程序：{executable}")
     scheduler = comtypes.client.CreateObject("Schedule.Service", dynamic=True)
     scheduler.Connect()
     folder = scheduler.GetFolder("\\")
@@ -96,8 +103,8 @@ def launch_agent(sid):
     task.Settings.StopIfGoingOnBatteries = False
     task.Settings.ExecutionTimeLimit = "PT0S"
     action = task.Actions.Create(0)
-    action.Path = str(python)
-    action.WorkingDirectory = str(Path(__file__).resolve().parents[2])
+    action.Path = str(executable)
+    action.WorkingDirectory = str(cwd)
     action.Arguments = arguments
     name = "LALC-Child-" + uuid.uuid4().hex
     registered = folder.RegisterTaskDefinition(name, task, 2, user, None, 3)
@@ -225,8 +232,8 @@ class ChildDesktop(QWidget):
         self.guide.setObjectName("hint")
         self.guide.setWordWrap(True)
         tools.addWidget(self.guide)
-        python, arguments = agent_command()
-        self.path = QLabel(f'"{python}" {arguments}')
+        executable, arguments, _ = agent_command()
+        self.path = QLabel(f'"{executable}" {arguments}')
         self.path.setTextFormat(Qt.TextFormat.PlainText)
         self.path.setWordWrap(True)
         self.path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -696,11 +703,12 @@ class ChildDesktop(QWidget):
         logger.warning("子会话 %s 代理连接超时，首次启动会话=%s", sid, retry)
         if ready and sid == retry and not self.socket:
             try:
-                if ("pythonw.exe", sid) not in process_sessions({"pythonw.exe"}):
+                name = agent_command()[0].name.lower()
+                if (name, sid) not in process_sessions({name}):
                     logger.info("子会话 %s 未发现代理进程，自动重试一次", sid)
                     self.launch_agent(retry_sid=sid)
                     return
-                logger.warning("子会话 %s 仍有 pythonw 进程，跳过重复启动", sid)
+                logger.warning("子会话 %s 仍有 %s 进程，跳过重复启动", sid, name)
             except WindowError:
                 logger.warning("无法核对代理进程，跳过重复启动", exc_info=True)
         self.advanced.setChecked(True)

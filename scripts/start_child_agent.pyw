@@ -1,38 +1,17 @@
 """无控制台启动子会话代理，记录实际会话及启动失败阶段。"""
 
-import ctypes
-import logging
 import os
 from pathlib import Path
 import sys
 
 
 def main():
-    """在加载 GUI 和业务依赖之前记录启动位置，不记录登录参数或任务内容。"""
+    """从源码目录加载子会话代理。"""
     root = Path(__file__).resolve().parents[1]
     os.chdir(root)
     sys.path.insert(0, str(root / "src"))
-    if sys.stdout is None or sys.stderr is None:
-        sink = open(os.devnull, "w", encoding="utf-8")
-        sys.stdout = sys.stdout or sink
-        sys.stderr = sys.stderr or sink
-    sid = ctypes.c_ulong()
-    if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
-        raise ctypes.WinError()
-    expected = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    from lalc.errors import configure_logging
-    configure_logging(Path(os.environ["LOCALAPPDATA"]) / "LALC")
-    logger = logging.getLogger("lalc.child_boot")
-    logger.info("启动代理，实际会话=%s，目标会话=%s", sid.value, expected)
-    try:
-        from lalc.child_agent import run_agent
-        run_agent(expected)
-    except Exception as exc:
-        logger.exception("代理启动或运行失败")
-        if expected is None:
-            ctypes.windll.user32.MessageBoxW(None, f"会话 {sid.value} · {exc}", "LALC 子会话代理", 0x10)
-        return 1
-    return 0
+    from lalc.child_boot import start_agent
+    return start_agent(int(sys.argv[1]) if len(sys.argv) > 1 else None)
 
 
 if __name__ == "__main__":
