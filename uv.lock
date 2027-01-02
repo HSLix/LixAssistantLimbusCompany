@@ -451,7 +451,7 @@ wheels = [
 
 [[package]]
 name = "lix-assistant-limbus-company"
-version = "6.2.1"
+version = "6.2.2"
 source = { editable = "." }
 
 [package.optional-dependencies]
