@@ -21,6 +21,23 @@ function Inside([string]$Path, [string]$Directory) {
         $Path.StartsWith($Directory.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Move-UpdateDirectory([string]$From, [string]$To) {
+    # An open child file can cause access denied (5), sharing (32) or lock (33) violations.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return
+        } catch {
+            $win32Error = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($win32Error -notin @(5, 32, 33) -or $timer.ElapsedMilliseconds -ge 5000) {
+                throw
+            }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+}
+
 try {
     $sourceItem = Get-Item -LiteralPath $Source
     $targetItem = Get-Item -LiteralPath $Target
@@ -84,9 +101,9 @@ try {
     }
 
     $backup = Join-Path $parent ($targetItem.Name + '.backup-' + [guid]::NewGuid().ToString('N'))
-    [IO.Directory]::Move($Target, $backup)
+    Move-UpdateDirectory $Target $backup
     $ownsTarget = $true
-    [IO.Directory]::Move($stage, $Target)
+    Move-UpdateDirectory $stage $Target
     $installed = $true
     $application = Join-Path $Target 'LALC.exe'
     $nonce = [guid]::NewGuid().ToString('N')
@@ -109,8 +126,8 @@ try {
                 $newProcess.Kill()
                 if (!$newProcess.WaitForExit(10000)) { throw 'The updated application is still running.' }
             }
-            if ($installed) { [IO.Directory]::Move($Target, $stage) }
-            [IO.Directory]::Move($backup, $Target)
+            if ($installed) { Move-UpdateDirectory $Target $stage }
+            Move-UpdateDirectory $backup $Target
             Write-Host 'The previous installation has been restored.'
         } catch {
             Write-Host "Automatic recovery failed. The previous installation is available at: $backup"
