@@ -1,14 +1,10 @@
 {
-  "version": "20270102T060237Z",
+  "version": "20270102T061904Z",
   "objects": [
     {
       "kind": "workflow",
-      "id": "b19b47fa-be66-4933-8be1-973854bf7c5e",
+      "id": "e1d81e48-63c4-4b11-8cf3-217178e9ae41",
       "files": {
-        "components/002172b15b2b7d01cda977e97a6a851b0e2dfff87b47347d4902624139e398ad.py": {
-          "sha256": "002172b15b2b7d01cda977e97a6a851b0e2dfff87b47347d4902624139e398ad",
-          "size": 78005
-        },
         "components/003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288.py": {
           "sha256": "003bb5c50d43bc3eb34b73e84346e90afaed44ac3248e6c9dadb1601e826b288",
           "size": 5271
@@ -309,6 +305,10 @@
           "sha256": "83a826060bc453a21994e4fe87af421c52be192a0227cb2e35a36a625ca1e2dd",
           "size": 4530
         },
+        "components/83b9f98b74f4b5f906e9a2e056c52d980a05c3f0396478cd29dd49daf9d95775.py": {
+          "sha256": "83b9f98b74f4b5f906e9a2e056c52d980a05c3f0396478cd29dd49daf9d95775",
+          "size": 77893
+        },
         "components/8480c31af7ebde7fb0df1c1681c87e7960bc26121f5727d1a841f48c0e4e63d3.py": {
           "sha256": "8480c31af7ebde7fb0df1c1681c87e7960bc26121f5727d1a841f48c0e4e63d3",
           "size": 3165
@@ -593,9 +593,9 @@
           "sha256": "fb44e977f75e346f9bc69a8818401459c8bd7bc4866381cbc62b81b10fd45148",
           "size": 860
         },
-        "manifests/b19b47fa-be66-4933-8be1-973854bf7c5e.json": {
-          "sha256": "01fadd7217aa8e23b3a0bb6b0e29367e1d78374878fbb4044d0804a1ee906c41",
-          "size": 20873
+        "manifests/e1d81e48-63c4-4b11-8cf3-217178e9ae41.json": {
+          "sha256": "ef4e5b7480b120d6ea8893a9df297be8cac08f9247f55f36af47f4a96c42c704",
+          "size": 21351
         }
       }
     },
@@ -1172,26 +1172,6 @@
         "asset-tag.json": {
           "sha256": "42d4b906ea3384898d6889be7b9af552bc96e07bae7b3477375a4cb70f469521",
           "size": 92
-        }
-      }
-    },
-    {
-      "kind": "assets",
-      "id": "mirror/gift/_names/en/Snakeskin_Scarf",
-      "files": {
-        "asset-ref.json": {
-          "sha256": "dbfa13d2dd22be489f5bd5cb7a8178bbb8fdc16446f330382e14b4d1dcc3ff63",
-          "size": 37
-        }
-      }
-    },
-    {
-      "kind": "assets",
-      "id": "mirror/gift/_names/en/Virtue_Ren_仁",
-      "files": {
-        "asset-ref.json": {
-          "sha256": "7943df20eec55286983e1b9aeaf429f6a4d4bdddad69f222e9eb1765494c6eb4",
-          "size": 37
         }
       }
     },
@@ -12114,8 +12094,8 @@
           "size": 4448
         },
         "page.py": {
-          "sha256": "6a70972052f30085d576aaaacb606b59ff4b653ea8c06034535596e81fdab8f1",
-          "size": 202076
+          "sha256": "1df537415c768a3b7a832ed81a94fd283f9220c572e640133e8ec9ad7c225748",
+          "size": 201820
         }
       }
     },
@@ -13088,8 +13068,8 @@
       "id": "mirror.settings",
       "files": {
         "grouped-settings.json": {
-          "sha256": "f960a5a3264ffa7f3f2567f3e4754ad8fe8a4445b412aafba7de88148676bde5",
-          "size": 132359
+          "sha256": "343573eb47c18e12830a853f67531d40b9a046345f499728be564e6cad7367e0",
+          "size": 132969
         }
       }
     }

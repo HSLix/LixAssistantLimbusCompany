@@ -191,26 +191,23 @@ SHOP_SWITCHES = (
      "When enabled, gifts are bought by team archetype and gift preferences; when off, gift "
      "offers are neither opened nor refreshed for."),
     (SHOP_FUSE_GIFTS_KEY, "融合饰品", "Fuse gifts",
-     "打开后购买结束仍会在商店执行一次 Fuse Gifts；关闭后跳过融合，按「饰品自维护」设置处理后离开商店。",
+     "打开后购买结束仍会在商店执行一次 Fuse Gifts；关闭后跳过融合，直接做饰品自维护并离开商店。",
      "When enabled, one Fuse Gifts pass runs after buying; when off, fusion is skipped and the "
-     "shop is left after gift self-maintenance, if that is enabled."),
+     "shop is left right after the gift self-maintenance."),
 )
 # 商店设置「饰品自维护」时点：融合前＝购买结束、融合开始前先跑一次 Sell 饰品自维护；
-# 融合后＝融合结束、离开商店前自维护。
-# 关闭（默认）＝完全跳过自维护，不打开 Sell 弹窗、不收录新饰品，已收录的饰品照常识别。
+# 融合后＝融合结束、离开商店前自维护（默认，与旧版「融合前自维护」关闭时的流程一致）。
 # 同一楼层只自维护一次，两种时点共用工作流的 SELL_GIFT_MAINTAINED 标记。
 # 新键是 shop_gift_maintain_timing；旧布尔键 shop_fuse_maintain_gifts 继续读写做兼容
 # （True 对应融合前、False 对应融合后），旧配置首次打开页面时按它迁移。
 SHOP_MAINTAIN_TIMING_KEY = "shop_gift_maintain_timing"
 SHOP_MAINTAIN_BEFORE_FUSE = "before_fuse"
 SHOP_MAINTAIN_AFTER_FUSE = "after_fuse"
-SHOP_MAINTAIN_OFF = "off"
 SHOP_MAINTAIN_TIMINGS = (
     (SHOP_MAINTAIN_BEFORE_FUSE, "融合前", "Before fusion"),
     (SHOP_MAINTAIN_AFTER_FUSE, "融合后", "After fusion"),
-    (SHOP_MAINTAIN_OFF, "关闭", "Off"),
 )
-SHOP_MAINTAIN_TIMING_DEFAULT = SHOP_MAINTAIN_OFF
+SHOP_MAINTAIN_TIMING_DEFAULT = SHOP_MAINTAIN_AFTER_FUSE
 SHOP_FUSE_MAINTAIN_KEY = "shop_fuse_maintain_gifts"
 THEME_PACKS_KEY = "theme_packs"
 # 总览最后一张「主题包」卡片编辑按钮左边的选项：优先探索还没有探索过的主题卡包，默认关闭。
@@ -391,9 +388,9 @@ def _restore_shop_switch(raw, default: bool = DEFAULT_SHOP_SWITCH) -> bool:
 
 def _restore_shop_maintain_timing(raw, legacy=None) -> str:
     """
-    读取「饰品自维护」时点：只接受融合前／融合后／关闭。
+    读取「饰品自维护」时点：只接受融合前／融合后。
     新键缺失或非法时按旧开关 shop_fuse_maintain_gifts 迁移（True→融合前、False→融合后），
-    两者都无有效值时默认关闭。
+    两者都没有时按融合后处理，与旧版默认流程一致。
     """
     allowed = {item[0] for item in SHOP_MAINTAIN_TIMINGS}
     value = str(raw or "").strip().casefold()
@@ -3555,7 +3552,7 @@ class MirrorPage(QWidget):
                 SHOP_UNRECORDED_KEY: DEFAULT_SHOP_UNRECORDED,
                 SHOP_SKILL_REPLACE_KEY: DEFAULT_SHOP_SWITCH,
                 SHOP_BUY_GIFTS_KEY: DEFAULT_SHOP_SWITCH,
-                SHOP_MAINTAIN_TIMING_KEY: None,
+                SHOP_MAINTAIN_TIMING_KEY: SHOP_MAINTAIN_TIMING_DEFAULT,
                 SHOP_FUSE_GIFTS_KEY: DEFAULT_SHOP_SWITCH,
                 FLOOR_DEBUFFS_KEY: None,
                 PATH_WEIGHTS_KEY: None,
@@ -3715,7 +3712,7 @@ class MirrorPage(QWidget):
         self._save_changes(DIFFICULTY_KEY)
 
     def _set_shop_maintain_timing(self, index):
-        """「饰品自维护」时点改变后立即保存：只接受融合前／融合后／关闭，其余值按关闭处理。"""
+        """「饰品自维护」时点改变后立即保存：只接受融合前／融合后，其余值按融合后处理。"""
         value = self._shop_maintain_combo.itemData(index)
         allowed = {item[0] for item in SHOP_MAINTAIN_TIMINGS}
         self._shop_maintain_timing = value if value in allowed else SHOP_MAINTAIN_TIMING_DEFAULT
@@ -3782,7 +3779,7 @@ class MirrorPage(QWidget):
             for key, zh, en, *_ in SHOP_SWITCHES
         )
         maintain = {value: tr(zh, en) for value, zh, en in SHOP_MAINTAIN_TIMINGS}.get(
-            self._shop_maintain_timing, tr("关闭", "Off")
+            self._shop_maintain_timing, tr("融合后", "After fusion")
         )
         shop += tr(" · 饰品自维护", " · Gift self-maintenance") + ": " + maintain
         self._summaries["shop"].setText(shop + tr(" · 刷新阈值 {0} Cost", " · Refresh cutoff {0} Cost").format(self._shop_cost_value()))
@@ -4023,10 +4020,9 @@ class MirrorPage(QWidget):
         }
         maintain_note = CaptionLabel(tr(
             "同一楼层只自维护一次：融合前＝购买结束后、融合开始前先补齐饰品；"
-            "融合后＝融合结束后、离开商店前自维护；关闭＝不扫描也不收录新饰品，已收录的照常识别。",
+            "融合后＝融合结束后、离开商店前自维护。",
             "Self-maintenance runs once per floor: before fusion it runs right after buying and "
-            "before Fusion starts; after fusion it runs before the shop is left. "
-            "Off: new gifts are neither scanned nor recorded; recorded gifts are still recognized.",
+            "before Fusion starts; after fusion it runs before the shop is left.",
         ))
         maintain_note.setWordWrap(True)
         self._shop_maintain_combo = ComboBox()

@@ -286,6 +286,7 @@
         "mirror/gift/g9298": "default",
         "mirror/gift/g9299": "default",
         "mirror/gift/g9300": "default",
+        "mirror/gift/g9311": "default",
         "mirror/gift/g9312": "default",
         "mirror/gift/g9403": "default",
         "mirror/gift/g9404": "default",
@@ -369,6 +370,7 @@
         "mirror/gift/g9821": "default",
         "mirror/gift/g9822": "default",
         "mirror/gift/g9823": "default",
+        "mirror/gift/g9824": "default",
         "mirror/gift/g9826": "default",
         "mirror/gift/g9991": "default",
         "mirror/gift/g9992": "default",
@@ -2727,6 +2729,15 @@
           "archetype": "pierce",
           "preference": "default"
         },
+        "official:9311": {
+          "official": "9311",
+          "asset": "mirror/gift/g9311",
+          "names": {
+            "en": "Snakeskin Scarf"
+          },
+          "archetype": "poise",
+          "preference": "default"
+        },
         "official:9312": {
           "official": "9312",
           "asset": "mirror/gift/g9312",
@@ -3552,6 +3563,16 @@
           "names": {
             "zh_CN": "品德 - 勇",
             "en": "Virtue - Yong (勇)"
+          },
+          "archetype": "rupture",
+          "preference": "default"
+        },
+        "official:9824": {
+          "official": "9824",
+          "asset": "mirror/gift/g9824",
+          "names": {
+            "zh_CN": "品德 - 仁",
+            "en": "Virtue - Ren (仁)"
           },
           "archetype": "rupture",
           "preference": "default"

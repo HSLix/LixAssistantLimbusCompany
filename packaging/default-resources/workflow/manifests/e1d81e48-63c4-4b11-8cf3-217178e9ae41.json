@@ -1,5 +1,5 @@
 {
-  "AdditionalMessage": "task.mirror：商店「饰品自维护」默认关闭（shop_gift_maintain_timing=off），关闭时购买／融合结束后直接离开商店，不打开 Sell 弹窗、不收录新饰品；融合前／融合后行为不变。",
+  "AdditionalMessage": "把 mirror 相关子流程的「同一分支连续命中上限」全部提高到至少 12 次（连续 12 次可执行，第 13 次在输入前抛 workflow_branch_limit）：sub_workflow.mirror_enter、mirror_exit、mirror_forfeit、mirror_gift_select、mirror_halt、mirror_pathfind、mirror_reward_card、mirror_reward_settlement、battle_till_end、mail_claim、stamina_convert（hit() 由 >3 改为 >12，消息改为「连续第13次命中分支」）；sub_workflow.event 的 MAX_BRANCH_REPEAT 7→12，与之对齐的 MAX_CHECK_ROUNDS 7→12。已是 12 的 task.mirror 与 15 的 mirror_shop／mirror_shop_fuse 不变；task.exp／task.thread 等不在 mirror 范围内的 3 次上限未改动。",
   "components": {
     "plan": {
       "component_id": "sha256:c1b7a125b0440e32cbada66d11c042e8d0bfc34f7f2f4657b67b4130f11e601a"
@@ -392,7 +392,7 @@
       "component_id": "sha256:231feccffd09d0d45f3b3676241a3cd456fdc5f44f0a34ad5d12034d18e74d03"
     },
     "task.mirror": {
-      "component_id": "sha256:002172b15b2b7d01cda977e97a6a851b0e2dfff87b47347d4902624139e398ad"
+      "component_id": "sha256:83b9f98b74f4b5f906e9a2e056c52d980a05c3f0396478cd29dd49daf9d95775"
     },
     "task.stamina": {
       "component_id": "sha256:c3bd442e7299422984fa72b9bdb6e95caf9b223b0b41e9dca7a56c1fecb61762"
@@ -401,8 +401,8 @@
       "component_id": "sha256:eae1178cfdd42d52782f0080aabe6cd8dc81fe05bc8c75411eebd0b25c17228b"
     }
   },
-  "manifest_id": "b19b47fa-be66-4933-8be1-973854bf7c5e",
-  "published_at": "2027-01-02T06:02:37.927417+00:00",
+  "manifest_id": "e1d81e48-63c4-4b11-8cf3-217178e9ae41",
+  "published_at": "2026-12-31T19:07:44.442179+00:00",
   "recovery_rules": {
     "recovery.downloading": {
       "component_id": "sha256:bbe5c6965eb3e7fbe330039067e3cfd1b7947b30b0a44c11e806c78d3842d5a7"

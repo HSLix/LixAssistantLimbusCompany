@@ -26,11 +26,15 @@ def task():
 
 
 @pytest.mark.parametrize("settings, expected", [
+<<<<<<< HEAD
     ({}, [BUY, FUSE, LEAVE]),
     ({"shop_fuse_gifts": False}, [BUY, LEAVE]),
     ({"shop_gift_maintain_timing": "unknown"}, [BUY, FUSE, LEAVE]),
     ({"shop_fuse_maintain_gifts": True}, [BUY, MAINTAIN, FUSE, LEAVE]),
     ({"shop_fuse_maintain_gifts": False}, [BUY, FUSE, MAINTAIN, LEAVE]),
+=======
+    ({}, [BUY, FUSE, MAINTAIN, LEAVE]),
+>>>>>>> 6293b1de3d96b4ab01c589187d8183d903331324
     ({"shop_gift_maintain_timing": "after_fuse"}, [BUY, FUSE, MAINTAIN, LEAVE]),
     ({"shop_gift_maintain_timing": "before_fuse"}, [BUY, MAINTAIN, FUSE, LEAVE]),
     ({"shop_gift_maintain_timing": "off"}, [BUY, FUSE, LEAVE]),
@@ -55,8 +59,12 @@ def test_shop_steps(task, settings, expected):
 @pytest.mark.parametrize("raw, legacy, expected", [
     ("off", None, "off"),
     ("off", True, "off"),
+<<<<<<< HEAD
     (None, None, "off"),
     ("unknown", None, "off"),
+=======
+    (None, None, "after_fuse"),
+>>>>>>> 6293b1de3d96b4ab01c589187d8183d903331324
     (None, True, "before_fuse"),
     ("unknown", False, "after_fuse"),
 ])
