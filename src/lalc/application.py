@@ -51,6 +51,10 @@ class StartError(RuntimeError):
         self.__cause__ = next((error.cause for error in errors if error.cause is not None), None)
 
 
+# 完整记录已写入磁盘；内存只保留近期。
+TRACE_MEMORY_LIMIT = 2000
+
+
 class ApplicationService:
     """GUI 与自动化测试共享的异步正式运行入口。"""
 
@@ -72,6 +76,7 @@ class ApplicationService:
         self.on_change = on_change
         self._live_logs: deque[dict[str, Any]] = deque(maxlen=LIVE_LOG_LIMIT)
         self._live_logs_trimmed = False
+        self._sequence = 0
         self._mcp_logs: deque[dict[str, Any]] = deque(maxlen=5)
         self.logger = logger or logging.getLogger(__name__)
         self.recovery_choice = recovery_choice
@@ -114,7 +119,7 @@ class ApplicationService:
             "run_id": None,
             "entry": None,
             "result": None,
-            "trace": [],
+            "trace": deque(maxlen=TRACE_MEMORY_LIMIT),
         }
 
     @property
@@ -141,7 +146,11 @@ class ApplicationService:
             self._state["default_manifest_id"] = self.manifest_manager.default_manifest_id()
             self._state["activity"] = self._activity
             self._state["remote_control"] = bool(getattr(self, "_remote_mcp", None) and self._remote_mcp.owner)
-            return deepcopy(self._state)
+            return self._state_copy_locked()
+
+    def _state_copy_locked(self) -> dict[str, Any]:
+        """内部使用有界队列，对外仍返回可直接序列化的列表。"""
+        return deepcopy({**self._state, "trace": list(self._state["trace"])})
 
     @property
     def status(self) -> dict[str, Any]:
@@ -151,7 +160,7 @@ class ApplicationService:
             self._state["activity"] = self._activity
             self._state["remote_control"] = bool(getattr(self, "_remote_mcp", None) and self._remote_mcp.owner)
             return {**deepcopy({key: value for key, value in self._state.items() if key != "trace"}),
-                    "last_sequence": len(self._state["trace"])}
+                    "last_sequence": self._sequence}
 
     def ui_snapshot(self, run_id: int | None = None, after_sequence: int = 0) -> dict[str, Any]:
         """一次取得轻量状态及最多 300 条新增可见日志，迟到的界面直接追到近期。"""
@@ -207,8 +216,8 @@ class ApplicationService:
         """等待公共状态满足条件；等待本身不改变或终止运行。"""
 
         with self._condition:
-            self._condition.wait_for(lambda: predicate(deepcopy(self._state)))
-            return deepcopy(self._state)
+            self._condition.wait_for(lambda: predicate(self._state_copy_locked()))
+            return self._state_copy_locked()
 
     def wait_for_run(self, run_id: int) -> dict[str, Any]:
         """等待当前 Run 收尾，避免每次记录动作都复制完整 Trace。"""
@@ -793,6 +802,7 @@ class ApplicationService:
         self._trace_path = trace_path
         self._ledger = WorkflowRunLedger(self.data_root, run_id, persist=self.save_run_logs)
         self._live_logs.clear()
+        self._sequence = 0
         self._ocr_warnings.clear()
         self._mcp_logs.clear()
         self._live_logs_trimmed = False
@@ -802,7 +812,7 @@ class ApplicationService:
             base_manifest_id=snapshot.manifest_id,
             working_manifest_id=snapshot.manifest_id,
             attempted_manifest_ids=[snapshot.manifest_id], run_id=run_id,
-            entry=entry, result=None, trace=[], default_update=None,
+            entry=entry, result=None, trace=deque(maxlen=TRACE_MEMORY_LIMIT), default_update=None,
         )
         try:
             self._persist_working_locked()
@@ -810,7 +820,7 @@ class ApplicationService:
                                 "game_language": (environment or {}).get("game_language", self.game_language), "inputs": deepcopy(inputs),
                                 "run_state": run_state.snapshot(), "use_saved_config": use_saved_config})
         except TraceWriteError as error:
-            self._state.update(phase="idle", base_manifest_id=None, working_manifest_id=None, attempted_manifest_ids=[], run_id=None, entry=None, trace=[])
+            self._state.update(phase="idle", base_manifest_id=None, working_manifest_id=None, attempted_manifest_ids=[], run_id=None, entry=None, trace=deque(maxlen=TRACE_MEMORY_LIMIT))
             self._gate = None
             self._trace_path = None
             self._ledger = None
@@ -1215,7 +1225,7 @@ class ApplicationService:
     def _record_locked(self, event: str, fields: dict[str, Any]) -> None:
         assert self._state["run_id"] is not None and self._trace_path is not None
         record = {
-            "sequence": len(self._state["trace"]) + 1,
+            "sequence": self._sequence + 1,
             "recorded_at": datetime.now(UTC).isoformat(),
             "run_id": self._state["run_id"],
             "event": event,
@@ -1230,6 +1240,7 @@ class ApplicationService:
             record = json.loads(encoded)
         except (OSError, TypeError, ValueError) as error:
             raise TraceWriteError(str(error)) from error
+        self._sequence += 1
         self._state["trace"].append(record)
         if self.save_run_logs and (is_live_log(record) or event in ACTION_ENDS or event == COMPONENT_TIMING_SUMMARY):
             # 日志目录可直接交给用户查看，避免复制输入参数、原始按键和完整运行状态。
